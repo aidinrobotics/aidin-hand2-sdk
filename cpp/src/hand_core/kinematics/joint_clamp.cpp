@@ -1,6 +1,6 @@
 // JointPositionCommand::clamp, pulling a target into each finger's reachable workspace
 //
-// The parallel wrist couples abduction and flexion, so the measured boundary is a chain of
+// Abduction and flexion limit each other, so the measured boundary is a chain of
 // line and arc pieces. Inside is left alone, outside is projected to the nearest point
 // Past the last knot the boundary is a zero-abduction floor up to the flexion limit
 // Abduction is symmetric, handled as an absolute value with the sign put back
@@ -94,8 +94,8 @@ constexpr std::array<LongDistal, 4> kLongDistals{{
 }};
 
 // Long j3 floor constants, a0..a10 and b0..b8 of docs 14 section 3.2, printed there to the same digits
-// They fold the long finger linkage of Gen2, which Gen2B shares, into ratios; the formula
-// matches the angle at which the j3 actuator meets its home stop within 0.0004 deg
+// They are fitted on Gen2, which Gen2B shares; the formula matches the angle at which the j3
+// actuator meets its home stop within 0.0004 deg
 constexpr std::array<double, 11> kDistalFloorA{{
     0.819728, 1.79827, 0.287368, 0.142105, 0.371072, 0.34125, 0.16875, 1.02019, 0.0825804, 0.574736, 0.28421,
 }};

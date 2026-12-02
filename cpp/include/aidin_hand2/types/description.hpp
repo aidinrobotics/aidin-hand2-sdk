@@ -18,7 +18,7 @@ inline constexpr std::size_t kActuatorCount          = 16;
 inline constexpr std::size_t kJointCount             = 21;
 inline constexpr std::size_t kActiveJointCount       = 16;
 
-// The 4-bar coupled q4 of each digit
+// The passive q4 of each digit
 inline constexpr std::size_t kPassiveJointCount      = 5;
 
 // Fingertip positions as xyz

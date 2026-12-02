@@ -8,7 +8,7 @@
 // it does not change underneath you, and reading it does not need a command to be running.
 //
 // Two things about it are easy to get wrong, so the example prints each one:
-//   - the command echo is a variant that holds nothing at all outside a control session;
+//   - the command echo holds no setpoint outside a control session, which is not a setpoint of 0;
 //   - get_state() and get_diagnostics() are separate reads, so pairing values across the two
 //     means reading each once and reusing the result.
 //
@@ -24,7 +24,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -77,13 +76,12 @@ int main(int argc, char** argv)
     const HandState observing = hand.get_state();
     std::printf("[example] connected: timestamp %lld ns since the epoch\n", static_cast<long long>(observing.timestamp));
 
-    // 3) The command echo is empty in this state. controller_output is a variant, and outside a
-    //    control session it holds std::monostate — not a setpoint of zeros, but no setpoint.
-    //    Testing for it with get_if is what separates the two cases.
-    std::printf("[example] controller_output holds %s, selected_source = %s\n\n",
-                std::holds_alternative<std::monostate>(observing.commanded.controller_output)
-                    ? "monostate (nothing)" : "a setpoint",
-                observing.commanded.selected_source == CommandSource::None ? "None" : "something");
+    // 3) The command echo is empty in this state. Outside a control session
+    //    controller_output_type is None and controller_output is NaN: not a setpoint of zeros,
+    //    but no setpoint. The type is what separates the two cases.
+    std::printf("[example] controller_output_type = %s, selected_source = %s\n\n",
+                to_string(observing.commanded.controller_output_type),
+                to_string(observing.commanded.selected_source));
 
     hand.set_max_effort(600.0);
     hand.run();
@@ -110,32 +108,26 @@ int main(int argc, char** argv)
 
     const HandState settled = hand.get_state();
 
-    // 5) The command echo, now that a command is running. The three fields are the stages of
-    //    one cycle: what was asked for, what came out of the controller, and which path
-    //    actually reached the motors.
-    if (const auto* input = std::get_if<JointPositionCommand>(&settled.commanded.controller_input)) {
-      std::printf("[example] controller_input: JointPositionCommand, active %zu target %+.4f rad\n",
-                  kActive, input->target[kActive]);
-    }
-    if (const auto* output =
-            std::get_if<ActuatorPositionSetpoint>(&settled.commanded.controller_output)) {
+    // 5) The command echo, now that a command is running. The fields are the stages of one
+    //    cycle: what was asked for, what came out of the controller, and which path actually
+    //    reached the motors. The mode and the type say what unit each array is in.
+    std::printf("[example] controller_input: %s, active %zu target %+.4f rad\n",
+                to_string(settled.commanded.controller_input_mode), kActive,
+                settled.commanded.controller_input[kActive]);
+    if (settled.commanded.controller_output_type == OutputType::ActuatorPosition) {
       // Compare like against like: this setpoint is in counts, so its partner is
       // actuators.position_count, and subtracting the rad target from it would mean nothing.
+      const double target = settled.commanded.controller_output[kActuator];
       std::printf("[example] controller_output: actuator %zu target %8.0f cnt, measured %8d cnt, error %+.0f\n",
-                  kActuator, output->target_position_cnt[kActuator],
-                  settled.actuators.position_count[kActuator],
-                  output->target_position_cnt[kActuator] - settled.actuators.position_count[kActuator]);
+                  kActuator, target, settled.actuators.position_count[kActuator],
+                  target - settled.actuators.position_count[kActuator]);
     }
-    std::printf("[example] selected_source = %s\n\n",
-                settled.commanded.selected_source == CommandSource::Controller ? "Controller"
-                : settled.commanded.selected_source == CommandSource::Homing   ? "Homing"
-                : settled.commanded.selected_source == CommandSource::QuickStop ? "QuickStop"
-                                                                                : "None");
+    std::printf("[example] selected_source = %s\n\n", to_string(settled.commanded.selected_source));
 
-    // 6) A setpoint being present does not mean it reached the motors. Homing and the quick
-    //    stop both take the path over, so check selected_source before reading the output as
-    //    what the hand is doing.
-    std::printf("[example] a setpoint with selected_source other than Controller did not reach the motors\n\n");
+    // 6) controller_output holds a setpoint only when selected_source is Command. Homing, the
+    //    quick stop and the idle held before homing are Internal and leave it NaN with the type
+    //    None.
+    std::printf("[example] controller_output holds a setpoint only while selected_source is Command\n\n");
 
     // 7) The two reads are separate. Each returns the latest of its own buffer, so a cycle can
     //    land between them: read each once, then work from those two copies rather than

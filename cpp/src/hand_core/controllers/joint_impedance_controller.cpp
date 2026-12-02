@@ -163,7 +163,7 @@ std::array<double, kActuatorCount> joint_torque_to_effort(
     double motor_torque = 0.0;
     for (std::size_t j = 0; j < kActiveJointCount; ++j) {
       // The long finger j3 drives its own actuator only
-      // j2 holds the linkage's reaction by its stiffness
+      // j2 holds the reaction from j3 by its stiffness
       if (is_long_finger_j3(j) && i != j) continue;
       motor_torque += joint_per_count[j * kActuatorCount + i] / motor_rad_per_count(actuator) * torque[j];
     }

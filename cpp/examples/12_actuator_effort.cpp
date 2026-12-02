@@ -26,7 +26,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -83,10 +82,8 @@ int main(int argc, char** argv)
 
       for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
         const HandState state = hand.get_state();
-        const auto* setpoint =
-            std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output);
         std::printf("\r\033[K  [example] asked %+7.1f  ->  setpoint %+7.1f  |  %8d cnt  %+7d rpm  %+7d mA",
-                    effort, setpoint != nullptr ? setpoint->target_effort_pct[kActuator] : 0.0,
+                    effort, state.commanded.controller_output[kActuator],
                     state.actuators.position_count[kActuator],
                     state.actuators.velocity_rpm[kActuator],
                     state.actuators.current_mA[kActuator]);
@@ -104,11 +101,8 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     const HandState capped = hand.get_state();
-    const auto* capped_setpoint =
-        std::get_if<ActuatorEffortSetpoint>(&capped.commanded.controller_output);
     std::printf("[example] asked for 1500 under a cap of %.0f, setpoint %+.1f\n",
-                hand.get_max_effort()[kActuator],
-                capped_setpoint != nullptr ? capped_setpoint->target_effort_pct[kActuator] : 0.0);
+                hand.get_max_effort()[kActuator], capped.commanded.controller_output[kActuator]);
 
     // 5) Raise the cap and nothing else. The command has not been resent, so this is the cap
     //    alone deciding what the same stored command produces.
@@ -116,11 +110,8 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     const HandState raised = hand.get_state();
-    const auto* raised_setpoint =
-        std::get_if<ActuatorEffortSetpoint>(&raised.commanded.controller_output);
     std::printf("[example] same command, cap raised to %.0f, setpoint %+.1f\n\n",
-                hand.get_max_effort()[kActuator],
-                raised_setpoint != nullptr ? raised_setpoint->target_effort_pct[kActuator] : 0.0);
+                hand.get_max_effort()[kActuator], raised.commanded.controller_output[kActuator]);
 
     // 6) Release before finishing. Idle is the same zero effort as filling the array with 0,
     //    and it says so more plainly.

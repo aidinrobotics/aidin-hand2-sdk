@@ -1,7 +1,8 @@
 // 목적: enum→string / enum-변환 순수 헬퍼의 전수(exhaustive) 값 검증.
 //       to_string(ErrorKind) · to_string(ActuatorFault) · to_string(HandLifecycle) ·
 //       to_string(HandModel) · parse_hand_model ·
-//       to_command_mode(ControllerCommand) 의 모든 enum 값/입력을 기대값과 직접 대조.
+//       to_string(CommandMode) · to_string(OutputType) · to_string(CommandSource) ·
+//       to_command_mode(ControllerCommand, SDK 내부) 의 모든 enum 값/입력을 기대값과 직접 대조.
 // 방법: constexpr/noexcept 순수 함수이므로 결정적 값 대조만 수행. enum 이 성장했을 때
 //       빠진 case 를 잡는 것이 이 테스트의 가치 — 각 값마다 정확한 문자열/모드를 명시한다.
 
@@ -11,6 +12,8 @@
 #include <aidin_hand2/types/command.hpp>
 #include <aidin_hand2/types/error.hpp>
 #include <aidin_hand2/types/state.hpp>
+
+#include "types/hand_command.hpp"
 
 namespace
 {
@@ -150,6 +153,33 @@ void test_hand_model()
   check(parse_hand_model(to_string(HandModel::Gen2B)) == HandModel::Gen2B, "to_string 왕복");
 }
 
+// CommandedState 의 세 enum. 값은 ROS 2 CommandState.msg 상수와 같다.
+void test_command_echo_enums()
+{
+  using aidin_hand2::CommandMode;
+  using aidin_hand2::CommandSource;
+  using aidin_hand2::OutputType;
+  check(str_eq(to_string(CommandMode::Idle), "Idle"), "CommandMode::Idle");
+  check(str_eq(to_string(CommandMode::JointPosition), "JointPosition"), "CommandMode::JointPosition");
+  check(str_eq(to_string(CommandMode::JointImpedance), "JointImpedance"), "CommandMode::JointImpedance");
+  check(str_eq(to_string(CommandMode::ActuatorPosition), "ActuatorPosition"),
+        "CommandMode::ActuatorPosition");
+  check(str_eq(to_string(CommandMode::ActuatorEffort), "ActuatorEffort"), "CommandMode::ActuatorEffort");
+  check(static_cast<int>(CommandMode::JointPosition) == 1 &&
+            static_cast<int>(CommandMode::ActuatorPosition) == 3,
+        "CommandMode 값");
+
+  check(str_eq(to_string(OutputType::None), "None"), "OutputType::None");
+  check(str_eq(to_string(OutputType::ActuatorPosition), "ActuatorPosition"), "OutputType::ActuatorPosition");
+  check(str_eq(to_string(OutputType::ActuatorEffort), "ActuatorEffort"), "OutputType::ActuatorEffort");
+  check(static_cast<int>(OutputType::ActuatorPosition) == 1, "OutputType 값");
+
+  check(str_eq(to_string(CommandSource::None), "None"), "CommandSource::None");
+  check(str_eq(to_string(CommandSource::Command), "Command"), "CommandSource::Command");
+  check(str_eq(to_string(CommandSource::Internal), "Internal"), "CommandSource::Internal");
+  check(static_cast<int>(CommandSource::Command) == 1, "CommandSource 값");
+}
+
 void test_to_command_mode()
 {
   using namespace aidin_hand2;
@@ -200,6 +230,7 @@ int main()
   test_actuator_fault();
   test_hand_lifecycle();
   test_hand_model();
+  test_command_echo_enums();
   test_to_command_mode();
   test_distinctness();
   if (g_failures == 0) {

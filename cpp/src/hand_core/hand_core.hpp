@@ -230,6 +230,10 @@ class HandCore {
       const HandCommand& command, const ControllerConfig& controller_config,
       const HandState& hand_state, const ActuatorHealth& actuator_health);
 
+  // Fills HandState.commanded, NaN targets and no setpoint unless the source is Command
+  static void fill_commanded(CommandedState& echo, const HandCommand& command,
+                             const canfd::CommandFrames& frames, CommandSource source);
+
   // Returns whether frames are still arriving, and moves observed to Faulted on a drop
   [[nodiscard]] bool watch_link(LoopState& loop, HandLifecycle& observed,
                                 std::uint64_t cycle, long loss_cycles);

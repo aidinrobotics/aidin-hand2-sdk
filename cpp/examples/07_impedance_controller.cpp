@@ -29,7 +29,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -99,15 +98,15 @@ int main(int argc, char** argv)
       for (int i = 0; i < 30 && !g_shutdown.load(); ++i) {
         const HandState state = hand.get_state();
 
-        // 4) An impedance command produces ActuatorEffortSetpoint, where a position command
-        //    produces ActuatorPositionSetpoint. The variant is how the difference shows up.
-        const auto* setpoint =
-            std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output);
+        // 4) An impedance command produces an actuator effort setpoint, where a position command
+        //    produces an actuator position one. controller_output_type is how the difference
+        //    shows up.
+        const bool effort = state.commanded.controller_output_type == OutputType::ActuatorEffort;
 
         std::printf("\r\033[K  [example] pos %7d cnt  vel %7d rpm  ->  effort %7.1f  |  measured %6d mA",
                     state.actuators.position_count[kActuator],
                     state.actuators.velocity_rpm[kActuator],
-                    setpoint != nullptr ? setpoint->target_effort_pct[kActuator] : 0.0,
+                    effort ? state.commanded.controller_output[kActuator] : 0.0,
                     state.actuators.current_mA[kActuator]);
         std::fflush(stdout);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -118,12 +117,12 @@ int main(int argc, char** argv)
     // 5) Sending Idle switches controllers as much as it changes the target: the effort goes to
     //    0 while the drives stay enabled, so the finger becomes back-driveable but not limp.
     hand.set_command(Idle{});
-    std::printf("[example] Idle — effort 0 with the drives still on\n");
+    std::printf("[example] Idle — effort 0 with the actuators still enabled\n");
     for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
-      const auto* setpoint = std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output);
+      const bool effort = state.commanded.controller_output_type == OutputType::ActuatorEffort;
       std::printf("\r\033[K  [example] effort %7.1f  |  measured %6d mA",
-                  setpoint != nullptr ? setpoint->target_effort_pct[kActuator] : 0.0,
+                  effort ? state.commanded.controller_output[kActuator] : 0.0,
                   state.actuators.current_mA[kActuator]);
       std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(100));

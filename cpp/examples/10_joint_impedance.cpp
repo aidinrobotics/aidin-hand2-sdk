@@ -30,7 +30,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -87,21 +86,13 @@ int main(int argc, char** argv)
     JointPositionCommand position;
     position.target = target;
     hand.set_command(position);
-    std::printf("[example] JointPositionCommand, mode = %s\n",
-                hand.get_command_mode() == CommandMode::JointPosition ? "JointPosition" : "other");
+    std::printf("[example] JointPositionCommand, mode = %s\n", to_string(hand.get_command_mode()));
 
     for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
-      const auto* as_position =
-          std::get_if<ActuatorPositionSetpoint>(&state.commanded.controller_output);
-      const auto* as_effort =
-          std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output);
-      std::printf("\r\033[K  [example] output %-9s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
-                  as_position != nullptr ? "position" : as_effort != nullptr ? "effort" : "none",
-                  kActuator,
-                  as_position != nullptr ? as_position->target_position_cnt[kActuator]
-                  : as_effort != nullptr ? as_effort->target_effort_pct[kActuator]
-                                         : 0.0,
+      std::printf("\r\033[K  [example] output %-16s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
+                  to_string(state.commanded.controller_output_type), kActuator,
+                  state.commanded.controller_output[kActuator],
                   kActive, state.joints.position_rad[kJoint],
                   state.actuators.current_mA[kActuator]);
       std::fflush(stdout);
@@ -128,20 +119,13 @@ int main(int argc, char** argv)
     impedance.target = target;
     hand.set_command(impedance);
     std::printf("[example] JointImpedanceCommand with the identical target, mode = %s\n",
-                hand.get_command_mode() == CommandMode::JointImpedance ? "JointImpedance" : "other");
+                to_string(hand.get_command_mode()));
 
     for (int i = 0; i < 30 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
-      const auto* as_position =
-          std::get_if<ActuatorPositionSetpoint>(&state.commanded.controller_output);
-      const auto* as_effort =
-          std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output);
-      std::printf("\r\033[K  [example] output %-9s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
-                  as_position != nullptr ? "position" : as_effort != nullptr ? "effort" : "none",
-                  kActuator,
-                  as_position != nullptr ? as_position->target_position_cnt[kActuator]
-                  : as_effort != nullptr ? as_effort->target_effort_pct[kActuator]
-                                         : 0.0,
+      std::printf("\r\033[K  [example] output %-16s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
+                  to_string(state.commanded.controller_output_type), kActuator,
+                  state.commanded.controller_output[kActuator],
                   kActive, state.joints.position_rad[kJoint],
                   state.actuators.current_mA[kActuator]);
       std::fflush(stdout);

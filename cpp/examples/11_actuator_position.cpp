@@ -25,7 +25,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -95,11 +94,9 @@ int main(int argc, char** argv)
 
       for (int i = 0; i < 15 && !g_shutdown.load(); ++i) {
         const HandState state = hand.get_state();
-        const auto* setpoint =
-            std::get_if<ActuatorPositionSetpoint>(&state.commanded.controller_output);
         std::printf("\r\033[K  [example] asked %9.0f  ->  setpoint %9.0f  reached %9d cnt  |  %6d mA",
                     command.target[kActuator],
-                    setpoint != nullptr ? setpoint->target_position_cnt[kActuator] : 0.0,
+                    state.commanded.controller_output[kActuator],
                     state.actuators.position_count[kActuator],
                     state.actuators.current_mA[kActuator]);
         std::fflush(stdout);

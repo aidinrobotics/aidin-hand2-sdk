@@ -24,7 +24,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -108,11 +107,10 @@ int main(int argc, char** argv)
       for (int i = 0; i < 12 && !g_shutdown.load(); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
         const HandState state = hand.get_state();
-        // controller_output is a variant. A position command produces ActuatorPositionSetpoint,
-        // and get_if returns nullptr when it holds something else.
-        if (const auto* setpoint =
-                std::get_if<ActuatorPositionSetpoint>(&state.commanded.controller_output)) {
-          std::printf(" %6.0f", setpoint->target_position_cnt[kActuator]);
+        // A position command produces an actuator position setpoint, and controller_output_type
+        // says which kind of setpoint controller_output holds.
+        if (state.commanded.controller_output_type == OutputType::ActuatorPosition) {
+          std::printf(" %6.0f", state.commanded.controller_output[kActuator]);
         } else {
           std::printf("      -");
         }
@@ -143,15 +141,12 @@ int main(int argc, char** argv)
       std::this_thread::sleep_for(std::chrono::milliseconds(300));
 
       const HandState state = hand.get_state();
-      const auto* setpoint =
-          std::get_if<ActuatorPositionSetpoint>(&state.commanded.controller_output);
       std::printf("  [example] target %4.1f deg  ->  setpoint %6.0f cnt\n", step * 0.3,
-                  setpoint != nullptr ? setpoint->target_position_cnt[kActuator] : 0.0);
+                  state.commanded.controller_output[kActuator]);
     }
     std::printf("\n");
 
-    // 5) The deadband exists because of the gear ratio: a change too small to matter at the
-    //    joint is still a reversal at the motor, and a reversal crosses the backlash. Pick it
+    // 5) The deadband keeps input noise from reversing the motor over and over. Pick it
     //    from how much noise the input carries, not from how precise the joint has to be.
     hand.set_command(Idle{});
     hand.stop();

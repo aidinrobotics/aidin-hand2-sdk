@@ -148,6 +148,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     canfd/transport_open
     controllers/joint_impedance_controller
     controllers/joint_position_controller
+    hand_core/command_echo
     hand_core/command_to_frames
     hand_core/command_validators
     hand_core/connection_info

@@ -349,14 +349,14 @@ int main(int argc, char** argv)
             // Connected or Stopped. It blocks until the drives report Operation Enabled, so a
             // return means the hardware got there. In Faulted it is refused.
             hand.run();
-            outcome = "run() returned — the drives confirmed the enable";
+            outcome = "run() returned — the actuators confirmed the enable";
             break;
 
           case '3':
             // Running only. It blocks until the drives reach quick stop, and resets the stored
             // command to Idle. In Connected there is no control to stop, so it is refused.
             hand.stop();
-            outcome = "stop() returned — the drives confirmed the quick stop";
+            outcome = "stop() returned — the actuators confirmed the quick stop";
             break;
 
           case '4':

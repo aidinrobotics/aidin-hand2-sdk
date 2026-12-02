@@ -34,10 +34,10 @@ class AIDIN_HAND2_EXPORT Hand {
 
   // -------------------------------- Operation -------------------------------
 
-  // Enable the drives (non-blocking)
+  // Enable the actuators (non-blocking)
   void run();
 
-  // Quick stop the drives (blocking)
+  // Quick stop the actuators (blocking)
   void stop();
 
   // Hard stop homing (blocking)
@@ -60,7 +60,7 @@ class AIDIN_HAND2_EXPORT Hand {
 
   // --------------------------------- Config ---------------------------------
 
-  // Cap the drive current, % of rated, 0-2000
+  // Cap the actuator current, 0.1% of rated, 0-2000
   void set_max_effort(double limit);
   void set_max_effort(const std::array<double, kActuatorCount>& limit);
 

@@ -4,8 +4,6 @@
 #pragma once
 
 #include <array>
-#include <type_traits>
-#include <variant>
 
 #include <aidin_hand2/export.hpp>
 #include <aidin_hand2/types/description.hpp>
@@ -15,13 +13,27 @@ namespace aidin_hand2
 
 // ------------------------------- Command mode -------------------------------
 
+// Fixed values, a new mode takes the next number
 enum class CommandMode {
-  Idle,
-  JointPosition,
-  JointImpedance,
-  ActuatorPosition,
-  ActuatorEffort,
+  Idle             = 0,
+  JointPosition    = 1,
+  JointImpedance   = 2,
+  ActuatorPosition = 3,
+  ActuatorEffort   = 4,
 };
+
+// CommandMode name for logs
+[[nodiscard]] constexpr const char* to_string(CommandMode mode) noexcept
+{
+  switch (mode) {
+    case CommandMode::Idle: return "Idle";
+    case CommandMode::JointPosition: return "JointPosition";
+    case CommandMode::JointImpedance: return "JointImpedance";
+    case CommandMode::ActuatorPosition: return "ActuatorPosition";
+    case CommandMode::ActuatorEffort: return "ActuatorEffort";
+  }
+  return "Idle";
+}
 
 // --------------------------------- Commands ---------------------------------
 
@@ -47,29 +59,9 @@ struct ActuatorPositionCommand {
   std::array<double, kActuatorCount> target{};
 };
 
-// Target in percent of rated current, 2000 = 200%
+// Target in 0.1% of rated current, 2000 = 200%
 struct ActuatorEffortCommand {
   std::array<double, kActuatorCount> target{};
 };
-
-// ----------------------------- Command variant ------------------------------
-
-using ControllerCommand =
-    std::variant<Idle, JointPositionCommand, JointImpedanceCommand,
-                 ActuatorPositionCommand, ActuatorEffortCommand>;
-
-inline CommandMode to_command_mode(const ControllerCommand& command)
-{
-  return std::visit(
-      [](const auto& active) -> CommandMode {
-        using T = std::decay_t<decltype(active)>;
-        if constexpr (std::is_same_v<T, JointPositionCommand>) return CommandMode::JointPosition;
-        else if constexpr (std::is_same_v<T, JointImpedanceCommand>) return CommandMode::JointImpedance;
-        else if constexpr (std::is_same_v<T, ActuatorPositionCommand>) return CommandMode::ActuatorPosition;
-        else if constexpr (std::is_same_v<T, ActuatorEffortCommand>) return CommandMode::ActuatorEffort;
-        else return CommandMode::Idle;
-      },
-      command);
-}
 
 }  // namespace aidin_hand2

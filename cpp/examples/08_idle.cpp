@@ -23,7 +23,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -71,18 +70,18 @@ int main(int argc, char** argv)
     hand.run();
     hand.set_command(Idle{});
     std::printf("[example] in Running before homing — accepted, mode = %s\n\n",
-                hand.get_command_mode() == CommandMode::Idle ? "Idle" : "not Idle");
+                to_string(hand.get_command_mode()));
 
     // 3) Idle produces an effort setpoint of 0 rather than no setpoint at all. The distinction
-    //    matters when reading state back: the variant holds ActuatorEffortSetpoint, and
-    //    selected_source stays Controller, so the SDK is still commanding the hand.
-    std::printf("[example] Idle with the drives on — push a finger and it resists\n");
+    //    matters when reading state back: controller_output_type is ActuatorEffort, and
+    //    selected_source stays Command, so the SDK is still commanding the hand.
+    std::printf("[example] Idle with the actuators enabled — push a finger and it resists\n");
     for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
-      const auto* setpoint = std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output);
-      std::printf("\r\033[K  [example] source %-10s  effort a0 %6.1f  |  measured a0 %6d mA  vel %6d rpm",
-                  state.commanded.selected_source == CommandSource::Controller ? "Controller" : "other",
-                  setpoint != nullptr ? setpoint->target_effort_pct[0] : 0.0,
+      std::printf("\r\033[K  [example] source %-10s  %s a0 %6.1f  |  measured a0 %6d mA  vel %6d rpm",
+                  to_string(state.commanded.selected_source),
+                  to_string(state.commanded.controller_output_type),
+                  state.commanded.controller_output[0],
                   state.actuators.current_mA[0], state.actuators.velocity_rpm[0]);
       std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -97,9 +96,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
       std::printf("\r\033[K  [example] source %-10s  |  measured a0 %6d mA  vel %6d rpm",
-                  state.commanded.selected_source == CommandSource::QuickStop ? "QuickStop"
-                  : state.commanded.selected_source == CommandSource::Controller ? "Controller"
-                                                                                 : "other",
+                  to_string(state.commanded.selected_source),
                   state.actuators.current_mA[0], state.actuators.velocity_rpm[0]);
       std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -114,8 +111,7 @@ int main(int argc, char** argv)
     //    the pose it just finished defining.
     hand.home();
     std::printf("[example] back in Running by homing, mode = %s\n",
-                hand.get_command_mode() == CommandMode::ActuatorPosition ? "ActuatorPosition"
-                                                                         : "something else");
+                to_string(hand.get_command_mode()));
 
     // 6) A joint target, so there is something other than the SDK's fill-in to lose.
     JointPositionCommand flex;
@@ -125,9 +121,7 @@ int main(int argc, char** argv)
     flex.target[5] = 30.0 * 3.14159265358979323846 / 180.0;  // rad
     hand.set_command(flex);
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-    std::printf("[example] sent a joint target, mode = %s\n",
-                hand.get_command_mode() == CommandMode::JointPosition ? "JointPosition"
-                                                                      : "something else");
+    std::printf("[example] sent a joint target, mode = %s\n", to_string(hand.get_command_mode()));
 
     // 7) stop() then run() is the other path. It holds the pose it resumed at rather than
     //    reinstating the joint target, so the flexed pose stays but the command behind it does
@@ -135,15 +129,13 @@ int main(int argc, char** argv)
     hand.stop();
     hand.run();
     std::printf("[example] stopped and ran again, mode = %s — the joint target is gone\n\n",
-                hand.get_command_mode() == CommandMode::ActuatorPosition ? "ActuatorPosition"
-                : hand.get_command_mode() == CommandMode::Idle           ? "Idle"
-                                                                         : "something else");
+                to_string(hand.get_command_mode()));
 
     // 8) Everything else — a reconnect() out of Faulted, for one — lands on Idle, which is
     //    zero effort with the drives on rather than a pose to hold.
     hand.set_command(Idle{});
     hand.stop();
-    std::printf("[example] done — Idle keeps the drives on, stop() does not\n");
+    std::printf("[example] done — Idle keeps the actuators enabled, stop() does not\n");
   } catch (const Exception& error) {
     std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
     return 1;

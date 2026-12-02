@@ -8,6 +8,53 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
 
 ## [Unreleased]
 
+### Notable changes
+
+- State
+  - `HandState::commanded` holds the command and the value sent to the robot hand in the
+    `controller_input_mode`, `controller_input`, `controller_output_type` and `controller_output`
+    fields, in place of two variants. Compare the mode or the type instead of calling `std::get_if`.
+  - `CommandSource` has the values `None`, `Command` and `Internal` in place of `None`,
+    `Controller`, `QuickStop` and `Homing`. Update the code that compares them and rebuild.
+  - In a cycle that did not apply the command, `controller_input` and `controller_output` are NaN
+    and `controller_output_type` is `None`.
+
+### Added
+
+- **`to_string()` takes a `CommandMode`, `OutputType` or `CommandSource` value.** It returns the
+  enumerator name, such as `"JointPosition"`, for logs.
+
+### Changed
+
+- **Breaking: `HandState::commanded` holds the kind and the values in five fields.**
+  `controller_input_mode` (a `CommandMode`) and `controller_input` replace the `ControllerCommand`
+  variant, and `controller_output_type` (the new `OutputType` enum) and `controller_output` replace
+  the `ControllerOutput` variant. Each array holds 16 values in the unit that the mode or the type
+  names, and the values of `CommandMode`, `OutputType` and `CommandSource` stay fixed from this
+  release on.
+- **Breaking: `CommandSource` tells only whether the received command or the SDK controls the
+  hand.** `Command` replaces `Controller`, and a quick stop, homing and the idle held before homing
+  succeeds all read `Internal`. `None` stays 0, while the values 2 and 3 change meaning, so replace
+  `CommandSource::Controller` with `Command` and `QuickStop` or `Homing` with `Internal`, and read
+  `lifecycle` and `homing_state` from `Diagnostics` when the reason matters.
+- **`HandState::commanded` marks a cycle that did not apply the command.** When `selected_source`
+  is not `CommandSource::Command`, `controller_input_mode` keeps the kind of the command,
+  `controller_output_type` is `None`, and `controller_input` and `controller_output` are NaN. Code
+  that read the last command or the value sent to the robot hand during a quick stop or homing now
+  reads NaN, so check `selected_source` first.
+
+### Removed
+
+- **Breaking: `ActuatorPositionSetpoint`, `ActuatorEffortSetpoint`, `ControllerOutput`,
+  `ControllerCommand` and `to_command_mode()` are removed.** Read the fields of
+  `HandState::commanded` instead. An application that kept commands in a `ControllerCommand`
+  declares its own `std::variant` of the command structs.
+
+### Fixed
+
+- **`ActuatorEffortCommand::target` is described in 0.1% of rated current everywhere.** The header
+  comment and the English API reference said percent. The value `1000` is 100%, as before.
+
 ## [0.9.1] - 2026-11-18
 
 ### Notable changes

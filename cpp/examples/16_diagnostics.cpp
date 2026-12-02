@@ -28,7 +28,6 @@
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -154,22 +153,20 @@ int main(int argc, char** argv)
     }
     std::printf("\n");
 
-    // 8) The command echo. monostate has to be recorded as its own case: writing it down as 0
-    //    makes "outside a control session" and "commanded zero torque" the same entry, and
-    //    they are not the same thing at all.
-    std::printf("  selected_source  %s\n",
-                state.commanded.selected_source == CommandSource::Controller ? "Controller"
-                : state.commanded.selected_source == CommandSource::QuickStop ? "QuickStop"
-                : state.commanded.selected_source == CommandSource::Homing    ? "Homing"
-                                                                              : "None");
-    if (std::holds_alternative<std::monostate>(state.commanded.controller_output)) {
-      std::printf("  controller_output monostate — no setpoint, which is not a setpoint of 0\n");
-    } else if (const auto* position =
-                   std::get_if<ActuatorPositionSetpoint>(&state.commanded.controller_output)) {
-      std::printf("  controller_output position, a0 %.0f cnt\n", position->target_position_cnt[0]);
-    } else if (const auto* effort =
-                   std::get_if<ActuatorEffortSetpoint>(&state.commanded.controller_output)) {
-      std::printf("  controller_output effort, a0 %.1f\n", effort->target_effort_pct[0]);
+    // 8) The command echo. An output type of None has to be recorded as its own case: writing
+    //    it down as 0 makes "outside a control session" and "commanded zero torque" the same
+    //    entry, and they are not the same thing at all.
+    std::printf("  selected_source  %s\n", to_string(state.commanded.selected_source));
+    switch (state.commanded.controller_output_type) {
+      case OutputType::None:
+        std::printf("  controller_output None, no setpoint, which is not a setpoint of 0\n");
+        break;
+      case OutputType::ActuatorPosition:
+        std::printf("  controller_output ActuatorPosition, a0 %.0f cnt\n", state.commanded.controller_output[0]);
+        break;
+      case OutputType::ActuatorEffort:
+        std::printf("  controller_output ActuatorEffort, a0 %.1f\n", state.commanded.controller_output[0]);
+        break;
     }
 
     // 9) The settings in force, read back from the hand rather than from what the application

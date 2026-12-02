@@ -116,7 +116,7 @@ void test_stop_not_confirmed()
   Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
   Peer::set_link(core, true);
   check_status(core.stop(), 503,
-               "cannot stop hand: drives did not reach quick stop within 500 ms",
+               "cannot stop hand: actuators did not reach quick stop within 500 ms",
                "stop() with a live link");
 
   Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
@@ -128,7 +128,7 @@ void test_stop_not_confirmed()
   Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
   Peer::set_link(core, true);
   check_status(core.disconnect(), 503,
-               "cannot disconnect hand: drives did not reach quick stop within 500 ms",
+               "cannot disconnect hand: actuators did not reach quick stop within 500 ms",
                "disconnect() with a live link");
   Peer::disconnected(core);
 }

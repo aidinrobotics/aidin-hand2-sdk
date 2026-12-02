@@ -70,7 +70,7 @@ int main(int argc, char** argv)
   }
   std::printf("\n\n");
 
-  // 3) Back the other way. This returns 21 entries rather than 16: the four-bar coupled joint
+  // 3) Back the other way. This returns 21 entries rather than 16: the passive joint
   //    of each digit comes out too, and it was never an input.
   const std::array<double, kJointCount> joints = fk_actuator_to_joint(hand_model, encoder);
 
@@ -109,8 +109,7 @@ int main(int argc, char** argv)
   std::printf("[example] round trip against the first %zu entries, worst deviation %.2e rad — wrong\n\n",
               kActiveJointCount, truncated_worst);
 
-  // 7) The passive angles, which have no input to come back to. They follow from the four-bar
-  //    linkage of each digit, so they are output only.
+  // 7) The passive angles, which have no input to come back to, so they are output only.
   std::printf("[example] passive joints:");
   for (const std::size_t j : {4u, 8u, 12u, 16u, 20u}) std::printf("  j%zu %+.4f", j, joints[j]);
   std::printf("\n\n");

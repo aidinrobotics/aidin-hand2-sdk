@@ -193,7 +193,7 @@ Status HandCore::disconnect()
                 "cannot disconnect hand: quick stop not confirmed (CAN communication failed)"};
       }
       return {error_code::kQuickStopTimeout,
-              "cannot disconnect hand: drives did not reach quick stop within 500 ms"};
+              "cannot disconnect hand: actuators did not reach quick stop within 500 ms"};
     }
   }
   stop_control_loop();
@@ -252,7 +252,7 @@ void HandCore::close()
                      "cannot stop hand: quick stop not confirmed (CAN communication failed)");
       } else {
         log_critical(hand_side_, error_code::kQuickStopTimeout,
-                     "cannot stop hand: drives did not reach quick stop within " +
+                     "cannot stop hand: actuators did not reach quick stop within " +
                          std::to_string(kCloseStopTimeoutNanoseconds / 1000000L) + " ms");
       }
     }
@@ -318,7 +318,7 @@ Status HandCore::stop()
               "cannot stop hand: quick stop not confirmed (CAN communication failed)"};
     }
     return {error_code::kQuickStopTimeout,
-            "cannot stop hand: drives did not reach quick stop within " +
+            "cannot stop hand: actuators did not reach quick stop within " +
                 std::to_string(kStopTimeoutNanoseconds / 1000000L) + " ms"};
   }
   log_info(hand_side_, "stop() succeeded, control stopped");
@@ -622,7 +622,7 @@ Status HandCore::enable_control()
       return {error_code::kLinkFailed, "cannot run hand: CAN communication failed"};
     }
     return {error_code::kEnableTimeout,
-            "cannot run hand: drives did not reach operation enabled within " +
+            "cannot run hand: actuators did not reach operation enabled within " +
                 std::to_string(kEnableTimeoutNanoseconds / 1000000L) + " ms"};
   }
   transition_to(HandLifecycle::Running);

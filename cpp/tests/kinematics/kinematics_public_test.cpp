@@ -8,7 +8,7 @@
 //
 // 다루는 것:
 //   1) fk_actuator_to_joint (encoder→21): active joint 왕복 복원 + 유도된 passive q4
-//      (four-bar 5개: thumb q4 + long finger 4개) 가 유한하고 물리적 범위 안인지.
+//      (passive 5개: thumb q4 + long finger 4개) 가 유한하고 물리적 범위 안인지.
 //        왕복 경로: calibrated active(16) --ik_joint_to_actuator--> encoder
 //                   --fk_actuator_to_joint--> joint(21). FK 출력의 active 슬롯이 입력을
 //                   복원해야 한다(양쪽이 같은 calibrated 규약을 쓴다 — 아래 BLOCKER 참조).

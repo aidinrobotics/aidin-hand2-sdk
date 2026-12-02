@@ -15,6 +15,7 @@
 #include <exception>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <variant>
 
 #include "hand_core/kinematics/kinematics.hpp"
@@ -43,10 +44,6 @@ std::uintptr_t locked_stack_floor(std::uintptr_t top);
 // Locks the loaded segments (code, constants, static data) of the object holding `address` for
 // the rest of the process; errno of the first failure, 0 when all are locked
 int lock_segments_holding(const void* address);
-
-// Fills HandState.commanded with the controller input and the setpoint it produced
-void fill_commanded(CommandedState& echo, const HandCommand& command,
-                    const canfd::CommandFrames& frames, bool output_available);
 
 // Joint index of an active joint: thumb j0..j3, then j1..j3 of each long finger, skipping each j4
 std::size_t joint_of_active(std::size_t active);
@@ -187,13 +184,14 @@ void HandCore::run_control_loop()
     watch_homing(loop, cycle_count);
 
     // 6) Publish and wait
-    fill_commanded(hand_state.commanded, loop.active_command, frames, control_session);
     const HandLifecycle echo_request = requested_lifecycle_.load(std::memory_order_relaxed);
-    hand_state.commanded.selected_source =
-        !control_session ? CommandSource::None
-        : echo_request == HandLifecycle::Stopped ? CommandSource::QuickStop
-        : comms_.is_homing() ? CommandSource::Homing
-                             : CommandSource::Controller;
+    // Before homing succeeds set_command() is refused, so the held idle is the SDK's, not a command
+    const bool homed = homing_state_.load(std::memory_order_relaxed) == HomingState::Succeeded;
+    const bool internal = echo_request == HandLifecycle::Stopped || comms_.is_homing() || !homed;
+    const CommandSource source = !control_session ? CommandSource::None
+                                 : internal       ? CommandSource::Internal
+                                                  : CommandSource::Command;
+    fill_commanded(hand_state.commanded, loop.active_command, frames, source);
     state_buffer_.write(hand_state);
 
     // lifecycle is added by diagnostics() on the user thread
@@ -559,6 +557,39 @@ void HandCore::handle_control_loop_failure(const char* reason, std::uint64_t cyc
   }
 }
 
+void HandCore::fill_commanded(CommandedState& echo, const HandCommand& command,
+                              const canfd::CommandFrames& frames, CommandSource source)
+{
+  const double unset = std::numeric_limits<double>::quiet_NaN();
+  echo.selected_source = source;
+  echo.controller_input_mode = to_command_mode(command.controller);
+  echo.controller_input.fill(unset);
+  echo.controller_output_type = OutputType::None;
+  echo.controller_output.fill(unset);
+  // The hand did not apply the command this cycle, so only its kind is kept
+  if (source != CommandSource::Command) return;
+
+  std::visit(
+      [&echo](const auto& input) {
+        if constexpr (!std::is_same_v<std::decay_t<decltype(input)>, Idle>) {
+          echo.controller_input = input.target;
+        }
+      },
+      command.controller);
+
+  if (frames.mode_of_operation[0] == canfd::mode_of_operation::kCSP) {
+    echo.controller_output_type = OutputType::ActuatorPosition;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      echo.controller_output[i] = static_cast<double>(frames.target_position[i]);
+    }
+  } else {
+    echo.controller_output_type = OutputType::ActuatorEffort;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      echo.controller_output[i] = static_cast<double>(frames.target_effort[i]);
+    }
+  }
+}
+
 // --------------------------------- Helpers ----------------------------------
 
 namespace
@@ -606,30 +637,6 @@ int lock_segments_holding(const void* address)
       },
       &search);
   return search.error;
-}
-
-void fill_commanded(CommandedState& echo, const HandCommand& command,
-                    const canfd::CommandFrames& frames, bool output_available)
-{
-  echo.controller_input = command.controller;
-  if (!output_available) {
-    echo.controller_output = std::monostate{};
-    return;
-  }
-
-  if (frames.mode_of_operation[0] == canfd::mode_of_operation::kCSP) {
-    ActuatorPositionSetpoint output{};
-    for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      output.target_position_cnt[i] = static_cast<double>(frames.target_position[i]);
-    }
-    echo.controller_output = output;
-  } else {
-    ActuatorEffortSetpoint output{};
-    for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      output.target_effort_pct[i] = static_cast<double>(frames.target_effort[i]);
-    }
-    echo.controller_output = output;
-  }
 }
 
 std::size_t joint_of_active(std::size_t active)

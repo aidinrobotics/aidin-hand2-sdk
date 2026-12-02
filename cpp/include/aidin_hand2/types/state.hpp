@@ -60,7 +60,7 @@ enum class HomingState {
 
 // ------------------------------ Actuator fault ------------------------------
 
-// Drive error code 0x603F from the motor drive manual
+// Actuator error code, object 0x603F
 enum class ActuatorFault : std::uint16_t {
   None = 0x0000,
   OverCurrentError = 0x2310,
@@ -121,7 +121,7 @@ struct ActuatorState {
   std::array<std::int16_t, kActuatorCount> current_mA{};
 };
 
-// Straight from the drive statusword and error code, exposed through Diagnostics
+// Straight from the actuator statusword and error code, exposed through Diagnostics
 struct ActuatorHealth {
   std::array<bool, kActuatorCount> enabled{};
   std::array<ActuatorFault, kActuatorCount> fault{};
@@ -145,29 +145,56 @@ struct TactileState {
 
 // ------------------------------- Command echo -------------------------------
 
-struct ActuatorPositionSetpoint {
-  std::array<double, kActuatorCount> target_position_cnt{};
+// The setpoint kind sent to the hand, fixed values, a new type takes the next number
+enum class OutputType {
+  None             = 0,
+  ActuatorPosition = 1,
+  ActuatorEffort   = 2,
 };
 
-struct ActuatorEffortSetpoint {
-  std::array<double, kActuatorCount> target_effort_pct{};
-};
+// OutputType name for logs
+[[nodiscard]] constexpr const char* to_string(OutputType type) noexcept
+{
+  switch (type) {
+    case OutputType::None: return "None";
+    case OutputType::ActuatorPosition: return "ActuatorPosition";
+    case OutputType::ActuatorEffort: return "ActuatorEffort";
+  }
+  return "None";
+}
 
-using ControllerOutput =
-    std::variant<std::monostate, ActuatorPositionSetpoint, ActuatorEffortSetpoint>;
-
-// Command path taken this cycle, None means no TX
+// What controlled the hand this cycle, fixed values
+//   None      nothing sent, the lifecycle is Connected or Faulted
+//   Command   the received command
+//   Internal  the SDK itself: quick stop, homing, or the idle held until homing succeeds
 enum class CommandSource {
-  None,
-  Controller,
-  QuickStop,
-  Homing,
+  None     = 0,
+  Command  = 1,
+  Internal = 2,
 };
 
-// controller_output is the controller output that reaches the motors
+// CommandSource name for logs
+[[nodiscard]] constexpr const char* to_string(CommandSource source) noexcept
+{
+  switch (source) {
+    case CommandSource::None: return "None";
+    case CommandSource::Command: return "Command";
+    case CommandSource::Internal: return "Internal";
+  }
+  return "None";
+}
+
+// One array holds the 16 active joints or the 16 actuators
+static_assert(kActiveJointCount == kActuatorCount);
+
+// controller_input is the command's target, NaN for Idle
+// controller_output is the setpoint sent, encoder count or 0.1% of rated current
+// Both are NaN unless selected_source is Command
 struct CommandedState {
-  ControllerCommand controller_input{Idle{}};
-  ControllerOutput controller_output{};
+  CommandMode controller_input_mode{CommandMode::Idle};
+  std::array<double, kActuatorCount> controller_input{};
+  OutputType controller_output_type{OutputType::None};
+  std::array<double, kActuatorCount> controller_output{};
   CommandSource selected_source{CommandSource::None};
 };
 

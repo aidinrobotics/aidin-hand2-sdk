@@ -49,7 +49,7 @@ const char* what_to_check(ErrorKind kind)
     case ErrorKind::InterfaceUnavailable:
     case ErrorKind::CommunicationLost:
     case ErrorKind::HardwareFault:
-      return "the hardware: CAN interface, cable, hand power, drive faults";
+      return "the hardware: CAN interface, cable, hand power, actuator faults";
 
     // The hand stopped earlier, and the call was refused until reconnect()
     case ErrorKind::HandFaulted:
@@ -102,7 +102,7 @@ int main(int argc, char** argv)
 
     // 4) The command the loop holds, and the same one a recovery has to send again
     //    Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]
-    //    The abduction joints stay at 0, being the coupled axes of the parallel wrist
+    //    The abduction joints stay at 0
     constexpr std::array<bool, kActiveJointCount> is_abduction = {
         false, false, true,  false,   // thumb:  j0 j1 [j2=abd] j3
         true,  false, false,          // index:  [j1=abd] j2 j3

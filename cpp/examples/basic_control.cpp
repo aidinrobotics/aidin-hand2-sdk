@@ -44,7 +44,7 @@ int main(int argc, char** argv)
 
     // 4) Move one joint at a time to 50 deg, hold, then return to 0
     //    Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]
-    //    The abduction joints are skipped, being the coupled axes of the parallel wrist
+    //    The abduction joints are skipped
     constexpr std::array<bool, kActiveJointCount> is_abduction = {
         false, false, true,  false,   // thumb:  j0 j1 [j2=abd] j3
         true,  false, false,          // index:  [j1=abd] j2 j3
