@@ -2,8 +2,8 @@
 
 <a href="https://www.aidinrobotics.co.kr/">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aidin_hand2_logo_dark.webp">
-    <img height="260" src="docs/assets/aidin_hand2_logo.webp" alt="AIDIN Hand Gen2, AIDIN Robotics">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/aidin_robotics_logo_dark.png">
+    <img width="640" src="docs/assets/readme/aidin_robotics_logo_light.png" alt="AIDIN ROBOTICS">
   </picture>
 </a>
 
@@ -30,23 +30,22 @@ The configuration below is verified for building and running the SDK.
 | Operating System | Ubuntu 22.04 / 24.04 |
 | Compiler | GCC ≥ 11 |
 | Build system | CMake ≥ 3.16 |
-| CAN device | CAN FD capable device supported by [SocketCAN](https://docs.kernel.org/networking/can.html) |
-| CAN bitrate | 1 Mbit/s arbitration / 5 Mbit/s data |
+| CAN interface | USB to CAN FD adapter ([SocketCAN](https://docs.kernel.org/networking/can.html)), 1 Mbit/s nominal, 5 Mbit/s data phase |
 | Python bindings (planned) | Python ≥ 3.10, numpy |
 | ROS 2 wrapper (optional) | Humble |
 
-A PREEMPT_RT kernel is recommended for 500 Hz real-time control. Custom or RT-patched kernels (e.g. Jetson) may ship without the CAN driver — enable it yourself.
+A PREEMPT_RT kernel is recommended for 500 Hz real-time control. Custom or RT-patched kernels (e.g. Jetson) may ship without the CAN driver. Enable it yourself.
 
-See [Real-time kernel setup](docs/en/04_real_time_kernel_setup.md) and [CAN-FD setup](docs/en/05_can_fd_setup.md) for setup steps.
+See [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD setup](docs/en/04_can_fd_setup.md) for setup steps.
 
 ## Architecture
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture_dark.svg">
-  <img src="docs/assets/architecture.svg" alt="Architecture">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture_dark.svg">
+  <img src="docs/assets/readme/architecture.svg" alt="Architecture">
 </picture>
 
-For the lifecycle and the command/state API, see the [C++ guide](docs/en/07_cpp_usage_guide.md).
+For the lifecycle and the command/state API, see the [C++ usage guide](docs/en/06_cpp_usage_guide.md).
 
 
 The joint names this documentation uses and each joint's rotation direction can be
@@ -54,7 +53,7 @@ checked by moving them in the viewer below.
 
 <div align="center">
 
-<a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/viewer_preview.webp" alt="AIDIN Hand Gen2 joint viewer"></a>
+<a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/readme/viewer_preview.webp" alt="AIDIN Hand Gen2 joint viewer"></a>
 
 </div>
 
@@ -69,7 +68,7 @@ Build and unit tests (hardware-independent). GitHub Actions runs them on every p
 | arm64 · Ubuntu 22.04 | ✅ |
 | arm64 · Ubuntu 24.04 | ✅ |
 
-The table covers the build and the unit tests only. CAN-FD, PREEMPT_RT and the 500 Hz loop are
+The table covers the build and the unit tests only. CAN FD, PREEMPT_RT and the 500 Hz loop are
 kernel-side and are verified on the device.
 
 ## Build from source
@@ -99,42 +98,41 @@ sudo ldconfig
 
 ### Hardware
 
-- [Specification](docs/en/01_specification.md) — actuator / joint / tactile layout and indices (planned)
-- Mechanical — dimensions, weight, and mounting (planned)
-- Electrical — power, connectors, and CAN wiring (planned)
+- [Specification](docs/en/01_specification.md): Key specifications, joint and actuator order, tactile sensor numbers
+- [Hardware setup](docs/en/02_hardware_setup.md): Mounting and wiring
 
 ### Getting started
 
-- [Real-time kernel setup](docs/en/04_real_time_kernel_setup.md) — PREEMPT_RT kernel and real-time settings
-- [CAN-FD setup](docs/en/05_can_fd_setup.md) — driver check and CAN-FD interface bring-up
-- [SDK build & install](docs/en/06_sdk_build_and_install.md) — build, test, install, and verify with the example
+- [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md): PREEMPT_RT kernel and real-time settings
+- [CAN FD setup](docs/en/04_can_fd_setup.md): driver check and CAN FD interface bring-up
+- [Build and installation](docs/en/05_sdk_build_and_install.md): build, test, install, and verify with the example
 
 ### C++ guide
 
-- [Usage guide](docs/en/07_cpp_usage_guide.md) — creation, operation, homing, commands, observation
-- [API reference](docs/en/08_cpp_api_reference.md) — per-header symbols with field, unit, and contract
-- [Logging](docs/en/09_cpp_logging.md) — log sinks, callbacks, and reading a record
+- [C++ usage guide](docs/en/06_cpp_usage_guide.md): creation, operation, homing, commands, observation
+- [API reference](docs/en/07_cpp_api_reference.md): per-header symbols with field, unit, and contract
+- [C++ logging](docs/en/08_cpp_logging.md): log sinks, callbacks, and reading a record
 
 ### Python guide
 
-- [Usage guide](docs/en/10_python_usage_guide.md) — lifecycle, ownership, and command modes (planned)
-- [API reference](docs/en/11_python_api_reference.md) — type, unit, state, and diagnostics contracts (planned)
-- [Logging](docs/en/12_python_logging.md) — log sinks, callbacks, and diagnostics (planned)
+- [Python usage guide](docs/en/09_python_usage_guide.md): lifecycle, ownership, and command modes (planned)
+- [Python API reference](docs/en/10_python_api_reference.md): type, unit, state, and diagnostics contracts (planned)
+- [Python logging](docs/en/11_python_logging.md): log sinks, callbacks, and diagnostics (planned)
 
 ### Operations
 
-- [Workspace limits](docs/en/14_workspace_limits.md) — the range commands are clamped to
-- [Error messages](docs/en/15_error_messages.md) — the cause and remedy for each error code
+- [Joint limits](docs/en/12_workspace_limits.md): the range commands are clamped to
+- [Error messages](docs/en/13_error_messages.md): the cause and remedy for each error code
 
 ## Related repositories
 
-- [aidin-hand2-ros2](https://github.com/aidinrobotics/aidin-hand2-ros2) — ROS 2 wrapper
-- [aidin-hand2-gui](https://github.com/aidinrobotics/aidin-hand2-gui) — GUI
+- [aidin-hand2-ros2](https://github.com/aidinrobotics/aidin-hand2-ros2): ROS 2 wrapper
+- [aidin-hand2-gui](https://github.com/aidinrobotics/aidin-hand2-gui): GUI
 
 ## License
 
 The AIDIN Hand Gen2 SDK is licensed under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) holds the attribution notice that the license requires a downstream distribution to carry.
 
-The SDK also includes and links third-party software. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists each component with its license and where its source can be obtained, and [licenses/](licenses) holds the full license texts.
+The SDK also includes and links third-party software. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists each component with its license and where its source can be obtained, and [licenses/](licenses) holds the full license texts. The CANable 2.0 Pro firmware in [firmware/canable2/](firmware/canable2) is listed there too.
 
 `cpp/prebuilt/<arch>/libaidin_hand2_kinematics_type_<t>.a` is covered by the same Apache License 2.0 as the rest of the repository. It ships as a binary because the kinematics equations and the hand geometry constants are not published, and the license permits distribution in object form. The build absorbs the archive into `libaidin_hand2.so`, so it is not installed.

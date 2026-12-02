@@ -2,8 +2,8 @@
 
 <a href="https://www.aidinrobotics.co.kr/">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aidin_hand2_logo_dark.webp">
-    <img height="260" src="docs/assets/aidin_hand2_logo.webp" alt="AIDIN Hand Gen2, AIDIN Robotics">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/aidin_robotics_logo_dark.png">
+    <img width="640" src="docs/assets/readme/aidin_robotics_logo_light.png" alt="AIDIN ROBOTICS">
   </picture>
 </a>
 
@@ -13,65 +13,64 @@
 
 [![version](https://img.shields.io/badge/version-0.9.1-blue)](CHANGELOG.md) [![build + unit tests](https://img.shields.io/github/actions/workflow/status/aidinrobotics/aidin-hand2-sdk/ci.yml?branch=main&label=x86_64%20%C2%B7%20arm64%20%7C%20Ubuntu%2022.04%20%7C%2024.04)](https://github.com/aidinrobotics/aidin-hand2-sdk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/aidinrobotics/aidin-hand2-sdk?label=License)](LICENSE)
 
-[Build](#build-from-source) | [Documentation](#documentation) | [Changelog](CHANGELOG.md) | [Official Site](https://www.aidinrobotics.co.kr/) | [English](README.md) | 한국어
+[빌드](#소스에서-빌드) | [문서](#문서) | [변경 이력](CHANGELOG.md) | [공식 사이트](https://www.aidinrobotics.co.kr/) | [English](README.md) | 한국어
 
 </div>
 
-## Latest release
+## 최신 릴리스
 
 [0.9.1](CHANGELOG.md#091---2026-11-18) (2026-11-18). 전체 변경은 [CHANGELOG](CHANGELOG.md)에 있습니다.
 
-## System Requirements
+## 시스템 요구 사항
 
 아래는 SDK 빌드·실행이 검증된 구성입니다.
 
-| Component | Requirement |
+| 구성 요소 | 요구 사항 |
 |---|---|
 | Operating System | Ubuntu 22.04 / 24.04 |
 | Compiler | GCC ≥ 11 |
 | Build system | CMake ≥ 3.16 |
-| CAN device | [SocketCAN](https://docs.kernel.org/networking/can.html)이 지원되는 CAN FD capable device |
-| CAN bitrate | arbitration 1 Mbit/s / data 5 Mbit/s |
+| CAN interface | USB to CAN FD adapter ([SocketCAN](https://docs.kernel.org/networking/can.html)), nominal 1 Mbit/s, data phase 5 Mbit/s |
 | Python bindings (예정) | Python ≥ 3.10, numpy |
 | ROS 2 wrapper (선택) | Humble |
 
-500 Hz 실시간 제어에는 PREEMPT_RT kernel을 권장합니다. 커스텀·RT 패치 kernel(예: Jetson)은 CAN driver가 빠져 있을 수 있어 직접 켜야 합니다.
+500 Hz 실시간 제어에는 PREEMPT_RT kernel을 권장합니다. 커스텀·RT 패치 kernel(예: Jetson)은 CAN driver가 빠져 있을 수 있어 직접 설정해야 합니다.
 
-셋업 절차는 [Real-time kernel setup](docs/ko/04_real_time_kernel_setup.md)과 [CAN-FD setup](docs/ko/05_can_fd_setup.md)을 참고하십시오.
+셋업 절차는 [실시간 kernel 설정](docs/ko/03_real_time_kernel_setup.md)과 [CAN FD 설정](docs/ko/04_can_fd_setup.md)을 참고하십시오.
 
-## Architecture
+## 아키텍처
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture_dark.svg">
-  <img src="docs/assets/architecture.svg" alt="아키텍처">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture_dark.svg">
+  <img src="docs/assets/readme/architecture.svg" alt="아키텍처">
 </picture>
 
-lifecycle과 명령·상태 API는 [C++ guide](docs/ko/07_cpp_usage_guide.md)를 참고하십시오.
+lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_guide.md)를 참고하십시오.
 
 
 문서에서 쓰는 관절 이름과 회전 방향은 아래 뷰어에서 직접 움직여 확인할 수 있습니다.
 
 <div align="center">
 
-<a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/viewer_preview.webp" alt="AIDIN Hand Gen2 joint viewer"></a>
+<a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/readme/viewer_preview.webp" alt="AIDIN Hand Gen2 joint viewer"></a>
 
 </div>
 
-## Testing
+## 테스트
 
 빌드·unit test(하드웨어 비의존). GitHub Actions가 `main`으로의 push와 pull request마다 GitHub 제공 Ubuntu 22.04·24.04 runner에서 x86_64와 arm64 양쪽으로 실행하고, unit test를 ThreadSanitizer로 한 번 더 실행합니다. 위 배지가 최근 결과를 나타냅니다.
 
-| Platform | build + unit tests |
+| 플랫폼 | build + unit tests |
 |---|---|
 | x86_64 · Ubuntu 22.04 | ✅ |
 | x86_64 · Ubuntu 24.04 | ✅ |
 | arm64 · Ubuntu 22.04 | ✅ |
 | arm64 · Ubuntu 24.04 | ✅ |
 
-표가 담는 것은 빌드와 unit test뿐입니다. CAN-FD, PREEMPT_RT, 500 Hz는 커널 쪽이므로 실기에서
+표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz는 커널 쪽이므로 실기에서
 검증합니다.
 
-## Build from source
+## 소스에서 빌드
 
 Install dependencies:
 
@@ -94,46 +93,45 @@ sudo cmake --install cpp/build
 sudo ldconfig
 ```
 
-## Documentation
+## 문서
 
-### Hardware
+### 하드웨어
 
-- [Specification](docs/ko/01_specification.md) — actuator / joint / tactile 배치와 index (예정)
-- Mechanical — 치수, 무게, 마운팅 (예정)
-- Electrical — 전원, 커넥터, CAN 결선 (예정)
+- [사양](docs/ko/01_specification.md): 주요 사양, joint·actuator 순서, tactile 센서 번호
+- [하드웨어 셋업](docs/ko/02_hardware_setup.md): 마운트와 배선
 
-### Getting started
+### 시작하기
 
-- [Real-time kernel setup](docs/ko/04_real_time_kernel_setup.md) — PREEMPT_RT kernel과 real-time settings
-- [CAN-FD setup](docs/ko/05_can_fd_setup.md) — driver 확인과 CAN-FD interface bring-up
-- [SDK build & install](docs/ko/06_sdk_build_and_install.md) — 빌드·테스트·설치와 예제
+- [실시간 kernel 설정](docs/ko/03_real_time_kernel_setup.md): PREEMPT_RT kernel과 실시간 설정
+- [CAN FD 설정](docs/ko/04_can_fd_setup.md): driver 확인과 CAN FD interface bring-up
+- [빌드와 설치](docs/ko/05_sdk_build_and_install.md): 빌드·테스트·설치와 예제
 
-### C++ guide
+### C++ 가이드
 
-- [Usage guide](docs/ko/07_cpp_usage_guide.md) — 생성, 운전, homing, command, 관측
-- [API reference](docs/ko/08_cpp_api_reference.md) — 헤더별 심볼과 필드·단위·계약
-- [Logging](docs/ko/09_cpp_logging.md) — log sink, callback, record 해석
+- [C++ 사용 가이드](docs/ko/06_cpp_usage_guide.md): 생성, 운전, homing, 명령, 관측
+- [API 레퍼런스](docs/ko/07_cpp_api_reference.md): 헤더별 심볼과 필드·단위·계약
+- [C++ 로깅](docs/ko/08_cpp_logging.md): log sink, callback, record 해석
 
-### Python guide
+### Python 가이드
 
-- Usage guide — lifecycle, 소유권, command mode (예정)
-- API reference — type·unit·state·diagnostics 계약 (예정)
-- Logging — log sink, callback, diagnostics (예정)
+- Python 사용 가이드: lifecycle, 소유권, command mode (예정)
+- Python API 레퍼런스: type·unit·state·diagnostics 계약 (예정)
+- Python 로깅: log sink, callback, diagnostics (예정)
 
-### Operations
+### 참고
 
-- [Workspace limits](docs/ko/14_workspace_limits.md) — 명령이 clamp 되는 범위
-- [Error messages](docs/ko/15_error_messages.md) — 오류 번호별 원인과 조치
+- [Joint 동작 범위](docs/ko/12_workspace_limits.md): 명령이 clamp 되는 범위
+- [오류 메시지](docs/ko/13_error_messages.md): 오류 번호별 원인과 조치
 
-## Related repositories
+## 관련 저장소
 
-- [aidin-hand2-ros2](https://github.com/aidinrobotics/aidin-hand2-ros2) — ROS 2 wrapper
-- [aidin-hand2-gui](https://github.com/aidinrobotics/aidin-hand2-gui) — GUI
+- [aidin-hand2-ros2](https://github.com/aidinrobotics/aidin-hand2-ros2): ROS 2 wrapper
+- [aidin-hand2-gui](https://github.com/aidinrobotics/aidin-hand2-gui): GUI
 
-## License
+## 라이선스
 
-AIDIN Hand Gen2 SDK는 [Apache License 2.0](LICENSE)으로 배포됩니다. 라이센스가 하위 배포자에게 유지하도록 요구하는 고지 사항은 [NOTICE](NOTICE) 파일에 있습니다.
+AIDIN Hand Gen2 SDK는 [Apache License 2.0](LICENSE)으로 배포됩니다. 라이선스가 하위 배포자에게 유지하도록 요구하는 고지 사항은 [NOTICE](NOTICE) 파일에 있습니다.
 
-SDK는 서드파티 소프트웨어를 포함하고 링크합니다. 구성 요소별 라이센스와 소스 입수 경로는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 정리했고, 라이센스 전문은 [licenses/](licenses) 디렉터리에 두었습니다.
+SDK는 서드파티 소프트웨어를 포함하고 링크합니다. 구성 요소별 라이선스와 소스 입수 경로는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 정리했고, 라이선스 전문은 [licenses/](licenses) 디렉터리에 두었습니다. [firmware/canable2/](firmware/canable2)의 CANable 2.0 Pro 펌웨어도 같은 문서에 있습니다.
 
 `cpp/prebuilt/<arch>/libaidin_hand2_kinematics_type_<t>.a` 파일에도 repo의 나머지와 동일하게 Apache License 2.0이 적용됩니다. kinematics 방정식과 핸드 기하 상수를 공개하지 않기 때문에 바이너리로 배포하며, Apache License 2.0은 object 형태의 배포를 허용합니다. 빌드가 이 아카이브를 `libaidin_hand2.so`에 흡수하므로 따로 설치되지 않습니다.
