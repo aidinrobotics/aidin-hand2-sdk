@@ -1,0 +1,8 @@
+firmware:      candleLight (gs_usb), multichannel branch
+target:        CANable2_MKS
+board:         Makerbase CANable 2.0 Pro (STM32G431)
+source:        https://github.com/pgreenland/candleLight_fw/tree/multichannel
+commit:        b4dd77144e2aa2a18da7fdf246fe9de7f36b108d
+toolchain:     arm-none-eabi-gcc (15:10.3-2021.07-4) 10.3.1 20210621 (release)
+built:         2026-12-02T09:49:31Z
+sha256:        79d9429a6c8765e3572f0e30bd20a527681841d33bec0d0691d7a136469e2be6
