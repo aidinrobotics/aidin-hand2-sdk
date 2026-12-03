@@ -113,8 +113,8 @@ class HandComms {
   // Actuators that caused the last failure, all false on success
   [[nodiscard]] const std::array<bool, kActuatorCount>& last_homing_failed_actuators() const noexcept;
 
-  // Stage it stopped in and the values seen there, for the debug log
-  [[nodiscard]] const char* last_homing_failure_stage() const noexcept;
+  // Phase it stopped in and the values seen there, for the debug log
+  [[nodiscard]] HomingPhase last_homing_failure_phase() const noexcept;
   [[nodiscard]] const std::array<std::uint16_t, kActuatorCount>& last_homing_status_snapshot() const noexcept;
   [[nodiscard]] const std::array<std::int32_t, kActuatorCount>& last_homing_position_snapshot() const noexcept;
 

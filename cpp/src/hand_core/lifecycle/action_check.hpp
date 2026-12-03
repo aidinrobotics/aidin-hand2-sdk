@@ -64,11 +64,11 @@ enum class HandAction {
 // The reason a stop ended in Faulted, in the words of a "cannot <action>: " message
 [[nodiscard]] std::string stop_failure_reason(std::uint16_t fault_code);
 
-// Builds "<index>,<index>" from the actuators that failed homing, or "none"
-[[nodiscard]] std::string failed_actuator_list(const std::array<bool, kActuatorCount>& failed);
+// Builds "<index>,<index>" from the marked actuators, or "none"
+[[nodiscard]] std::string actuator_list(const std::array<bool, kActuatorCount>& marked);
 
-// Builds "homing failed at stage <stage>:" plus " <index>={status <hex>, pos <count>}" per actuator
-[[nodiscard]] std::string homing_debug_detail(const char* stage,
+// Builds "homing failed at <phase>:" plus " <index>={status <hex>, pos <count>}" per actuator
+[[nodiscard]] std::string homing_debug_detail(const char* phase,
                                               const std::array<bool, kActuatorCount>& failed,
                                               const std::array<std::uint16_t, kActuatorCount>& status,
                                               const std::array<std::int32_t, kActuatorCount>& position);

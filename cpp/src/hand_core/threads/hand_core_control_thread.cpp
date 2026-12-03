@@ -42,6 +42,9 @@ constexpr int kFaultQuickStopCycles = 30;
 // Joint index of an active joint: thumb j0..j3, then j1..j3 of each long finger, skipping each j4
 std::size_t joint_of_active(std::size_t active);
 
+// The issue a homing failure leaves on each actuator it names
+ActuatorIssue homing_issue(HomingOutcome outcome);
+
 }  // namespace
 
 // ------------------------------- Control loop -------------------------------
@@ -265,7 +268,7 @@ bool HandCore::watch_link(LoopState& loop, std::uint64_t cycle, long loss_cycles
   if ((hand_lost | tactile_lost) != 0 && lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
     const auto anomaly = static_cast<std::int32_t>(comms_.last_receive_anomaly());
     enter_faulted(loop, error_code::kReceiveLost, cycle, anomaly, hand_lost == 0,
-                  static_cast<std::uint16_t>(hand_lost | tactile_lost));
+                  static_cast<std::int32_t>(hand_lost | tactile_lost));
   }
   return hand_lost == 0;
 }
@@ -296,16 +299,77 @@ void HandCore::watch_settle(LoopState& loop, const ActuatorStatus& actuator_stat
   }
 }
 
+// A run counts from 0, homing and a pending stop being outside it. Each actuator counts once for a
+// new error or for leaving Operation Enabled without one, LooseSafe counts nothing and Safe leaves
+// out UnderVoltage. The control word ladder resets and re-enables the actuator either way
 void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                                      std::uint64_t cycle)
 {
+  const bool counting = lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running &&
+                        !comms_.is_homing() && !stop_pending_.load(std::memory_order_relaxed);
+  if (counting && !loop.counting) {
+    loop.error_count      = 0;
+    loop.previous_enabled = actuator_status.enabled;
+  }
+  loop.counting = counting;
+
+  const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+  std::array<bool, kActuatorCount> error_set{};
+  std::array<bool, kActuatorCount> enable_lost{};
+  std::array<int, kActuatorCount>  ordinal{};
+  int count = loop.error_count;
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     const ActuatorErrorCode code = actuator_status.error_code[i];
-    if (code == loop.previous_error_code[i]) continue;
-    (void)event_ring_.push({code == ActuatorErrorCode::None ? RealtimeEventKind::ActuatorErrorCleared
-                                                            : RealtimeEventKind::ActuatorErrorSet,
-                            cycle, static_cast<std::int32_t>(i), static_cast<std::int32_t>(code)});
-    loop.previous_error_code[i] = code;
+    if (code != loop.previous_error_code[i]) {
+      if (code == ActuatorErrorCode::None) {
+        (void)event_ring_.push({RealtimeEventKind::ActuatorErrorCleared, cycle, static_cast<std::int32_t>(i), 0});
+      } else {
+        error_set[i] = true;
+      }
+      loop.previous_error_code[i] = code;
+    }
+    // An enable lost with an error code is that error, so only one without counts on its own
+    if (counting && !disabled[i] && loop.previous_enabled[i] && !actuator_status.enabled[i] &&
+        code == ActuatorErrorCode::None) {
+      enable_lost[i] = true;
+    }
+    if (counting) loop.previous_enabled[i] = actuator_status.enabled[i];
+
+    const bool waived = hand_safety_policy_ == SafetyPolicy::LooseSafe ||
+                        (error_set[i] && hand_safety_policy_ == SafetyPolicy::Safe &&
+                         code == ActuatorErrorCode::UnderVoltageError);
+    if (counting && !disabled[i] && (error_set[i] || enable_lost[i]) && !waived) ordinal[i] = ++count;
+  }
+
+  // The cycle that reaches the limit lists every actuator in error then, instead of counting past it
+  if (count >= kErrorLimit && loop.error_count < kErrorLimit &&
+      lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
+    loop.error_count = count;
+    std::int32_t in_error = 0;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (disabled[i] || (actuator_status.error_code[i] == ActuatorErrorCode::None && !enable_lost[i])) continue;
+      in_error |= (1 << i);
+      record_issue(i, ActuatorIssue::ErrorLimitReached);
+    }
+    enter_faulted(loop, error_code::kErrorLimitReached, cycle, 0, true, in_error);
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (!(in_error & (1 << i))) continue;
+      (void)event_ring_.push({RealtimeEventKind::ErrorLimitActuator, cycle, static_cast<std::int32_t>(i),
+                              static_cast<std::int32_t>(actuator_status.error_code[i])});
+    }
+    return;
+  }
+  loop.error_count = count;
+
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    if (error_set[i]) {
+      (void)event_ring_.push({RealtimeEventKind::ActuatorErrorSet, cycle, static_cast<std::int32_t>(i),
+                              static_cast<std::int32_t>(actuator_status.error_code[i]), ordinal[i]});
+    }
+    if (enable_lost[i]) {
+      (void)event_ring_.push({RealtimeEventKind::ActuatorEnableLost, cycle, static_cast<std::int32_t>(i), 0,
+                              ordinal[i]});
+    }
   }
 }
 
@@ -402,8 +466,12 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
   std::int32_t failed_mask = 0;
   if (!homing_ok) {
     const auto& failed = comms_.last_homing_failed_actuators();
-    for (std::size_t i = 0; i < kActuatorCount; ++i)
-      if (failed[i]) failed_mask |= (1 << i);
+    const ActuatorIssue issue = homing_issue(comms_.last_homing_outcome());
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (!failed[i]) continue;
+      failed_mask |= (1 << i);
+      record_issue(i, issue);
+    }
   }
   (void)event_ring_.push({homing_ok ? RealtimeEventKind::HomingCompleted
                                     : RealtimeEventKind::HomingFailed,
@@ -423,7 +491,7 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
 }
 
 void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle,
-                             std::int32_t detail, bool quick_stop, std::uint16_t frames)
+                             std::int32_t detail, bool quick_stop, std::int32_t mask)
 {
   fault_cause_ = {code, cycle, detail};
 
@@ -435,7 +503,8 @@ void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t 
   RealtimeEventKind kind = RealtimeEventKind::FaultEntered;
   if (code == error_code::kReceiveLost) kind = RealtimeEventKind::ReceiveSilence;
   if (code == error_code::kTransmitFailed) kind = RealtimeEventKind::TransmitFailure;
-  (void)event_ring_.push({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, frames});
+  if (code == error_code::kErrorLimitReached) kind = RealtimeEventKind::ErrorLimitReached;
+  (void)event_ring_.push({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, mask});
 }
 
 // Before homing the encoders mean no pose yet, so FK returns NaN
@@ -616,6 +685,20 @@ namespace
 std::size_t joint_of_active(std::size_t active)
 {
   return active < 4 ? active : 5 + 4 * ((active - 4) / 3) + (active - 4) % 3;
+}
+
+ActuatorIssue homing_issue(HomingOutcome outcome)
+{
+  switch (outcome) {
+    case HomingOutcome::EnableTimeout:   return ActuatorIssue::HomingEnableTimeout;
+    case HomingOutcome::DisableTimeout:  return ActuatorIssue::HomingDisableTimeout;
+    case HomingOutcome::ReEnableTimeout: return ActuatorIssue::HomingReEnableTimeout;
+    case HomingOutcome::SetHomeError:    return ActuatorIssue::HomingSetHomeError;
+    case HomingOutcome::SetHomeTimeout:  return ActuatorIssue::HomingSetHomeTimeout;
+    case HomingOutcome::InProgress:
+    case HomingOutcome::Succeeded:       break;
+  }
+  return ActuatorIssue::None;
 }
 
 }  // namespace

@@ -1,7 +1,9 @@
-// 목적: HomingSequence 단계 전이(Enable→ClearDisable→ClearReEnable→Preload→Settle→TriggerWait)와
-//       완료/실패 판정을 합성 StateFrames 로 검증(Transport·HW 무관 순수 로직).
-// 방법: step() 이 반환한 control_word 모드로 "지금 어느 단계인지"를 읽어, 그 단계가 진행하도록
-//       손을 흉내낸 rx(status_word/velocity)를 먹인다. 시간 상수·판정식은 homing_sequence.cpp 검증값을 pin.
+// Purpose: the HomingSequence phase order (Enable, Disable, ReEnable, PushToHardStop,
+//          SwitchToHomingMode, SetHome) and its success and failure verdicts, on synthetic
+//          StateFrames with no transport or hardware
+// Method: the control word mode step() returns tells which phase is running, and the next rx is
+//         the one a hand would send in it. The timing constants and tests are pinned to
+//         homing_sequence.cpp
 
 #include <cstdint>
 #include <cstdio>
@@ -27,7 +29,7 @@ using aidin_hand2::ControlWordMode;
 using aidin_hand2::kActuatorCount;
 namespace canfd = aidin_hand2::canfd;
 
-// CiA402 state 비트. enabled=Ready|SwitchedOn|OperationEnabled, switched_on=Ready|SwitchedOn(bit2 없음).
+// CiA402 state bits: enabled is Ready, SwitchedOn and OperationEnabled, switched on lacks bit2
 constexpr std::uint16_t kEnabled    = aidin_hand2::status_word::kReadyToSwitchOn |
                                       aidin_hand2::status_word::kSwitchedOn |
                                       aidin_hand2::status_word::kOperationEnabled;   // 0x07
@@ -46,29 +48,29 @@ canfd::StateFrames make_rx(std::uint16_t status_word, std::int32_t velocity)
   return rx;
 }
 
-// trigger 단계에서 먹일 status_word 를 trigger cycle 수로 정하는 정책.
+// The status words fed during SetHome, by the number of SetHome cycles so far
 enum class TriggerPolicy { Succeed, Timeout, Error };
 
-// 시퀀스를 적응형 rx 로 구동. 반환한 모드로 현재 단계를 읽어 다음 rx 를 정한다.
-// SwitchOn(=ClearDisable) → Switched On rx, Homing(=TriggerWait) → 정책별 bit12/13, 그 외 → enabled+정지.
+// Drives the sequence with an adaptive rx: SwitchOn (Disable) gets Switched On, Homing (SetHome)
+// gets bit12 or bit13 by policy, and every other mode gets enabled at rest
 void drive(HomingSequence& seq, TriggerPolicy policy)
 {
   canfd::CommandFrames out{};
   canfd::StateFrames rx = make_rx(kEnabled, 0);
   int trigger_cycle = 0, guard = 0;
-  // 시간 기반 Enable 창(2000)·Preload(2000)·Settle(1000) 을 모두 담도록 넉넉히.
+  // Room for the time based enable window (2000), PushToHardStop (2000) and SwitchToHomingMode (1000)
   while (seq.is_active() && guard++ < 12000) {
     const ControlWordMode mode = seq.step(rx, out);
     if (mode == ControlWordMode::SwitchOn) {
-      rx = make_rx(kSwitchedOn, 0);  // ClearDisable: Operation Enabled 에서 빠져나오게
+      rx = make_rx(kSwitchedOn, 0);  // Disable: leave Operation Enabled
     } else if (mode == ControlWordMode::Homing) {
       ++trigger_cycle;
-      std::uint16_t sw = kEnabled;  // bit12=0(진행) 부터 시작
-      if (policy == TriggerPolicy::Succeed && trigger_cycle >= 3) sw |= kAttained;   // 0→1 엣지
-      if (policy == TriggerPolicy::Error   && trigger_cycle >= 3) sw |= kHomingErr;  // 진행 후 에러
+      std::uint16_t sw = kEnabled;  // bit12 starts at 0, homing in progress
+      if (policy == TriggerPolicy::Succeed && trigger_cycle >= 3) sw |= kAttained;   // 0 to 1 edge
+      if (policy == TriggerPolicy::Error   && trigger_cycle >= 3) sw |= kHomingErr;  // error after progress
       rx = make_rx(sw, 0);
     } else {
-      rx = make_rx(kEnabled, 0);  // Enable/Preload/Settle/ClearReEnable: enabled + 정지 + bit12=0
+      rx = make_rx(kEnabled, 0);  // Enable, ReEnable, PushToHardStop, SwitchToHomingMode
     }
   }
 }
@@ -84,27 +86,27 @@ int count_problem(const HomingSequence& seq)
 
 int main()
 {
-  // ── start(): 개시 상태 ──
+  // start(): the initial state
   {
     HomingSequence seq;
-    check(!seq.is_active(), "개시 전 is_active false");
+    check(!seq.is_active(), "not active before start()");
     seq.start();
-    check(seq.is_active(), "start() → active");
-    check(seq.outcome() == HomingOutcome::InProgress, "start() → InProgress");
-    check(!seq.succeeded(), "start() → not succeeded");
+    check(seq.is_active(), "start() makes it active");
+    check(seq.outcome() == HomingOutcome::InProgress, "start() gives InProgress");
+    check(!seq.succeeded(), "start() is not a success");
   }
 
-  // ── 정상 완료: 전 단계 통과 + bit12 0→1 엣지 → Succeeded ──
+  // A full run: every phase passes and bit12 rises from 0 to 1, Succeeded
   {
     HomingSequence seq; seq.start();
     drive(seq, TriggerPolicy::Succeed);
-    check(!seq.is_active(), "성공: 완료(is_active false)");
-    check(seq.succeeded() && seq.outcome() == HomingOutcome::Succeeded, "성공: Succeeded");
-    check(count_problem(seq) == 0, "성공: problem actuator 없음");
+    check(!seq.is_active(), "success: ended");
+    check(seq.succeeded() && seq.outcome() == HomingOutcome::Succeeded, "success: Succeeded");
+    check(count_problem(seq) == 0, "success: no failed actuator");
   }
 
-  // ── 1-pass: Homing 트리거는 한 번만 관측된다(재영점 없음). 하드스톱에서 떼는 것은 homing 뒤의
-  //    대기 명령이 담당하므로 시퀀스는 영점 한 번으로 끝난다. ──
+  // One pass: the homing trigger is seen once, with no second origin. Backing off the hard stop
+  // belongs to the hold command after homing, so the sequence ends on one origin
   {
     HomingSequence seq;
     seq.start();
@@ -122,75 +124,63 @@ int main()
       } else if (now_homing) {
         ++trigger_cycle;
         std::uint16_t sw = kEnabled;
-        if (trigger_cycle >= 3) sw |= kAttained;  // bit12 0→1 엣지
+        if (trigger_cycle >= 3) sw |= kAttained;  // bit12 0 to 1 edge
         rx = make_rx(sw, 0);
       } else {
         rx = make_rx(kEnabled, 0);
       }
     }
-    check(!seq.is_active() && seq.succeeded(), "1-pass: 최종 Succeeded");
-    check(homing_entries == 1, "1-pass: Homing 트리거가 한 번만 관측");
+    check(!seq.is_active() && seq.succeeded(), "one pass: Succeeded");
+    check(homing_entries == 1, "one pass: the homing trigger is seen once");
   }
 
-  // ── Enable 타임아웃: 전 모터 계속 not-enabled(present 전무) → EnableTimeout, 전 actuator problem ──
+  // Enable timeout: no actuator ever enabled, EnableTimeout naming every actuator
   {
     HomingSequence seq; seq.start();
     canfd::CommandFrames out{};
     const canfd::StateFrames not_enabled = make_rx(0, 0);
     int guard = 0;
     while (seq.is_active() && guard++ < 2100) seq.step(not_enabled, out);
-    check(!seq.is_active(), "enable timeout: 종료");
+    check(!seq.is_active(), "enable timeout: ended");
     check(seq.outcome() == HomingOutcome::EnableTimeout, "enable timeout: EnableTimeout");
-    check(count_problem(seq) == (int)kActuatorCount, "enable timeout: 전 actuator problem");
+    check(count_problem(seq) == (int)kActuatorCount, "enable timeout: every actuator failed");
   }
 
-  // ── 결측 모터 자동 제외: 모터 4개(idx 7,8,9,10)는 끝까지 not-enabled, 나머지는 정상 →
-  //    연결된 모터만으로 preload/homing 진행해 Succeeded, problem 없음 ──
+  // Every actuator not disabled has to enable: four of them (7 to 10) never do, so homing fails
+  // in Enable naming exactly those four
   {
     HomingSequence seq; seq.start();
-    // 죽은 모터: Enable 창에서 Operation Enabled 를 못 봄 → present 제외. 항상 status_word=0.
     const bool dead[kActuatorCount] = {false,false,false,false,false,false,false,
                                        true, true, true, true,
                                        false,false,false,false,false};
     canfd::CommandFrames out{};
     canfd::StateFrames rx = make_rx(kEnabled, 0);
     for (std::size_t i = 0; i < kActuatorCount; ++i) if (dead[i]) rx.status_word[i] = 0;
-    int trigger_cycle = 0, guard = 0;
-    while (seq.is_active() && guard++ < 12000) {
-      const ControlWordMode mode = seq.step(rx, out);
-      // 반환된 모드로 다음 rx 결정 (drive() 와 동일 정책). 죽은 모터는 언제나 status_word=0.
-      std::uint16_t live = kEnabled;
-      if (mode == ControlWordMode::SwitchOn) {
-        live = kSwitchedOn;  // ClearDisable: Operation Enabled 에서 빠져나오게
-      } else if (mode == ControlWordMode::Homing) {
-        ++trigger_cycle;
-        live = kEnabled;
-        if (trigger_cycle >= 3) live |= kAttained;  // 살아있는 모터에 0→1 엣지
-      }
-      rx = make_rx(live, 0);
-      for (std::size_t i = 0; i < kActuatorCount; ++i) if (dead[i]) rx.status_word[i] = 0;
-    }
-    check(!seq.is_active(), "결측 제외: 종료");
-    check(seq.succeeded() && seq.outcome() == HomingOutcome::Succeeded, "결측 제외: 살아있는 모터로 Succeeded");
-    check(count_problem(seq) == 0, "결측 제외: problem 없음(죽은 모터는 제외되어 원인 아님)");
+    int guard = 0;
+    while (seq.is_active() && guard++ < 2100) seq.step(rx, out);
+    check(!seq.is_active(), "dead actuators: ended");
+    check(seq.outcome() == HomingOutcome::EnableTimeout, "dead actuators: EnableTimeout");
+    bool named = true;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) named &= seq.failed_actuators()[i] == dead[i];
+    check(named, "dead actuators: exactly the ones that never enabled are named");
   }
 
-  // ── Trigger 타임아웃: bit12 계속 0(진행중만) → TriggerTimeout, 실패 ──
+  // SetHome timeout: bit12 stays 0, only in progress, SetHomeTimeout
   {
     HomingSequence seq; seq.start();
     drive(seq, TriggerPolicy::Timeout);
-    check(!seq.is_active(), "trigger timeout: 종료");
-    check(!seq.succeeded() && seq.outcome() == HomingOutcome::TriggerTimeout, "trigger timeout: TriggerTimeout");
-    check(count_problem(seq) == (int)kActuatorCount, "trigger timeout: 전 actuator problem(미attained)");
+    check(!seq.is_active(), "set home timeout: ended");
+    check(!seq.succeeded() && seq.outcome() == HomingOutcome::SetHomeTimeout, "set home timeout: SetHomeTimeout");
+    check(count_problem(seq) == (int)kActuatorCount, "set home timeout: every actuator that did not attain failed");
   }
 
-  // ── Homing error: 트리거 후 bit13 → HomingError ──
+  // Homing error: bit13 after the trigger, SetHomeError
   {
     HomingSequence seq; seq.start();
     drive(seq, TriggerPolicy::Error);
-    check(!seq.is_active(), "homing error: 종료");
-    check(!seq.succeeded() && seq.outcome() == HomingOutcome::HomingError, "homing error: HomingError");
-    check(count_problem(seq) == (int)kActuatorCount, "homing error: 전 actuator problem");
+    check(!seq.is_active(), "homing error: ended");
+    check(!seq.succeeded() && seq.outcome() == HomingOutcome::SetHomeError, "homing error: SetHomeError");
+    check(count_problem(seq) == (int)kActuatorCount, "homing error: every actuator failed");
   }
 
   if (g_failures == 0) std::printf("homing_sequence: all passed\n");

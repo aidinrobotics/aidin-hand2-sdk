@@ -13,19 +13,19 @@ namespace
 
 // Sequence parameters, confirmed on hardware
 // Percent of rated current, 1000 being 100%
-constexpr std::int16_t kPreloadEffort = -800;
-constexpr std::int16_t kMaxEffort     = 1000;
-// Preload ends on a fixed duration rather than a velocity test, which the small vibration
+constexpr std::int16_t kPushEffort = -800;
+constexpr std::int16_t kMaxEffort  = 1000;
+// PushToHardStop ends on a fixed duration rather than a velocity test, which the small vibration
 // at the settling point would make unrepeatable
-constexpr int          kPreloadCycles    = 2000;
-constexpr int          kSettleCycles     = 1000;
+constexpr int          kPushCycles   = 2000;
+constexpr int          kSwitchCycles = 1000;
 
-// Tail of Settle spent in mode 6, so the next stage can raise bit4
-constexpr int          kEdgeCycles       = 1000;
+// Tail of SwitchToHomingMode spent in mode 6, so SetHome can raise bit4
+constexpr int          kEdgeCycles   = 1000;
 // Timeouts, which only lengthen the wait on failure
 constexpr int          kEnableTimeoutCycles  = 2000;  // 4s @500Hz
-constexpr int          kClearTimeoutCycles   = 2000;  // 4s @500Hz
-constexpr int          kTriggerTimeoutCycles = 2000;  // 4s @500Hz
+constexpr int          kClearTimeoutCycles   = 2000;  // 4s @500Hz, Disable and ReEnable
+constexpr int          kSetHomeTimeoutCycles = 2000;  // 4s @500Hz
 
 using ActuatorMask = std::array<bool, kActuatorCount>;
 
@@ -35,7 +35,7 @@ bool any_present(const ActuatorMask& present)
   return false;
 }
 
-// Absent actuators get effort 0, so nothing pushes a motor that is not there
+// Actuators not taking part get effort 0, so nothing pushes a motor that is left out
 // The control word is filled in afterwards by the caller
 void fill_homing_command(canfd::CommandFrames& frames, const ActuatorMask& present,
                          std::int8_t mode_of_operation, std::int16_t target_effort)
@@ -50,7 +50,7 @@ void fill_homing_command(canfd::CommandFrames& frames, const ActuatorMask& prese
 }
 
 
-// Every all_ and no_ test below counts present actuators only
+// Every all_ and no_ test below counts the actuators taking part only
 bool all_present_operation_enabled(const canfd::StateFrames& received_frames, const ActuatorMask& present)
 {
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
@@ -60,7 +60,7 @@ bool all_present_operation_enabled(const canfd::StateFrames& received_frames, co
   return true;
 }
 
-// Whether every present actuator has left Operation Enabled for Switched On
+// Whether every actuator taking part has left Operation Enabled for Switched On
 bool no_present_operation_enabled(const canfd::StateFrames& received_frames, const ActuatorMask& present)
 {
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
@@ -70,7 +70,7 @@ bool no_present_operation_enabled(const canfd::StateFrames& received_frames, con
   return true;
 }
 
-// Whether bit12 has been cleared on every present actuator, giving a known 0 baseline
+// Whether bit12 has been cleared on every actuator taking part, giving a known 0 baseline
 bool all_present_homing_attained_clear(const canfd::StateFrames& received_frames, const ActuatorMask& present)
 {
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
@@ -84,14 +84,15 @@ bool all_present_homing_attained_clear(const canfd::StateFrames& received_frames
 
 void HomingSequence::start(const std::array<bool, kActuatorCount>& disabled)
 {
-  active_    = true;
-  outcome_   = HomingOutcome::InProgress;
-  disabled_  = disabled;
-  present_.fill(false);
+  active_  = true;
+  outcome_ = HomingOutcome::InProgress;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) present_[i] = !disabled[i];
+  enabled_seen_.fill(false);
   in_progress_seen_.fill(false);
   attained_.fill(false);
   failed_.fill(false);
-  enter_stage(Stage::Enable);
+  failed_phase_ = HomingPhase::Enable;
+  enter_phase(HomingPhase::Enable);
 }
 
 void HomingSequence::cancel()
@@ -100,132 +101,94 @@ void HomingSequence::cancel()
   active_ = false;
 }
 
-void HomingSequence::enter_stage(Stage next_stage)
+void HomingSequence::enter_phase(HomingPhase next_phase)
 {
-  stage_           = next_stage;
-  stage_cycle_     = 0;
-  stop_hold_cycle_ = 0;
-}
-
-HomingPhase HomingSequence::current_phase() const noexcept
-{
-  switch (stage_) {
-    case Stage::Enable:
-    case Stage::ClearDisable:
-    case Stage::ClearReEnable:  return HomingPhase::Preparing;
-    case Stage::Preload:        return HomingPhase::PreloadingToHardStop;
-    case Stage::Settle:
-    case Stage::TriggerWait:    return HomingPhase::SettingOrigin;
-  }
-  return HomingPhase::Preparing;
-}
-
-const char* HomingSequence::failed_stage_name() const noexcept
-{
-  switch (failed_stage_) {
-    case Stage::Enable:         return "Enable";
-    case Stage::ClearDisable:   return "ClearDisable";
-    case Stage::ClearReEnable:  return "ClearReEnable";
-    case Stage::Preload:        return "Preload";
-    case Stage::Settle:         return "Settle";
-    case Stage::TriggerWait:    return "TriggerWait";
-  }
-  return "Unknown";
+  phase_       = next_phase;
+  phase_cycle_ = 0;
 }
 
 ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::CommandFrames& out)
 {
   ControlWordMode control_word_mode = ControlWordMode::Enable;
-  ++stage_cycle_;
-  // Kept to tell whether this cycle ended the sequence, and in which stage
+  ++phase_cycle_;
+  // Kept to tell whether this cycle ended the sequence, and in which phase
   const bool was_active = active_;
-  const Stage entry_stage = stage_;
-  switch (stage_) {
-    case Stage::Enable:
-      // present is decided here: each cycle latches whoever reached Operation Enabled, so the
-      // window only has to run out when an actuator never answers and must be left out
-      {
-        ActuatorMask enable_targets{};
-        for (std::size_t i = 0; i < kActuatorCount; ++i) enable_targets[i] = !disabled_[i];
-        fill_homing_command(out, enable_targets, canfd::mode_of_operation::kCST, 0);
-      }
+  const HomingPhase entry_phase = phase_;
+  switch (phase_) {
+    case HomingPhase::Enable:
+      // Each cycle latches whoever reached Operation Enabled, and every actuator taking part has to
+      // be latched before the window closes
+      fill_homing_command(out, present_, canfd::mode_of_operation::kCST, 0);
       {
         bool all_latched = true;
         for (std::size_t i = 0; i < kActuatorCount; ++i) {
-          if (disabled_[i]) continue;
-          if (rx.status_word[i] & status_word::kOperationEnabled) present_[i] = true;
-          if (!present_[i]) all_latched = false;
+          if (!present_[i]) continue;
+          if (rx.status_word[i] & status_word::kOperationEnabled) enabled_seen_[i] = true;
+          if (!enabled_seen_[i]) all_latched = false;
         }
         // any_present also rules out an all-disabled mask, which must still time out
         if (all_latched && any_present(present_)) {
-          enter_stage(Stage::ClearDisable);
-        } else if (stage_cycle_ >= kEnableTimeoutCycles) {
-          if (any_present(present_)) {
-            enter_stage(Stage::ClearDisable);
-          } else {
-            // Nothing responded, so every actuator is reported as the cause
-            failed_.fill(true);
-            outcome_ = HomingOutcome::EnableTimeout;
-            active_  = false;
-          }
+          enter_phase(HomingPhase::Disable);
+        } else if (phase_cycle_ >= kEnableTimeoutCycles) {
+          for (std::size_t i = 0; i < kActuatorCount; ++i) failed_[i] = present_[i] && !enabled_seen_[i];
+          outcome_ = HomingOutcome::EnableTimeout;
+          active_  = false;
         }
       }
       break;
 
-    case Stage::ClearDisable:
-      // Runs before the push, because 0x07 drops the power stage and pressed fingers would slip
+    case HomingPhase::Disable:
       fill_homing_command(out, present_, canfd::mode_of_operation::kHoming, 0);
       control_word_mode = ControlWordMode::SwitchOn;
       if (no_present_operation_enabled(rx, present_)) {
-        enter_stage(Stage::ClearReEnable);
-      } else if (stage_cycle_ >= kClearTimeoutCycles) {
+        enter_phase(HomingPhase::ReEnable);
+      } else if (phase_cycle_ >= kClearTimeoutCycles) {
         for (std::size_t i = 0; i < kActuatorCount; ++i)
           failed_[i] = present_[i] && (rx.status_word[i] & status_word::kOperationEnabled) != 0;
-        outcome_ = HomingOutcome::ClearTimeout;
+        outcome_ = HomingOutcome::DisableTimeout;
         active_  = false;
       }
       break;
 
-    case Stage::ClearReEnable:
+    case HomingPhase::ReEnable:
       // Re-entering Operation Enabled clears bit12
       // Only valid in mode 6, since that is where bit12 means homing attained
       fill_homing_command(out, present_, canfd::mode_of_operation::kHoming, 0);
       control_word_mode = ControlWordMode::Enable;
       if (all_present_operation_enabled(rx, present_) && all_present_homing_attained_clear(rx, present_)) {
-        enter_stage(Stage::Preload);
-      } else if (stage_cycle_ >= kClearTimeoutCycles) {
+        enter_phase(HomingPhase::PushToHardStop);
+      } else if (phase_cycle_ >= kClearTimeoutCycles) {
         for (std::size_t i = 0; i < kActuatorCount; ++i)
           failed_[i] = present_[i] && (!(rx.status_word[i] & status_word::kOperationEnabled) ||
                         (rx.status_word[i] & status_word::kHomingAttained));
-        outcome_ = HomingOutcome::ClearTimeout;
+        outcome_ = HomingOutcome::ReEnableTimeout;
         active_  = false;
       }
       break;
 
-    case Stage::Preload:
-      // Pushes to the hard stop in CST, which puts the physical zero in place
-      fill_homing_command(out, present_, canfd::mode_of_operation::kCST, kPreloadEffort);
-      if (stage_cycle_ >= kPreloadCycles) {
-        enter_stage(Stage::Settle);
+    case HomingPhase::PushToHardStop:
+      fill_homing_command(out, present_, canfd::mode_of_operation::kCST, kPushEffort);
+      if (phase_cycle_ >= kPushCycles) {
+        enter_phase(HomingPhase::SwitchToHomingMode);
       }
       break;
 
-    case Stage::Settle:
-      // Holds the CST push so nothing slips off the hard stop, switching to mode 6 only at the end
+    case HomingPhase::SwitchToHomingMode:
+      // Holds the push so nothing slips off the hard stop, switching to mode 6 for the tail
       fill_homing_command(
         out, present_,
-        (stage_cycle_ > kSettleCycles - kEdgeCycles) ? canfd::mode_of_operation::kHoming
+        (phase_cycle_ > kSwitchCycles - kEdgeCycles) ? canfd::mode_of_operation::kHoming
                                                      : canfd::mode_of_operation::kCST,
-        kPreloadEffort);
+        kPushEffort);
       control_word_mode = ControlWordMode::Enable;
-      if (stage_cycle_ >= kSettleCycles) {
-        enter_stage(Stage::TriggerWait);
+      if (phase_cycle_ >= kSwitchCycles) {
+        enter_phase(HomingPhase::SetHome);
       }
       break;
 
-    case Stage::TriggerWait:
+    case HomingPhase::SetHome:
       // Completion means the drive origin, the SDK's count 0, is the hard stop
-      fill_homing_command(out, present_, canfd::mode_of_operation::kHoming, kPreloadEffort);
+      fill_homing_command(out, present_, canfd::mode_of_operation::kHoming, kPushEffort);
       control_word_mode = ControlWordMode::Homing;
       if (evaluate_homing_trigger(rx)) {
         outcome_ = HomingOutcome::Succeeded;
@@ -233,9 +196,9 @@ ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::Comman
       }
       break;
   }
-  // Snapshot the stage and the observed values when this cycle ends in a failure
+  // Snapshot the phase and the observed values when this cycle ends in a failure
   if (was_active && !active_ && outcome_ != HomingOutcome::Succeeded) {
-    failed_stage_ = entry_stage;
+    failed_phase_ = entry_phase;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       failed_status_snapshot_[i]   = rx.status_word[i];
       failed_position_snapshot_[i] = rx.actual_position[i];
@@ -266,14 +229,14 @@ bool HomingSequence::evaluate_homing_trigger(const canfd::StateFrames& rx)
     if (!attained_[i]) all_attained = false;
   }
   if (any_error) {
-    outcome_ = HomingOutcome::HomingError;
+    outcome_ = HomingOutcome::SetHomeError;
     active_  = false;
     return false;
   }
-  if (stage_cycle_ >= kTriggerTimeoutCycles && !all_attained) {
+  if (phase_cycle_ >= kSetHomeTimeoutCycles && !all_attained) {
     for (std::size_t i = 0; i < kActuatorCount; ++i)
       if (present_[i] && !attained_[i]) failed_[i] = true;
-    outcome_ = HomingOutcome::TriggerTimeout;
+    outcome_ = HomingOutcome::SetHomeTimeout;
     active_  = false;
     return false;
   }

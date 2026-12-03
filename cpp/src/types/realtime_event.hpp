@@ -18,6 +18,11 @@ enum class RealtimeEventKind : std::int32_t {
   // Actuator and homing observations
   ActuatorErrorSet,
   ActuatorErrorCleared,
+  ActuatorEnableLost,
+
+  // The E507 fault, then one ErrorLimitActuator per actuator in error that cycle
+  ErrorLimitReached,
+  ErrorLimitActuator,
   HomingPhaseEntered,
   HomingCompleted,
   HomingFailed,
@@ -43,7 +48,9 @@ struct RealtimeEvent {
   // LinkSettled the missing frames, bit i being canfd::StateFrame i
   std::int32_t detail{};
 
-  // HomingFailed and LinkSettled: bit i is actuator i, ReceiveSilence: bit i is canfd::StateFrame i
+  // HomingFailed, LinkSettled and ErrorLimitReached: bit i is actuator i, ReceiveSilence: bit i is
+  // canfd::StateFrame i, ActuatorErrorSet and ActuatorEnableLost: the count in this run, 0 = not
+  // counted
   std::int32_t mask{};
 };
 

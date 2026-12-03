@@ -32,8 +32,8 @@ std::string error_description(std::int32_t error_code);
 // Builds "<index>, <index>" from the bitmask, empty when no bit is set
 std::string actuator_mask_text(std::int32_t mask);
 
-// Builds "step (<n>/3) <what it is doing>", keeping the CiA402 stage names out of user messages
-std::string homing_phase_text(HomingPhase phase);
+// Builds ", <count> of <limit>", empty for an error the policy does not count
+std::string count_text(std::int32_t count, int limit);
 
 }  // namespace
 
@@ -76,7 +76,29 @@ void HandCore::log_pending_events()
       case RealtimeEventKind::ActuatorErrorSet:
         // The error mask keeps the other actuators running, so this is a warning
         log_warn(hand_side_, "actuator " + std::to_string(event.actuator_index) + " " +
-                                 error_description(event.detail));
+                                 error_description(event.detail) + count_text(event.mask, kErrorLimit));
+        break;
+      case RealtimeEventKind::ActuatorEnableLost:
+        log_warn(hand_side_, "actuator " + std::to_string(event.actuator_index) + " EnableLost" +
+                                 count_text(event.mask, kErrorLimit));
+        break;
+      case RealtimeEventKind::ErrorLimitReached: {
+        // The actuator lines follow, and the block is written with the last of them
+        count_limit_lines_ = 0;
+        for (std::size_t i = 0; i < kActuatorCount; ++i) {
+          if (event.mask & (1 << i)) ++count_limit_lines_;
+        }
+        const std::string limit = std::to_string(kErrorLimit);
+        last_limit_text_ = "actuator error limit reached (" + limit + " of " + limit + "), " +
+                           std::to_string(count_limit_lines_) +
+                           (count_limit_lines_ == 1 ? " actuator in error:" : " actuators in error:");
+        if (count_limit_lines_ == 0) log_critical(hand_side_, error_code::kErrorLimitReached, last_limit_text_);
+        break;
+      }
+      case RealtimeEventKind::ErrorLimitActuator:
+        last_limit_text_ += "\nactuator " + std::to_string(event.actuator_index) + " " +
+                            (event.detail == 0 ? std::string("EnableLost") : error_description(event.detail));
+        if (--count_limit_lines_ == 0) log_critical(hand_side_, error_code::kErrorLimitReached, last_limit_text_);
         break;
       case RealtimeEventKind::ActuatorErrorCleared:
         log_info(hand_side_, "actuator " + std::to_string(event.actuator_index) + " error cleared");
@@ -99,8 +121,7 @@ void HandCore::log_pending_events()
         break;
       }
       case RealtimeEventKind::HomingPhaseEntered:
-        log_info(hand_side_, std::string("homing: ") +
-                 homing_phase_text(static_cast<HomingPhase>(event.detail)));
+        log_info(hand_side_, std::string("homing ") + homing_phase_label(static_cast<HomingPhase>(event.detail)));
         break;
       case RealtimeEventKind::HomingCompleted:
         log_info(hand_side_, "homing complete, home position established");
@@ -118,7 +139,7 @@ void HandCore::log_pending_events()
           const auto outcome = static_cast<HomingOutcome>(event.detail);
           const std::string actuators = actuator_mask_text(event.mask);
           log_warn(hand_side_, error_code::kHomingFailed,
-                   std::string("homing failed at ") + homing_phase_text(homing_failure_phase(outcome)) +
+                   std::string("homing failed at ") + homing_phase_label(homing_failure_phase(outcome)) +
                        ": " + homing_failure_reason(outcome) +
                        (actuators.empty() ? "" : " (actuators " + actuators + ")"));
         }
@@ -160,6 +181,12 @@ std::string error_description(std::int32_t error_code)
   return std::string(to_string(static_cast<ActuatorErrorCode>(error_code))) + " (" + hex_text + ")";
 }
 
+std::string count_text(std::int32_t count, int limit)
+{
+  if (count <= 0) return "";
+  return ", " + std::to_string(count) + " of " + std::to_string(limit);
+}
+
 std::string actuator_mask_text(std::int32_t mask)
 {
   std::string list;
@@ -169,16 +196,6 @@ std::string actuator_mask_text(std::int32_t mask)
     list += std::to_string(i);
   }
   return list;
-}
-
-std::string homing_phase_text(HomingPhase phase)
-{
-  switch (phase) {
-    case HomingPhase::Preparing:            return "step (1/3) preparing actuators";
-    case HomingPhase::PreloadingToHardStop: return "step (2/3) pressing to hard stop";
-    case HomingPhase::SettingOrigin:        return "step (3/3) setting origin";
-  }
-  return "step";
 }
 
 }  // namespace

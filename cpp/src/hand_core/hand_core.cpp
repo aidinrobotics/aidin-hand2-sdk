@@ -82,6 +82,16 @@ Status drop_invalid_command(HandSide side, std::atomic<std::uint64_t>& count,
 // -1 = lost, and 0 = never arrived counts once the settle time has passed
 bool frame_missing(float interval_ms, bool settled);
 
+// The actuator errors a hand policy lets run() and home() clear on the way, and lets clear_fault()
+// leave behind
+bool tolerated_error(SafetyPolicy policy, ActuatorErrorCode code);
+
+// Tactile frames link_health shows as lost, bit i being canfd::StateFrame i
+std::uint16_t lost_tactile_frames(const LinkHealth& link);
+
+// Actuators diagnostics marks NoResponse
+std::array<bool, kActuatorCount> silent_actuators(const Diagnostics& diagnostics);
+
 }  // namespace
 
 // ------------------------------- Construction -------------------------------
@@ -476,6 +486,7 @@ HandState HandCore::state() const
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
+  std::lock_guard<std::mutex> lock(observation_mutex_);
   HandState latest{};
   if (state_buffer_.read(latest)) {
     last_state_ = latest;
@@ -488,6 +499,7 @@ TactileState HandCore::tactile_bias() const
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
+  std::lock_guard<std::mutex> lock(observation_mutex_);
   TactileState latest{};
   if (tactile_bias_buffer_.read(latest)) last_tactile_bias_ = latest;
   return last_tactile_bias_;
@@ -498,9 +510,13 @@ Diagnostics HandCore::diagnostics() const
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
-  Diagnostics latest{};
-  if (diagnostics_buffer_.read(latest)) last_diagnostics_ = latest;
-  Diagnostics diagnostics = last_diagnostics_;
+  Diagnostics diagnostics{};
+  {
+    std::lock_guard<std::mutex> lock(observation_mutex_);
+    Diagnostics latest{};
+    if (diagnostics_buffer_.read(latest)) last_diagnostics_ = latest;
+    diagnostics = last_diagnostics_;
+  }
   // Loaded first, so fault_cause_ is read only after Faulted has been seen
   diagnostics.lifecycle = lifecycle_.load();
   diagnostics.error_code = diagnostics.lifecycle == HandLifecycle::Faulted ? fault_cause_.code : 0;
@@ -578,7 +594,22 @@ Status HandCore::check_allowed(HandAction action, bool require_homed) const
   const HandLifecycle requested = requested_lifecycle_.load();
   const bool homed = require_homed ? homing_state_.load() == HomingState::Succeeded : true;
   const std::uint16_t fault_code = observed == HandLifecycle::Faulted ? fault_cause_.code : 0;
-  return check_action_allowed(action, requested, observed, request_destroy_.load(), fault_code, homed);
+  Status allowed = check_action_allowed(action, requested, observed, request_destroy_.load(), fault_code, homed);
+
+  // The limit's refusal names the actuators that reached it, as its log does
+  if (allowed.code == error_code::kErrorLimitReached && !allowed.message.empty() && allowed.message.back() == ')') {
+    const Diagnostics latest = diagnostics();
+    std::string list;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      const ActuatorHealth& actuator = latest.actuator_health[i];
+      if (actuator.issue != ActuatorIssue::ErrorLimitReached) continue;
+      if (!list.empty()) list += ", ";
+      list += std::to_string(i) + " " +
+              (actuator.actuator_error_code == ActuatorErrorCode::None ? "EnableLost" : to_string(actuator.actuator_error_code));
+    }
+    if (!list.empty()) allowed.message.insert(allowed.message.size() - 1, ": " + list);
+  }
+  return allowed;
 }
 
 Status HandCore::open_link(const char* operation)
@@ -667,6 +698,9 @@ Status HandCore::enable_control()
   if (Status settled = wait_settled("run hand", epoch); !settled.ok()) {
     return settled;
   }
+  if (Status ready = check_start("run hand"); !ready.ok()) {
+    return ready;
+  }
   request_control(true);
   switch (wait_observed(HandLifecycle::Running, kEnableTimeoutNanoseconds, epoch)) {
     case WaitResult::Reached:
@@ -724,14 +758,14 @@ Status HandCore::home_locked()
     return check_allowed(HandAction::Home);
   }
 
-  // CiA402 wording stays in the debug log, and the step and reason in the RT log of the failure
-  log_debug(hand_side_, homing_debug_detail(comms_.last_homing_failure_stage(),
-                                            comms_.last_homing_failed_actuators(),
+  // CiA402 wording stays in the debug log, and the reason in the RT log of the failure
+  const char* phase = homing_phase_label(comms_.last_homing_failure_phase());
+  log_debug(hand_side_, homing_debug_detail(phase, comms_.last_homing_failed_actuators(),
                                             comms_.last_homing_status_snapshot(),
                                             comms_.last_homing_position_snapshot()));
-  const std::string actuators = failed_actuator_list(comms_.last_homing_failed_actuators());
-  return return_to_connected(
-      {error_code::kHomingFailed, "cannot home hand: homing failed (actuators " + actuators + ")"});
+  const std::string actuators = actuator_list(comms_.last_homing_failed_actuators());
+  return return_to_connected({error_code::kHomingFailed, std::string("cannot home hand: homing failed at ") +
+                                                             phase + " (actuators " + actuators + ")"});
 }
 
 // Right after connect() this waits up to the settle time, the only wait in start_homing()
@@ -746,6 +780,9 @@ Status HandCore::start_homing_locked(std::uint64_t epoch)
   clear_recorded_issues();
   if (Status settled = wait_settled("home hand", epoch); !settled.ok()) {
     return settled;
+  }
+  if (Status ready = check_start("home hand"); !ready.ok()) {
+    return ready;
   }
   homing_state_.store(HomingState::InProgress);
 
@@ -799,6 +836,10 @@ Status HandCore::return_to_connected(Status failure)
 Status HandCore::clear_actuator_errors()
 {
   const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+  const std::array<bool, kActuatorCount> silent = silent_actuators(diagnostics());
+  if (std::find(silent.begin(), silent.end(), true) != silent.end()) {
+    return {error_code::kNoResponse, "cannot clear fault: actuators not responding (" + actuator_list(silent) + ")"};
+  }
   if (actuator_error_list(diagnostics(), disabled).empty()) {
     return {};
   }
@@ -818,16 +859,27 @@ Status HandCore::clear_actuator_errors()
     const std::uint16_t code = fault_cause_.code;
     return {code, "cannot clear fault: hand faulted (" + fault_phrase(code) + ")"};
   }
-  if (!remaining.empty()) {
-    const Diagnostics latest = diagnostics();
-    for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      if (!disabled[i] && latest.actuator_health[i].actuator_error_code != ActuatorErrorCode::None) {
-        record_issue(i, ActuatorIssue::ErrorClearFailed);
-      }
-    }
-    return {error_code::kErrorClearFailed, "cannot clear fault: actuator errors not cleared (" + remaining + ")"};
+  if (remaining.empty()) {
+    return {};
   }
-  return {};
+
+  // What the hand policy lets run() and home() clear on the way may stay, with a warning
+  const Diagnostics latest = diagnostics();
+  std::array<bool, kActuatorCount> skipped = disabled;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    if (tolerated_error(hand_safety_policy_, latest.actuator_health[i].actuator_error_code)) skipped[i] = true;
+  }
+  const std::string refused = actuator_error_list(latest, skipped);
+  if (refused.empty()) {
+    log_warn(hand_side_, "actuator errors left, allowed by the hand safety policy (" + remaining + ")");
+    return {};
+  }
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    if (!skipped[i] && latest.actuator_health[i].actuator_error_code != ActuatorErrorCode::None) {
+      record_issue(i, ActuatorIssue::ErrorClearFailed);
+    }
+  }
+  return {error_code::kErrorClearFailed, "cannot clear fault: actuator errors not cleared (" + refused + ")"};
 }
 
 // Pairs a confirmed transition with its "<api>() succeeded" log
@@ -964,6 +1016,33 @@ Status HandCore::wait_settled(const char* operation, std::uint64_t epoch)
     }
     timespec poll{0, 1000000L};
     nanosleep(&poll, nullptr);
+  }
+  return {};
+}
+
+Status HandCore::check_start(const char* operation)
+{
+  const Diagnostics latest = diagnostics();
+
+  if (connection_mode_ == ConnectionMode::HandAndTactile && tactile_safety_policy_ != SafetyPolicy::LooseSafe) {
+    if (const std::uint16_t lost = lost_tactile_frames(latest.link_health); lost != 0) {
+      return {error_code::kReceiveLost,
+              std::string("cannot ") + operation + ": tactile frames lost (" + frame_list(lost) + ")"};
+    }
+  }
+
+  const std::array<bool, kActuatorCount> silent = silent_actuators(latest);
+  if (std::find(silent.begin(), silent.end(), true) != silent.end()) {
+    return {error_code::kNoResponse,
+            std::string("cannot ") + operation + ": actuators not responding (" + actuator_list(silent) + ")"};
+  }
+
+  std::array<bool, kActuatorCount> skipped = comms_.disabled_actuators();
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    if (tolerated_error(hand_safety_policy_, latest.actuator_health[i].actuator_error_code)) skipped[i] = true;
+  }
+  if (const std::string errors = actuator_error_list(latest, skipped); !errors.empty()) {
+    return {error_code::kErrorReported, std::string("cannot ") + operation + ": actuator errors (" + errors + ")"};
   }
   return {};
 }
@@ -1145,6 +1224,34 @@ Status drop_invalid_command(HandSide side, std::atomic<std::uint64_t>& count,
 bool frame_missing(float interval_ms, bool settled)
 {
   return interval_ms < 0.0f || (settled && interval_ms == 0.0f);
+}
+
+bool tolerated_error(SafetyPolicy policy, ActuatorErrorCode code)
+{
+  if (policy == SafetyPolicy::LooseSafe) return true;
+  return policy == SafetyPolicy::Safe && code == ActuatorErrorCode::UnderVoltageError;
+}
+
+std::uint16_t lost_tactile_frames(const LinkHealth& link)
+{
+  // canfd::StateFrame order from Thumb
+  const float tactile[] = {link.thumb,       link.index,       link.middle, link.ring, link.baby,
+                           link.palm1_upper, link.palm1_lower, link.palm2};
+  const auto first = static_cast<unsigned>(canfd::StateFrame::Thumb);
+  std::uint16_t lost = 0;
+  for (std::size_t i = 0; i < sizeof(tactile) / sizeof(tactile[0]); ++i) {
+    if (tactile[i] < 0.0F) lost |= static_cast<std::uint16_t>(1U << (first + i));
+  }
+  return lost;
+}
+
+std::array<bool, kActuatorCount> silent_actuators(const Diagnostics& diagnostics)
+{
+  std::array<bool, kActuatorCount> silent{};
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    silent[i] = diagnostics.actuator_health[i].issue == ActuatorIssue::NoResponse;
+  }
+  return silent;
 }
 
 }  // namespace

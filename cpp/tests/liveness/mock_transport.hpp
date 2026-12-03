@@ -51,4 +51,7 @@ void set_frames(unsigned mask) noexcept;
 // is an actuator that never reported. None after set_mode().
 void set_silent_actuators(unsigned mask) noexcept;
 
+// Actuators that report this error code, 0 = none. None after set_mode().
+void set_error_code(unsigned mask, unsigned code) noexcept;
+
 }  // namespace aidin_hand2::mock

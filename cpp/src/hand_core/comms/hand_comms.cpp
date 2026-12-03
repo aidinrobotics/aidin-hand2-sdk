@@ -383,9 +383,9 @@ const std::array<bool, kActuatorCount>& HandComms::last_homing_failed_actuators(
   return homing_.failed_actuators();
 }
 
-const char* HandComms::last_homing_failure_stage() const noexcept
+HomingPhase HandComms::last_homing_failure_phase() const noexcept
 {
-  return homing_.failed_stage_name();
+  return homing_.failed_phase();
 }
 
 const std::array<std::uint16_t, kActuatorCount>& HandComms::last_homing_status_snapshot() const noexcept

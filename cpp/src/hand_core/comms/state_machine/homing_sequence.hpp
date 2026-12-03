@@ -11,90 +11,107 @@
 namespace aidin_hand2
 {
 
+// The six homing steps in order, the names the log shows
+enum class HomingPhase {
+  // Walk the control word ladder to Operation Enabled on every actuator not disabled
+  Enable,
+
+  // Disable Operation in mode 6, so the next step can clear the homing attained bit
+  Disable,
+
+  // Enable Operation again and confirm bit12 is 0 on every actuator
+  ReEnable,
+
+  // Push to the hard stop in CST, which is where the true origin is
+  PushToHardStop,
+
+  // Keep pushing and switch to mode 6, so the next step can raise bit4
+  SwitchToHomingMode,
+
+  // Raise bit4 to trigger the drive homing and wait for the bit12 rising edge
+  SetHome,
+};
+
+// "(<step>/6) <name>", how the log and the E504 message name a phase
+[[nodiscard]] constexpr const char* homing_phase_label(HomingPhase phase) noexcept
+{
+  switch (phase) {
+    case HomingPhase::Enable:             return "(1/6) Enable";
+    case HomingPhase::Disable:            return "(2/6) Disable";
+    case HomingPhase::ReEnable:           return "(3/6) ReEnable";
+    case HomingPhase::PushToHardStop:     return "(4/6) PushToHardStop";
+    case HomingPhase::SwitchToHomingMode: return "(5/6) SwitchToHomingMode";
+    case HomingPhase::SetHome:            return "(6/6) SetHome";
+  }
+  return "(?/6) Unknown";
+}
+
 // Why the sequence ended, InProgress meaning it has not
 enum class HomingOutcome {
   InProgress,
 
-  // Every present actuator showed the bit12 rising edge with bit13 clear
+  // Every actuator showed the bit12 rising edge with bit13 clear
   Succeeded,
 
-  // The enable window closed without a single actuator reaching Operation Enabled
+  // A step that waits on the drives ran out of cycles
   EnableTimeout,
-
-  // Re-entering the state machine or clearing bit12 ran out of cycles
-  ClearTimeout,
+  DisableTimeout,
+  ReEnableTimeout,
 
   // A drive reported a homing error in status word bit13
-  HomingError,
+  SetHomeError,
 
-  // Some present actuator never attained after the trigger
-  TriggerTimeout,
+  // Some actuator never attained after the trigger
+  SetHomeTimeout,
 };
 
-// Failure cause in public wording, keeping the CiA402 and stage names internal
+// The failure cause in the words of the log and the E504 message
 [[nodiscard]] constexpr const char* homing_failure_reason(HomingOutcome outcome) noexcept
 {
   switch (outcome) {
-    case HomingOutcome::EnableTimeout:  return "no actuator could be brought under control";
-    case HomingOutcome::ClearTimeout:   return "some actuators could not be prepared for homing";
-    case HomingOutcome::HomingError:    return "some actuators reported a homing error";
-    case HomingOutcome::TriggerTimeout: return "some actuators did not finish homing";
+    case HomingOutcome::EnableTimeout:   return "actuators did not reach operation enabled";
+    case HomingOutcome::DisableTimeout:  return "actuators did not leave operation enabled";
+    case HomingOutcome::ReEnableTimeout: return "actuators did not re-enable with the homing flag cleared";
+    case HomingOutcome::SetHomeError:    return "actuators reported a homing error";
+    case HomingOutcome::SetHomeTimeout:  return "actuators did not finish setting home";
     case HomingOutcome::InProgress:
-    case HomingOutcome::Succeeded:      break;
+    case HomingOutcome::Succeeded:       break;
   }
   return "homing did not complete";
 }
 
-// The six internal stages grouped into the three phases the user is shown
-enum class HomingPhase {
-  // Enable through ClearReEnable
-  Preparing,
-
-  // Preload
-  PreloadingToHardStop,
-
-  // Settle and TriggerWait
-  SettingOrigin,
-};
-
-// Preload and Settle are time based and cannot fail, so the outcome alone names the phase
+// PushToHardStop and SwitchToHomingMode are time based and cannot fail, so the outcome alone names
+// the phase
 [[nodiscard]] constexpr HomingPhase homing_failure_phase(HomingOutcome outcome) noexcept
 {
   switch (outcome) {
-    case HomingOutcome::EnableTimeout:
-    case HomingOutcome::ClearTimeout:   return HomingPhase::Preparing;
-    case HomingOutcome::TriggerTimeout:
-    case HomingOutcome::HomingError:    return HomingPhase::SettingOrigin;
+    case HomingOutcome::EnableTimeout:   return HomingPhase::Enable;
+    case HomingOutcome::DisableTimeout:  return HomingPhase::Disable;
+    case HomingOutcome::ReEnableTimeout: return HomingPhase::ReEnable;
+    case HomingOutcome::SetHomeError:
+    case HomingOutcome::SetHomeTimeout:  return HomingPhase::SetHome;
     case HomingOutcome::InProgress:
-    case HomingOutcome::Succeeded:      break;
+    case HomingOutcome::Succeeded:       break;
   }
-  return HomingPhase::Preparing;
+  return HomingPhase::Enable;
 }
 
 // Homing state machine, pure logic with no transport
 // HandComms::start_homing() starts it and every RT cycle drives it through step()
 //
-// An actuator that never reaches Operation Enabled inside the enable window counts as absent,
-// so a dead motor cannot block the connected ones
+// Every actuator not disabled takes part and has to reach Operation Enabled within the enable
+// window, so a dead motor is left out with HandConfig::disabled_actuators, not by the sequence
 //
-// Stages
-//   Enable         Walk the control word ladder to Operation Enabled, then latch who is present
-//   ClearDisable   Disable Operation, preparing to clear the homing attained bit
-//   ClearReEnable  Enable Operation again and confirm bit12 is 0 on every actuator
-//   Preload        Push to the hard stop in CST, which is where the true origin is
-//   Settle         Hold mode 6 with 0x0F, so the next stage can raise bit4
-//   TriggerWait    Raise bit4 to trigger the drive homing and wait for the bit12 rising edge
-//
-// Clearing bit12 runs before the push because 0x07 drops the power stage: doing it afterwards
+// Disable and ReEnable run before the push because 0x07 drops the power stage: doing it afterwards
 // would let the pressed fingers slip and set the origin away from the hard stop
-// The cost is that the mode changes twice while enabled, and Clear has to run in mode 6, since
-// bit12 only means homing attained there
+// The cost is that the mode changes twice while enabled, and both steps run in mode 6, since bit12
+// only means homing attained there
 //
 // step() fills out with this cycle's command and returns the control word mode for the caller
 class HomingSequence {
  public:
   // Restarts from Enable and clears the outcome and the latches
-  // disabled marks actuators to keep out of the enable window and the present latch
+  // disabled marks actuators to keep out of every step
   void start(const std::array<bool, kActuatorCount>& disabled = {});
 
   // Releases a running sequence at once, which is how stop() interrupts homing
@@ -107,14 +124,14 @@ class HomingSequence {
   [[nodiscard]] bool succeeded() const noexcept { return outcome_ == HomingOutcome::Succeeded; }
   [[nodiscard]] HomingOutcome outcome() const noexcept { return outcome_; }
 
-  // Internal stage mapped to the phase the user is shown
-  [[nodiscard]] HomingPhase current_phase() const noexcept;
+  // The phase it is in, or the last one once it has ended
+  [[nodiscard]] HomingPhase current_phase() const noexcept { return phase_; }
 
   // Actuators that caused the failure, all false on success
   [[nodiscard]] const std::array<bool, kActuatorCount>& failed_actuators() const noexcept { return failed_; }
 
-  // Stage the sequence failed in, or the last stage when it did not fail
-  [[nodiscard]] const char* failed_stage_name() const noexcept;
+  // Phase the sequence failed in, or the first phase when it did not fail
+  [[nodiscard]] HomingPhase failed_phase() const noexcept { return failed_phase_; }
 
   // Status words seen at that moment
   [[nodiscard]] const std::array<std::uint16_t, kActuatorCount>& failed_status_snapshot() const noexcept
@@ -129,34 +146,27 @@ class HomingSequence {
   }
 
  private:
-  enum class Stage {
-    Enable, ClearDisable, ClearReEnable, Preload, Settle, TriggerWait,
-  };
-
-  // Moves to the next stage and resets the cycle counter
-  void enter_stage(Stage next_stage);
+  // Moves to the next phase and resets the cycle counter
+  void enter_phase(HomingPhase next_phase);
 
   // Updates attained_, failed_ and outcome_ from the bit12 rising edge, a bit13 error or a timeout
   // Only failures are decided here, the success outcome belongs to the caller
-  // Returns true once every present actuator has attained
+  // Returns true once every actuator taking part has attained
   bool evaluate_homing_trigger(const canfd::StateFrames& rx);
 
   bool          active_{false};
-  Stage         stage_{Stage::Enable};
+  HomingPhase   phase_{HomingPhase::Enable};
 
-  // Cycles spent in the current stage
-  long          stage_cycle_{0};
-
-  // Preload: cycles the velocity has stayed near zero
-  long          stop_hold_cycle_{0};
+  // Cycles spent in the current phase
+  long          phase_cycle_{0};
 
   HomingOutcome outcome_{HomingOutcome::InProgress};
 
-  // Latched by start(), and never part of the sequence
-  std::array<bool, kActuatorCount>         disabled_{};
-
-  // Reached Operation Enabled inside the enable window, so it takes part
+  // Takes part, every actuator not disabled at start()
   std::array<bool, kActuatorCount>         present_{};
+
+  // Reached Operation Enabled inside the enable window
+  std::array<bool, kActuatorCount>         enabled_seen_{};
 
   // Saw bit12 at 0 after the trigger, which is homing in progress
   std::array<bool, kActuatorCount>         in_progress_seen_{};
@@ -167,7 +177,7 @@ class HomingSequence {
   std::array<bool, kActuatorCount>         failed_{};
 
   // Recorded when the sequence fails
-  Stage                                    failed_stage_{Stage::Enable};
+  HomingPhase                              failed_phase_{HomingPhase::Enable};
   std::array<std::uint16_t, kActuatorCount> failed_status_snapshot_{};
   std::array<std::int32_t, kActuatorCount>  failed_position_snapshot_{};
 };

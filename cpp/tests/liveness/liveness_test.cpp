@@ -25,6 +25,14 @@
 //   K. A tactile frame lost while running faults a StrictSafe tactile policy with E403 and only
 //      warns under Safe
 //   L. TactileOnly connects on any tactile frame and never faults on the missing ones
+//   M. run() refuses to start, staying Connected, on a lost tactile frame (E403), a silent
+//      actuator (E501) or an actuator error the hand policy does not clear (E502), and
+//      clear_fault() leaves only the errors the policy clears on the way
+//   N. In a run, the third counted actuator error or enable loss faults the hand with E507 and
+//      marks the actuators in error, UnderVoltage is not counted under Safe and nothing under
+//      LooseSafe, and errors in the same cycle all count
+//   O. A homing whose drives never enable fails home() with E504 naming the phase, marks each
+//      actuator HomingEnableTimeout and returns to Connected
 //
 // Convention: anonymous namespace, check(bool, const char*) with g_failures, main prints PASS and
 // returns g_failures
@@ -478,6 +486,168 @@ void test_tactile_only_reads_what_comes()
   check(warnings.has("frames not arriving: index"), "L: the settle report names the missing frames");
 }
 
+// Connects a Drives hand, applies setup, waits out the settle time and makes call, returning its
+// error number, 0 when it went through, and the lifecycle after it
+template <class Setup, class Call>
+int code_after(const HandConfig& config, Setup&& setup, Call&& call, HandLifecycle& after)
+{
+  mock::set_mode(mock::Mode::Drives);
+  HandManager manager;
+  Hand hand = manager.create(config);
+  run_with_watchdog("connect() [M]", kWatchdog, [&] { hand.connect(); });
+  setup();
+  std::this_thread::sleep_for(kAfterSettle);
+  int code = 0;
+  run_with_watchdog("call [M]", kWatchdog, [&] {
+    try {
+      call(hand);
+    } catch (const Exception& error) {
+      code = error.code();
+    }
+  });
+  after = hand.get_lifecycle();
+  if (after == HandLifecycle::Running) run_with_watchdog("stop() [M]", kWatchdog, [&] { hand.stop(); });
+  run_with_watchdog("destroy() [M]", kWatchdog, [&] { manager.destroy(hand); });
+  return code;
+}
+
+void test_start_checks()
+{
+  constexpr unsigned kUnderVoltage = 0x3220;
+  constexpr unsigned kOverCurrent  = 0x2310;
+  const auto run = [](Hand& hand) { hand.run(); };
+  const auto clear = [](Hand& hand) { hand.clear_fault(); };
+  const auto under_voltage = [] { mock::set_error_code(1u << 2, kUnderVoltage); };
+  const auto over_current = [] { mock::set_error_code(1u << 2, kOverCurrent); };
+  HandLifecycle after{};
+  HandConfig safe = make_config();
+  HandConfig strict = make_config();
+  strict.hand_safety_policy = SafetyPolicy::StrictSafe;
+  HandConfig loose = make_config();
+  loose.hand_safety_policy = SafetyPolicy::LooseSafe;
+
+  check(code_after(safe, under_voltage, run, after) == 0, "M: Safe runs over an UnderVoltage");
+  check(code_after(safe, over_current, run, after) == error_code::kErrorReported, "M: Safe refuses another error, E502");
+  check(after == HandLifecycle::Connected, "M: the refused run() stays Connected");
+  check(code_after(strict, under_voltage, run, after) == error_code::kErrorReported, "M: StrictSafe refuses an UnderVoltage");
+  check(code_after(loose, over_current, run, after) == 0, "M: LooseSafe runs over any error");
+
+  check(code_after(safe, [] { mock::set_silent_actuators(1u << 4); }, run, after) == error_code::kNoResponse,
+        "M: a silent actuator refuses run(), E501");
+  check(code_after(safe, [] { mock::set_frames(kHandFrames); }, run, after) == error_code::kReceiveLost,
+        "M: a lost tactile frame refuses run() under Safe, E403");
+  check(after == HandLifecycle::Connected, "M: and stays Connected");
+
+  // The mock keeps reporting the error, as a drive whose reset did not take
+  check(code_after(safe, under_voltage, clear, after) == 0, "M: clear_fault() leaves an UnderVoltage under Safe");
+  check(code_after(safe, over_current, clear, after) == error_code::kErrorClearFailed,
+        "M: clear_fault() fails on another error, E506");
+  check(after == HandLifecycle::Connected, "M: the failed clear_fault() from Connected stays Connected");
+  check(code_after(strict, under_voltage, clear, after) == error_code::kErrorClearFailed,
+        "M: StrictSafe clear_fault() fails on an UnderVoltage");
+}
+
+// Runs a Drives hand under policy, makes errors happen in the run and reads the diagnostics after
+template <class Errors>
+Diagnostics after_errors(SafetyPolicy policy, Errors&& errors, std::string* refusal = nullptr)
+{
+  mock::set_mode(mock::Mode::Drives);
+  HandConfig config = make_config();
+  config.hand_safety_policy = policy;
+  HandManager manager;
+  Hand hand = manager.create(config);
+  run_with_watchdog("connect() [N]", kWatchdog, [&] { hand.connect(); });
+  run_with_watchdog("run() [N]", kWatchdog, [&] { hand.run(); });
+  errors();
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const Diagnostics diagnostics = hand.get_diagnostics();
+  if (refusal != nullptr) {
+    try {
+      hand.set_command(Idle{});
+    } catch (const Exception& error) {
+      *refusal = error.what();
+    }
+  }
+  if (diagnostics.lifecycle == HandLifecycle::Running) {
+    run_with_watchdog("stop() [N]", kWatchdog, [&] { hand.stop(); });
+  }
+  run_with_watchdog("destroy() [N]", kWatchdog, [&] { manager.destroy(hand); });
+  return diagnostics;
+}
+
+// The same actuator reports the code times times, clearing it in between
+void repeat_error(unsigned actuators, unsigned code, int times)
+{
+  for (int i = 0; i < times; ++i) {
+    mock::set_error_code(actuators, code);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    mock::set_error_code(0, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  }
+}
+
+void test_error_limit()
+{
+  constexpr unsigned kUnderVoltage = 0x3220;
+  constexpr unsigned kOverCurrent  = 0x2310;
+  WarningLog warnings;
+
+  std::string refusal;
+  Diagnostics diagnostics =
+      after_errors(SafetyPolicy::Safe, [] { repeat_error(1u << 2, kOverCurrent, 3); }, &refusal);
+  check(diagnostics.lifecycle == HandLifecycle::Faulted, "N: the third error of a run faults the hand");
+  check(diagnostics.error_code == error_code::kErrorLimitReached, "N: with E507");
+  check(diagnostics.actuator_health[2].issue == ActuatorIssue::ErrorLimitReached, "N: the actuator in error is marked");
+  check(refusal.find("actuator error limit reached: 2 ") != std::string::npos, "N: a refused call names it");
+  check(warnings.has("actuator 2 OverCurrentError (0x2310), 2 of 3"), "N: the errors before the limit are counted");
+
+  diagnostics = after_errors(SafetyPolicy::Safe, [] { repeat_error(1u << 2, kUnderVoltage, 3); });
+  check(diagnostics.lifecycle == HandLifecycle::Running, "N: Safe does not count UnderVoltage");
+  diagnostics = after_errors(SafetyPolicy::StrictSafe, [] { repeat_error(1u << 2, kUnderVoltage, 3); });
+  check(diagnostics.lifecycle == HandLifecycle::Faulted, "N: StrictSafe counts UnderVoltage");
+  diagnostics = after_errors(SafetyPolicy::LooseSafe, [] { repeat_error(1u << 2, kOverCurrent, 3); });
+  check(diagnostics.lifecycle == HandLifecycle::Running, "N: LooseSafe counts nothing");
+
+  diagnostics = after_errors(SafetyPolicy::Safe, [] { mock::set_error_code(0x7u, kOverCurrent); });
+  check(diagnostics.lifecycle == HandLifecycle::Faulted, "N: three actuators in one cycle reach the limit at once");
+  check(diagnostics.actuator_health[0].issue == ActuatorIssue::ErrorLimitReached &&
+            diagnostics.actuator_health[2].issue == ActuatorIssue::ErrorLimitReached,
+        "N: all of them are marked");
+
+  diagnostics = after_errors(SafetyPolicy::Safe, [] { mock::set_drives_enable(false); });
+  check(diagnostics.error_code == error_code::kErrorLimitReached, "N: enable losses without an error code count too");
+  check(diagnostics.actuator_health[5].issue == ActuatorIssue::ErrorLimitReached, "N: and are marked");
+}
+
+// O. The drives never leave Switch On Disabled, so homing runs out its 4 s enable window
+void test_homing_failure_marks_actuators()
+{
+  mock::set_mode(mock::Mode::Drives);
+  mock::set_drives_enable(false);
+  HandManager manager;
+  Hand hand = manager.create(make_config());
+  run_with_watchdog("connect() [O]", kWatchdog, [&] { hand.connect(); });
+
+  int code = 0;
+  std::string message;
+  run_with_watchdog("home() [O]", std::chrono::milliseconds(10000), [&] {
+    try {
+      hand.home();
+    } catch (const Exception& error) {
+      code = error.code();
+      message = error.what();
+    }
+  });
+  const Diagnostics diagnostics = hand.get_diagnostics();
+  check(code == error_code::kHomingFailed, "O: home() fails with E504");
+  check(message.find("homing failed at (1/6) Enable") != std::string::npos, "O: the message names the phase");
+  check(diagnostics.actuator_health[0].issue == ActuatorIssue::HomingEnableTimeout,
+        "O: each actuator that did not enable is marked");
+  check(diagnostics.lifecycle == HandLifecycle::Connected, "O: the failed home() returns to Connected");
+  check(diagnostics.homing_state == HomingState::Failed, "O: homing_state is Failed");
+  run_with_watchdog("destroy() [O]", kWatchdog, [&] { manager.destroy(hand); });
+}
+
 }  // namespace
 
 int main()
@@ -494,6 +664,9 @@ int main()
   test_silent_actuator_is_no_response();
   test_tactile_lost_while_running();
   test_tactile_only_reads_what_comes();
+  test_start_checks();
+  test_error_limit();
+  test_homing_failure_marks_actuators();
   if (g_failures == 0) {
     std::printf("liveness_test: PASS\n");
   }

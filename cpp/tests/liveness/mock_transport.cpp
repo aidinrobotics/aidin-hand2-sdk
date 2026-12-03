@@ -60,6 +60,8 @@ std::atomic<std::size_t> g_next_frame{0};
 
 std::atomic<unsigned> g_frames{0x0FFF};
 std::atomic<unsigned> g_silent_actuators{0};
+std::atomic<unsigned> g_error_actuators{0};
+std::atomic<unsigned> g_error_code{0};
 
 // -------------------------------- Drives mode -------------------------------
 
@@ -101,7 +103,7 @@ std::uint16_t next_drive_status(std::uint16_t status, std::uint16_t control_word
 
 // Every payload is 0 except the status words, the alive word in FramesNoQuickStop and the
 // modelled one in Drives, and 0 again for a silent actuator. The error codes after them stay
-// 0, which is ActuatorErrorCode::None.
+// 0, which is ActuatorErrorCode::None, unless set_error_code() names the actuator.
 void fill_state_frame(canfd_frame& frame, std::size_t table_index) noexcept
 {
   std::memset(&frame, 0, sizeof(frame));
@@ -110,10 +112,13 @@ void fill_state_frame(canfd_frame& frame, std::size_t table_index) noexcept
   if (table_index % 12 != kStatusWordFrame) return;
   const bool drives = get_mode() == Mode::Drives;
   const unsigned silent = g_silent_actuators.load(std::memory_order_relaxed);
+  const unsigned errors = g_error_actuators.load(std::memory_order_relaxed);
+  const auto code = static_cast<std::uint16_t>(g_error_code.load(std::memory_order_relaxed));
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     std::uint16_t sw = drives ? g_drive_status[i].load(std::memory_order_relaxed) : kAliveStatusWord;
     if (silent & (1u << i)) sw = 0;
     std::memcpy(frame.data + i * 2, &sw, sizeof(sw));
+    if (errors & (1u << i)) std::memcpy(frame.data + 32 + i * 2, &code, sizeof(code));
   }
 }
 }  // namespace
@@ -125,7 +130,15 @@ void set_mode(Mode mode) noexcept
   g_quick_stop_sent.store(false, std::memory_order_relaxed);
   g_frames.store(0x0FFF, std::memory_order_relaxed);
   g_silent_actuators.store(0, std::memory_order_relaxed);
+  g_error_actuators.store(0, std::memory_order_relaxed);
+  g_error_code.store(0, std::memory_order_relaxed);
   reset_drives();
+}
+
+void set_error_code(unsigned mask, unsigned code) noexcept
+{
+  g_error_code.store(code, std::memory_order_relaxed);
+  g_error_actuators.store(mask, std::memory_order_relaxed);
 }
 
 void set_frames(unsigned mask) noexcept

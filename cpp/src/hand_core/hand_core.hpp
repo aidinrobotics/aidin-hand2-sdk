@@ -217,6 +217,11 @@ class HandCore {
   // Waits for the link to settle, which happens once, 1 s after the first frames
   [[nodiscard]] Status wait_settled(const char* operation, std::uint64_t epoch);
 
+  // What run() and home() refuse to start on, leaving the state as it was: a lost tactile frame
+  // the tactile policy relies on, an actuator that never reported, and an actuator error the hand
+  // policy does not clear on the way
+  [[nodiscard]] Status check_start(const char* operation);
+
   // The frames connect() waits for, all of them except in TactileOnly, where any tactile frame
   // will do
   [[nodiscard]] std::uint16_t required_frames() const noexcept;
@@ -278,6 +283,12 @@ class HandCore {
     double        mean_period_ms{0.0};
     bool          period_averaged{false};
 
+    // Actuator errors and enable losses counted in this run against kErrorLimit, and what an
+    // enable loss is judged against
+    int                              error_count{0};
+    bool                             counting{false};
+    std::array<bool, kActuatorCount> previous_enabled{};
+
     // Cycles spent waiting on the current stop, 0 while none is pending
     long stop_cycles{0};
 
@@ -291,9 +302,9 @@ class HandCore {
 
   // The only way into Faulted while the loop runs, with the cause stored first
   // quick_stop false for a lost link, which leaves the loop without sending anything
-  // frames is the event mask of a lost link, bit i being canfd::StateFrame i
+  // mask goes with the event: the lost frames of E403, the actuators in error of E507
   void enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle, std::int32_t detail,
-                     bool quick_stop, std::uint16_t frames = 0);
+                     bool quick_stop, std::int32_t mask = 0);
 
   // FK, updates last_valid_joint_rad_
   void fill_joint_state(HandState& hand_state);
@@ -316,6 +327,8 @@ class HandCore {
   void watch_settle(LoopState& loop, const ActuatorStatus& actuator_status, std::uint64_t cycle,
                     long settle_cycles);
 
+  // Logs each actuator error, and in a run counts them with the enable losses against the hand
+  // policy, faulting the hand at kErrorLimit
   void watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                              std::uint64_t cycle);
 
@@ -342,6 +355,9 @@ class HandCore {
 
   // 500 Hz, the rate the robot hand sends its state at
   static constexpr long kPeriodNanoseconds = 2000000L;
+
+  // Counted actuator errors and enable losses that fault a run, under Safe and StrictSafe
+  static constexpr int kErrorLimit = 3;
 
   // -1 = unset
   int  rt_cpu_affinity_;
@@ -392,6 +408,10 @@ class HandCore {
   HandInfo staging_hand_info_{};
 
   mutable std::mutex  staging_mutex_;
+
+  // [user] one reader at a time, since an RT -> user buffer allows a single consumer and an app
+  // thread may read while a call of another thread reads inside it
+  mutable std::mutex   observation_mutex_;
   mutable HandState    last_state_{};
   mutable Diagnostics  last_diagnostics_{};
   mutable TactileState last_tactile_bias_{};
@@ -400,6 +420,10 @@ class HandCore {
 
   // [logging]
   std::uint64_t count_reported_dropped_{0};
+
+  // [logging] the E507 block, written once its last actuator line has arrived
+  std::string last_limit_text_;
+  int         count_limit_lines_{0};
 
   // ------------- Cross thread: buffer [user <-> RT -> logging] --------------
 

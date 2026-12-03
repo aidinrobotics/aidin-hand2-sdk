@@ -5,7 +5,8 @@
 //   (b) No FK NaN: an unreachable or implausible encoder count that makes FK return NaN does not
 //       leak that NaN into the joint state the controllers seed from
 //   (c) Error during homing: an actuator that took part as present and enabled and reports a
-//       homing error (bit13) at the trigger fails homing with HomingError and is named the cause
+//       homing error (bit13) at the trigger fails homing with SetHomeError and is named the cause,
+//       and one that never enables fails it in Enable rather than being left out
 // Not device in the loop, HandCore is constructed only and HomingSequence runs on made-up
 // StateFrames
 
@@ -206,7 +207,7 @@ void test_fk_nan_does_not_propagate()
   }
 }
 
-// (c) A present actuator that reports an error during homing gives HomingError, not a silent home
+// (c) A present actuator that reports an error during homing gives SetHomeError, not a silent home
 
 namespace status_word_bits = aidin_hand2::status_word;
 namespace canfd = aidin_hand2::canfd;
@@ -242,7 +243,7 @@ void test_homing_present_but_faulted_actuator()
     const ControlWordMode mode = seq.step(rx, out);
     std::uint16_t sw = kEnabled;
     if (mode == ControlWordMode::SwitchOn) {
-      sw = kSwitchedOn;  // ClearDisable, out of Operation Enabled
+      sw = kSwitchedOn;  // Disable, out of Operation Enabled
     } else if (mode == ControlWordMode::Homing) {
       ++trigger_cycle;
       if (trigger_cycle >= 3) sw |= kAttained;  // a healthy actuator completes on the 0 to 1 edge
@@ -250,7 +251,7 @@ void test_homing_present_but_faulted_actuator()
       trigger_cycle = 0;
     }
     rx = make_rx(sw);
-    // The faulty actuator joins enable, preload and clear as present, then reports bit13
+    // The faulty actuator joins every phase up to SetHome, then reports bit13
     if (mode == ControlWordMode::Homing && trigger_cycle >= 3) {
       rx.status_word[kFaulty] = kEnabled | kHomingErr;  // present, then a homing error
     }
@@ -259,14 +260,14 @@ void test_homing_present_but_faulted_actuator()
 
   check(!seq.is_active(), "homing fault: sequence terminated");
   check(!seq.succeeded(), "homing fault: NOT silently homed (succeeded == false)");
-  check(seq.outcome() == HomingOutcome::HomingError, "homing fault: reports HomingError");
+  check(seq.outcome() == HomingOutcome::SetHomeError, "homing fault: reports SetHomeError");
   check(seq.failed_actuators()[kFaulty],
         "homing fault: faulted actuator flagged as failure cause");
 }
 
-// An actuator held in fault through the whole enable window is excluded from present, and the rest
-// home normally without it
-void test_homing_never_enabled_actuator_excluded()
+// An actuator held in fault through the whole enable window fails homing in Enable, named as the
+// cause, since every actuator not disabled takes part
+void test_homing_never_enabled_actuator_fails()
 {
   constexpr std::size_t kDead = 8;
   HomingSequence seq;
@@ -275,29 +276,14 @@ void test_homing_never_enabled_actuator_excluded()
   canfd::CommandFrames out{};
   canfd::StateFrames rx = make_rx(kEnabled);
   rx.status_word[kDead] = status_word_bits::kFault;  // always fault, never Operation Enabled
-  int trigger_cycle = 0;
   int guard = 0;
-  while (seq.is_active() && guard++ < 12000) {
-    const ControlWordMode mode = seq.step(rx, out);
-    std::uint16_t live = kEnabled;
-    if (mode == ControlWordMode::SwitchOn) {
-      live = kSwitchedOn;
-    } else if (mode == ControlWordMode::Homing) {
-      ++trigger_cycle;
-      if (trigger_cycle >= 3) live |= kAttained;
-    } else {
-      trigger_cycle = 0;
-    }
-    rx = make_rx(live);
-    rx.status_word[kDead] = status_word_bits::kFault;  // always fault, excluded from present
-    for (std::size_t i = 0; i < kActuatorCount; ++i) rx.actual_position[i] = out.target_position[i];
-  }
+  while (seq.is_active() && guard++ < 12000) seq.step(rx, out);
 
-  check(!seq.is_active(), "homing exclude: sequence terminated");
-  check(seq.succeeded() && seq.outcome() == HomingOutcome::Succeeded,
-        "homing exclude: rest homes despite one never-enabled actuator");
-  check(!seq.failed_actuators()[kDead],
-        "homing exclude: never-enabled actuator excluded (not a failure cause)");
+  check(!seq.is_active(), "homing never enabled: sequence terminated");
+  check(seq.outcome() == HomingOutcome::EnableTimeout, "homing never enabled: EnableTimeout");
+  bool only_dead = true;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) only_dead &= seq.failed_actuators()[i] == (i == kDead);
+  check(only_dead, "homing never enabled: the actuator that never enabled is the only cause");
 }
 
 }  // namespace
@@ -309,7 +295,7 @@ int main()
   test_fault_mask_defends_active_actuator(core);
   test_fk_nan_does_not_propagate();
   test_homing_present_but_faulted_actuator();
-  test_homing_never_enabled_actuator_excluded();
+  test_homing_never_enabled_actuator_fails();
 
   std::printf("fault_robustness_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
   return g_failures;
