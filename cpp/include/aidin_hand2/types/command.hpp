@@ -32,7 +32,7 @@ enum class CommandMode {
     case CommandMode::ActuatorPosition: return "ActuatorPosition";
     case CommandMode::ActuatorEffort: return "ActuatorEffort";
   }
-  return "Idle";
+  return "Unknown";
 }
 
 // --------------------------------- Commands ---------------------------------

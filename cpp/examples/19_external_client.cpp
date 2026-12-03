@@ -94,7 +94,7 @@ std::string command_for(char key, double& grip)
     case 'r': return "run";
     case 's': return "stop";
     case 'h': return "home";
-    case 'n': return "reconnect";
+    case 'f': return "clear_fault";
     case '[':
       grip = std::max(0.0, grip - kGripStep);
       return "grip " + std::to_string(grip);
@@ -124,7 +124,7 @@ int main(int argc, char** argv)
     return 1;
   }
 
-  std::printf("[example] c connect  d disconnect  r run  s stop  h home  n reconnect  [ / ] grip  q quit\n");
+  std::printf("[example] c connect  d disconnect  r run  s stop  h home  f clear_fault  [ / ] grip  q quit\n");
 
   std::string state = "unknown";
   std::string note;
@@ -169,7 +169,7 @@ int main(int argc, char** argv)
         if (line.rfind("state ", 0) == 0) {
           state = line.substr(6);
         } else {
-          note = line;   // ok, or err <ErrorKind>: <message>
+          note = line;   // ok, or err <message>
         }
         redraw(state, grip, note);
       }

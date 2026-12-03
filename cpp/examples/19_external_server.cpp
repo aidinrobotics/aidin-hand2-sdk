@@ -11,9 +11,9 @@
 // Run as: 19_external_server [right|left] [interface=can0] [port=5555] [hand_model=gen2|gen2b]
 // Needs a real hand. Drive it with 19_external_client, or by hand:
 //   nc localhost 5555
-//   connect / run / home / grip 0.4 / stop / disconnect / reconnect / quit
-// Answers are "ok" or "err <ErrorKind>: <message>", and a lifecycle change arrives as
-// "state <lifecycle> <homing_state>"
+//   connect / run / home / grip 0.4 / stop / disconnect / clear_fault / quit
+// Answers are "ok" or "err <message>", where an SDK failure's message carries its number, and a
+// lifecycle change arrives as "state <lifecycle> <homing_state>"
 
 #include <netinet/in.h>
 #include <unistd.h>
@@ -24,6 +24,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -87,20 +88,21 @@ void send_line(int fd, const std::string& text)
   ::send(fd, payload.data(), payload.size(), MSG_NOSIGNAL);
 }
 
-// Turns one line into one SDK call. A failure leaves as an Exception, and the caller
-// hands the reason back to the client
+// Turns one line into one SDK call. An SDK failure leaves as an Exception and a line this
+// server does not understand as std::invalid_argument, and the caller hands either reason back
+// to the client
 void apply_command(Hand& hand, const std::string& line)
 {
   const std::size_t space = line.find(' ');
   const std::string verb  = line.substr(0, space);
 
-  if (verb == "connect")    { hand.connect();            return; }
-  if (verb == "disconnect") { hand.disconnect();         return; }
-  if (verb == "run")        { hand.run();                return; }
-  if (verb == "stop")       { hand.stop();               return; }
-  if (verb == "home")       { hand.home();               return; }
-  if (verb == "reconnect")  { hand.reconnect();          return; }
-  if (verb == "quit")       { g_shutdown.store(true);    return; }
+  if (verb == "connect")     { hand.connect();            return; }
+  if (verb == "disconnect")  { hand.disconnect();         return; }
+  if (verb == "run")         { hand.run();                return; }
+  if (verb == "stop")        { hand.stop();               return; }
+  if (verb == "home")        { hand.home();               return; }
+  if (verb == "clear_fault") { hand.clear_fault();        return; }
+  if (verb == "quit")        { g_shutdown.store(true);    return; }
 
   if (verb == "grip" && space != std::string::npos) {
     const double angle = std::atof(line.c_str() + space + 1);
@@ -112,7 +114,7 @@ void apply_command(Hand& hand, const std::string& line)
     return;
   }
 
-  throw Exception(ErrorKind::InvalidArgument, "unknown command: " + line);
+  throw std::invalid_argument("unknown command: " + line);
 }
 
 void wait_next_period()
@@ -144,8 +146,7 @@ int main(int argc, char** argv)
 
   try {
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
-    config.auto_home      = false;   // the client decides when to home
-    config.auto_reconnect = false;   // and when to recover
+    config.auto_home = false;   // the client decides when to home
 
     // The destructor confirms the quick stop and closes the link on the way out
     HandManager manager;
@@ -183,13 +184,16 @@ int main(int argc, char** argv)
           send_line(client, "ok");
         } catch (const Exception& error) {
           // No retry here. Whether to ask again is the client's call
-          send_line(client, std::string("err ") + to_string(error.kind()) + ": " + error.what());
+          send_line(client, std::string("err ") + error.what());
+        } catch (const std::invalid_argument& error) {
+          // This server's own failure, answered the same way but with no SDK number
+          send_line(client, std::string("err ") + error.what());
         }
       }
       wait_next_period();
     }
   } catch (const Exception& error) {
-    std::printf("[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("[example] failed: %s\n", error.what());
     if (client >= 0) ::close(client);
     ::close(listener);
     return 1;

@@ -5,8 +5,9 @@
 //
 // create -> loop { read the lifecycle -> fill in the missing step -> send the next waypoint }
 // The switch sits inside the try rather than the catch, so a failed recovery call lands in the
-// same handler, the first cycle performs the initial connect from Disconnected, and a lifecycle
-// change that arrives without an exception (auto-reconnect finishing, for one) is picked up too
+// same handler, and the first cycle performs the initial connect from Disconnected
+// A failure is tried again only when can_retry() says connecting again may fix it. Any other
+// failure stops the loop, because clearing it would move the fingers again before anyone looked
 //
 // Run as: 18_self_managed [right|left] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand. auto_home is on, so the first run() drives every finger into its hard stop:
@@ -113,9 +114,7 @@ int main(int argc, char** argv)
 
   try {
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
-    config.auto_home           = true;   // run() homes before it enables control
-    config.auto_reconnect      = true;   // the control loop rebuilds a dropped link by itself
-    config.auto_reconnect_home = true;
+    config.auto_home = true;  // run() homes before it enables control, again after a cleared fault
 
     // The destructor confirms the quick stop and closes the link, so there is no
     // stop()/disconnect() pair at the end
@@ -126,20 +125,37 @@ int main(int argc, char** argv)
     // The last failure printed, so one that repeats every cycle prints once
     std::string last_error;
 
+    // Set once a failure has been judged worth another try. A fault can land between two cycles,
+    // so a Faulted hand is cleared only after its cause was seen: in Faulted, set_command()
+    // throws the number of the cause
+    bool retry_allowed = false;
+
     while (!g_shutdown.load()) {
       try {
-        switch (hand.get_diagnostics().lifecycle) {
-          case HandLifecycle::Faulted:      hand.reconnect();  [[fallthrough]];
-          case HandLifecycle::Disconnected: hand.connect();    [[fallthrough]];
-          case HandLifecycle::Connected:
-          case HandLifecycle::Stopped:      hand.run();        break;
+        switch (hand.get_lifecycle()) {
+          case HandLifecycle::Faulted:
+            if (!retry_allowed) break;
+            hand.clear_fault();
+            hand.run();
+            break;
+          case HandLifecycle::Disconnected: hand.connect(); [[fallthrough]];
+          case HandLifecycle::Connected:    hand.run();     break;
           case HandLifecycle::Running:      break;
         }
         hand.set_command(next_command());
+        retry_allowed = false;
         last_error.clear();
       } catch (const Exception& error) {
+        // An actuator, SDK or call order failure would fail the same way on every cycle, so a
+        // person has to look
+        if (!can_retry(error)) {
+          std::printf("[example] failed: %s\n", error.what());
+          return 1;
+        }
+
         // Skipping this cycle is enough: the switch on the next one performs whatever step is
         // still missing
+        retry_allowed = true;
         if (last_error != error.what()) std::printf("[example] %s\n", error.what());
         last_error = error.what();
       }
@@ -147,7 +163,7 @@ int main(int argc, char** argv)
     }
   } catch (const Exception& error) {
     // Never started. The config was rejected, or the hand could not be created
-    std::printf("[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("[example] failed: %s\n", error.what());
     return 1;
   }
   return 0;

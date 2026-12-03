@@ -244,12 +244,12 @@ void Protocol::frames_to_hand_state(const StateFrames& frames, HandState& state)
     state.tactile.palm[kPalm1UpperCount + kPalm1LowerCount + i] = frames.palm2[i];
 }
 
-void Protocol::frames_to_actuator_health(const StateFrames& frames, ActuatorHealth& health) const
+void Protocol::frames_to_actuator_status(const StateFrames& frames, ActuatorStatus& status) const
 {
   // Derived from statusword and error_code, already in SDK index order
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
-    health.enabled[i] = status_word::is_operation_enabled(frames.status_word[i]);
-    health.fault[i]   = static_cast<ActuatorFault>(frames.error_code[i]);
+    status.enabled[i]    = status_word::is_operation_enabled(frames.status_word[i]);
+    status.error_code[i] = static_cast<ActuatorErrorCode>(frames.error_code[i]);
   }
 }
 

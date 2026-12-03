@@ -26,7 +26,7 @@ Status Transport::open(const std::string& interface)
 {
   // 1) Leave an existing socket alone, since every reopen in the SDK goes through close() first
   if (fd_ >= 0) {
-    return {error_code::kInternalState, "CAN transport already open on '" + interface + "'"};
+    return {error_code::kInternalError, "CAN transport already open on '" + interface + "'"};
   }
 
   // 2) Check the name before anything CAN specific, so a wrong name is reported as such

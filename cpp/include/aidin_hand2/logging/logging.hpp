@@ -14,13 +14,13 @@ namespace aidin_hand2
 // -------------------------------- Log level ---------------------------------
 
 enum class LogLevel {
-  Trace,
-  Debug,
-  Info,
-  Warn,
-  Error,
-  Critical,
-  Off,
+  Trace    = 0,
+  Debug    = 1,
+  Info     = 2,
+  Warn     = 3,
+  Error    = 4,
+  Critical = 5,
+  Off      = 6,
 };
 
 // ----------------------------------- Sinks ----------------------------------

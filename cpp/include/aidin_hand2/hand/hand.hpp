@@ -21,23 +21,30 @@ class HandCore;
 // Non-owning handle to one hand; HandManager owns the resources
 class AIDIN_HAND2_EXPORT Hand {
  public:
+  Hand(const Hand&) = delete;
+  Hand& operator=(const Hand&) = delete;
+  Hand(Hand&&) noexcept = default;
+  Hand& operator=(Hand&&) noexcept = default;
+  ~Hand() = default;
+
   // ------------------------------- Connection -------------------------------
 
-  // Open the CAN socket and start the read-only control loop (blocking)
+  // Open the CAN socket and start observing, nothing is sent (blocking)
   void connect();
 
-  // Stop the control loop and close the CAN socket (blocking)
+  // Stop the actuators if needed and close the CAN socket (blocking)
   void disconnect();
 
-  // Reopen the CAN socket and restart the control loop, keeping runtime settings (blocking)
-  void reconnect();
+  // Clear the actuator errors back to Connected, reopening first from Faulted (blocking)
+  // From Faulted homing is needed again
+  void clear_fault();
 
   // -------------------------------- Operation -------------------------------
 
-  // Enable the actuators (non-blocking)
+  // Enable the actuators, holding where they are until the first command (blocking)
   void run();
 
-  // Quick stop the actuators (blocking)
+  // Quick stop the actuators and return to Connected (blocking)
   void stop();
 
   // Hard stop homing (blocking)
@@ -58,6 +65,9 @@ class AIDIN_HAND2_EXPORT Hand {
   void set_command(const ActuatorPositionCommand& command);
   void set_command(const ActuatorEffortCommand& command);
 
+  // The mode of the command last latched, by set_command() or by the SDK
+  [[nodiscard]] CommandMode get_command_mode() const;
+
   // --------------------------------- Config ---------------------------------
 
   // Cap the actuator current, 0.1% of rated, 0-2000
@@ -67,11 +77,13 @@ class AIDIN_HAND2_EXPORT Hand {
   // The max effort in effect from the next cycle on, after the clamp
   [[nodiscard]] std::array<double, kActuatorCount> get_max_effort() const;
 
-  // Set the position filter and the impedance gains
-  void set_controller_config(const ControllerConfig& config);
+  // Set the joint position filter or the joint impedance gains
+  void set_controller_config(const JointPositionConfig& config);
+  void set_controller_config(const JointImpedanceConfig& config);
 
   // The config in effect from the next cycle on
-  [[nodiscard]] ControllerConfig get_controller_config() const;
+  [[nodiscard]] JointPositionConfig get_joint_position_config() const;
+  [[nodiscard]] JointImpedanceConfig get_joint_impedance_config() const;
 
   // -------------------------------- Tactile ---------------------------------
 
@@ -86,14 +98,17 @@ class AIDIN_HAND2_EXPORT Hand {
 
   // ------------------------------ Observation -------------------------------
 
+  // What the hand was observed to reach, the same as get_diagnostics().lifecycle
+  [[nodiscard]] HandLifecycle get_lifecycle() const;
+
   // Last observed actuator, joint, tactile and commanded state
   [[nodiscard]] HandState get_state() const;
 
-  // Lifecycle, homing, loop timing and per-actuator health
+  // Alert, lifecycle, homing, and the health of the link, the loop and each actuator
   [[nodiscard]] Diagnostics get_diagnostics() const;
 
-  // Active controller mode
-  [[nodiscard]] CommandMode get_command_mode() const;
+  // What the hand reported about itself on connect()
+  [[nodiscard]] HandInfo get_hand_info() const;
 
  private:
   Hand(std::weak_ptr<HandCore> core, HandSide side);

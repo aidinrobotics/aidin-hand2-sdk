@@ -9,17 +9,19 @@ namespace aidin_hand2
 
 // Recorded once on the transition, not repeated while the condition holds
 enum class RealtimeEventKind : std::int32_t {
-  // Fault the hand, also stored as StopCause.reason
+  // Fault the hand, FaultEntered for the causes with no detail of their own
   ReceiveSilence,
   TransmitFailure,
   ControlLoopFailure,
+  FaultEntered,
 
   // Actuator and homing observations
-  ActuatorFaultSet,
-  ActuatorFaultCleared,
+  ActuatorErrorSet,
+  ActuatorErrorCleared,
   HomingPhaseEntered,
   HomingCompleted,
   HomingFailed,
+  HomingInterrupted,
 
   // The cycle a tactile bias request took effect
   TactileBiasSet,
@@ -34,16 +36,17 @@ struct RealtimeEvent {
   // -1 for a whole-hand event
   std::int32_t actuator_index{-1};
 
-  // Per kind: DecodeResult, errno, drive error code or HomingPhase
+  // Per kind: DecodeResult, errno, error code number, drive error code or HomingPhase
   std::int32_t detail{};
 
   // HomingFailed only, bit i is actuator i
   std::int32_t actuator_mask{};
 };
 
-// Written by the RT thread before it stores Faulted, so read it only after lifecycle reads Faulted
-struct StopCause {
-  RealtimeEventKind reason{};
+// Written before Faulted is stored, so read it only after lifecycle reads Faulted
+struct FaultCause {
+  // A number of error_codes.hpp, 0 = none recorded
+  std::uint16_t code{};
   std::uint64_t cycle{};
 
   // Same meaning as in RealtimeEvent

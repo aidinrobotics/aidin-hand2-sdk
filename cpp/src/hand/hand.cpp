@@ -41,9 +41,9 @@ void Hand::disconnect()
   guard_boundary(side_, "disconnect hand", [&] { invoke(core_, side_, [](HandCore& c) { return c.disconnect(); }); });
 }
 
-void Hand::reconnect()
+void Hand::clear_fault()
 {
-  guard_boundary(side_, "reconnect hand", [&] { invoke(core_, side_, [](HandCore& c) { return c.reconnect(); }); });
+  guard_boundary(side_, "clear fault", [&] { invoke(core_, side_, [](HandCore& c) { return c.clear_fault(); }); });
 }
 
 // -------------------------------- Operation ---------------------------------
@@ -119,15 +119,28 @@ std::array<double, kActuatorCount> Hand::get_max_effort() const
   return guard_boundary(side_, "read max effort", [&] { return lock_core(core_, side_)->max_effort(); });
 }
 
-void Hand::set_controller_config(const ControllerConfig& config)
+void Hand::set_controller_config(const JointPositionConfig& config)
 {
   guard_boundary(side_, "set controller config",
                  [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_controller_config(config); }); });
 }
 
-ControllerConfig Hand::get_controller_config() const
+void Hand::set_controller_config(const JointImpedanceConfig& config)
 {
-  return guard_boundary(side_, "read controller config", [&] { return lock_core(core_, side_)->controller_config(); });
+  guard_boundary(side_, "set controller config",
+                 [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_controller_config(config); }); });
+}
+
+JointPositionConfig Hand::get_joint_position_config() const
+{
+  return guard_boundary(side_, "read controller config",
+                        [&] { return lock_core(core_, side_)->joint_position_config(); });
+}
+
+JointImpedanceConfig Hand::get_joint_impedance_config() const
+{
+  return guard_boundary(side_, "read controller config",
+                        [&] { return lock_core(core_, side_)->joint_impedance_config(); });
 }
 
 // --------------------------------- Tactile ----------------------------------
@@ -149,6 +162,11 @@ TactileState Hand::get_tactile_bias() const
 
 // ------------------------------- Observation --------------------------------
 
+HandLifecycle Hand::get_lifecycle() const
+{
+  return guard_boundary(side_, "read lifecycle", [&] { return lock_core(core_, side_)->lifecycle(); });
+}
+
 HandState Hand::get_state() const
 {
   return guard_boundary(side_, "read state", [&] { return lock_core(core_, side_)->state(); });
@@ -157,6 +175,11 @@ HandState Hand::get_state() const
 Diagnostics Hand::get_diagnostics() const
 {
   return guard_boundary(side_, "read diagnostics", [&] { return lock_core(core_, side_)->diagnostics(); });
+}
+
+HandInfo Hand::get_hand_info() const
+{
+  return guard_boundary(side_, "read hand info", [&] { return lock_core(core_, side_)->hand_info(); });
 }
 
 CommandMode Hand::get_command_mode() const

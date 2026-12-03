@@ -23,12 +23,20 @@ enum class Mode {
   // (ii) plain silence — open() succeeds but recv() never yields a frame, so
   //      connect() must give up on its own first-frame timeout (bounded).
   Silence,
+  // (iii) 16 drives that follow the control word through the CiA402 states, on the
+  //       left hand ids, with all 12 state and tactile frames every drain. Every
+  //       drive starts in Switch On Disabled.
+  Drives,
 };
 
 // Set the fake's behavior. Call before connect(). Process-global; scenarios in
 // the liveness test run sequentially (one live transport at a time).
 void set_mode(Mode mode) noexcept;
 Mode get_mode() noexcept;
+
+// Drives mode: false keeps every drive in Switch On Disabled whatever it is sent,
+// so an enable never settles. set_mode() turns it back to true.
+void set_drives_enable(bool enable) noexcept;
 
 // Whether a control word frame carrying quick stop (0x0002) was sent since the
 // last set_mode().

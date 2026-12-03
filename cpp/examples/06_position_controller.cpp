@@ -5,10 +5,10 @@
 //
 // A JointPositionCommand carries the target and nothing else. The deadband, the low-pass
 // filter and the inverse kinematics that turn it into an actuator position all live in
-// ControllerConfig, and this example changes them one at a time under the same step command.
+// JointPositionConfig, and this example changes them one at a time under the same step command.
 //
 // Every row is the setpoint the controller actually produced, read back from
-// state.commanded.controller_output. With the filter off, the setpoint jumps to the target on
+// state.commanded.setpoint. With the filter off, the setpoint jumps to the target on
 // the first cycle. With it on, the same step is spread over cycles, and a lower cutoff spreads
 // it further. The deadband pass then shows targets small enough to be dropped entirely.
 //
@@ -86,10 +86,10 @@ int main(int argc, char** argv)
     for (const Setting& setting : settings) {
       if (g_shutdown.load()) break;
 
-      ControllerConfig controller;
-      controller.joint_position_controller.filter_enabled = setting.filter_enabled;
-      controller.joint_position_controller.cutoff_freq    = setting.cutoff_freq;
-      controller.joint_position_controller.deadband       = 0.0;  // rad, out of the way for now
+      JointPositionConfig controller;
+      controller.filter_enabled = setting.filter_enabled;
+      controller.cutoff_freq    = setting.cutoff_freq;
+      controller.deadband       = 0.0;  // rad, out of the way for now
       hand.set_controller_config(controller);
 
       // Back to 0 and let it settle, so every row below starts from the same place.
@@ -107,10 +107,10 @@ int main(int argc, char** argv)
       for (int i = 0; i < 12 && !g_shutdown.load(); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
         const HandState state = hand.get_state();
-        // A position command produces an actuator position setpoint, and controller_output_type
-        // says which kind of setpoint controller_output holds.
-        if (state.commanded.controller_output_type == OutputType::ActuatorPosition) {
-          std::printf(" %6.0f", state.commanded.controller_output[kActuator]);
+        // A position command produces an actuator position setpoint, and setpoint_mode says
+        // which kind of setpoint the setpoint array holds.
+        if (state.commanded.setpoint_mode == SetpointMode::ActuatorPosition) {
+          std::printf(" %6.0f", state.commanded.setpoint[kActuator]);
         } else {
           std::printf("      -");
         }
@@ -121,10 +121,10 @@ int main(int argc, char** argv)
 
     // 3) The deadband, on its own. The filter is off so that nothing but the deadband decides
     //    whether the setpoint moves.
-    ControllerConfig deadband_only;
-    deadband_only.joint_position_controller.filter_enabled = true;
-    deadband_only.joint_position_controller.cutoff_freq    = 0.0;              // Hz, skipped
-    deadband_only.joint_position_controller.deadband       = 1.0 * kDegToRad;  // rad, exaggerated
+    JointPositionConfig deadband_only;
+    deadband_only.filter_enabled = true;
+    deadband_only.cutoff_freq    = 0.0;              // Hz, skipped
+    deadband_only.deadband       = 1.0 * kDegToRad;  // rad, exaggerated
     hand.set_controller_config(deadband_only);
 
     command.target[kJoint] = 0.0;
@@ -142,7 +142,7 @@ int main(int argc, char** argv)
 
       const HandState state = hand.get_state();
       std::printf("  [example] target %4.1f deg  ->  setpoint %6.0f cnt\n", step * 0.3,
-                  state.commanded.controller_output[kActuator]);
+                  state.commanded.setpoint[kActuator]);
     }
     std::printf("\n");
 
@@ -152,9 +152,9 @@ int main(int argc, char** argv)
     hand.stop();
     std::printf("[example] done — the config stays until the next set_controller_config()\n");
   } catch (const Exception& error) {
-    // An InvalidArgument here is a negative or non-finite field in the config, and the previous
-    // config stays in force when that happens.
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    // An E106 here is a negative or non-finite field in the config, and the previous config
+    // stays in force when that happens.
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

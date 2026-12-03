@@ -96,7 +96,7 @@ int main(int argc, char** argv)
         const HandState state = hand.get_state();
         std::printf("\r\033[K  [example] asked %9.0f  ->  setpoint %9.0f  reached %9d cnt  |  %6d mA",
                     command.target[kActuator],
-                    state.commanded.controller_output[kActuator],
+                    state.commanded.setpoint[kActuator],
                     state.actuators.position_count[kActuator],
                     state.actuators.current_mA[kActuator]);
         std::fflush(stdout);
@@ -114,16 +114,16 @@ int main(int argc, char** argv)
     // 6) The one check that does apply. A count outside the int32 range cannot be put in a CAN
     //    frame, so the command is dropped and the previous one keeps going out. Like a NaN, it
     //    does not throw: the counter is the only report.
-    const std::uint64_t before = hand.get_diagnostics().nan_command_count;
+    const std::uint64_t before = hand.get_diagnostics().rejected_command_count;
 
     ActuatorPositionCommand too_far = command;
     too_far.target[kActuator] = 3.0e9;  // past INT32_MAX, which is about 2.1e9
     hand.set_command(too_far);          // returns normally
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
 
-    std::printf("[example] sent 3.0e9 counts: no exception, nan_command_count %llu -> %llu\n",
+    std::printf("[example] sent 3.0e9 counts: no exception, rejected_command_count %llu -> %llu\n",
                 static_cast<unsigned long long>(before),
-                static_cast<unsigned long long>(hand.get_diagnostics().nan_command_count));
+                static_cast<unsigned long long>(hand.get_diagnostics().rejected_command_count));
     std::printf("[example] still holding %9d cnt, which is the previous command\n\n",
                 hand.get_state().actuators.position_count[kActuator]);
 
@@ -134,7 +134,7 @@ int main(int argc, char** argv)
     hand.stop();
     std::printf("[example] done — this command is not workspace-clamped, so the limits are yours to hold\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

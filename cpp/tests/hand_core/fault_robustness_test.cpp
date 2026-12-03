@@ -1,19 +1,20 @@
-// 목적(Tier 1, HW 무관): 안전 회귀 가드 3종을 host 에서 black-box 로 점검한다.
-//   (a) fault-mask 방어: disabled set 에 없더라도 statusword 가 not-enabled 이거나 error_code 가
-//       fault 인 ACTIVE actuator 의 명령은 마스킹된다 — CSP=현재위치 hold(사용자 목표로 구동 안 됨),
-//       CST=0 토크. 고장난 모터를 사용자가 disable 하지 않은 경우의 SDK 최후 방어선.
-//   (b) FK NaN 비전파: 도달불가/implausible encoder 로 FK 가 NaN 을 내도 그 NaN 이 joint state
-//       (컨트롤러 seed 원천)로 새지 않는다. "homing 전 FK NaN 이 컨트롤러로 전파되는 문제" 회귀 가드.
-//   (c) homing 중 고장: present/enabled 로 참여한 actuator 가 trigger 에서 fault(bit13)를 보고하면
-//       조용히 homed 되지 않고 HomingError 로 실패 보고 + 해당 actuator 를 원인으로 표기.
-// device-in-the-loop 아님. HandCore 는 생성만(소켓 open 안 함), HomingSequence 는 합성 StateFrames.
+// Purpose: three safety regression guards, black box on the host
+//   (a) Mask: an active actuator not in the disabled set whose status word reads not enabled, or
+//       whose error code is set, is masked; CSP holds the measured position instead of the
+//       target and CST sends 0 torque
+//   (b) No FK NaN: an unreachable or implausible encoder count that makes FK return NaN does not
+//       leak that NaN into the joint state the controllers seed from
+//   (c) Error during homing: an actuator that took part as present and enabled and reports a
+//       homing error (bit13) at the trigger fails homing with HomingError and is named the cause
+// Not device in the loop, HandCore is constructed only and HomingSequence runs on made-up
+// StateFrames
 
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 
-#include <aidin_hand2/hand/hand_kinematics.hpp>  // 공개 FK (NaN 발생 확인용)
+#include <aidin_hand2/hand/hand_kinematics.hpp>  // public FK, to show the NaN
 #include <aidin_hand2/types/command.hpp>
 #include <aidin_hand2/types/config.hpp>
 
@@ -26,13 +27,13 @@ using namespace aidin_hand2;
 
 namespace aidin_hand2::test
 {
-// private 변환에 접근하는 테스트 peer (hand_core.hpp 가 friend 선언).
+// Reaches the private conversion, a friend in hand_core.hpp
 struct HandCoreTestPeer {
   static canfd::CommandFrames command_to_frames(
       HandCore& core, const HandCommand& command, const HandState& state,
-      const ActuatorHealth& health, const ControllerConfig& config = ControllerConfig{})
+      const ActuatorStatus& status, const ControllerConfig& config = ControllerConfig{})
   {
-    return core.command_to_frames(command, config, state, health);
+    return core.command_to_frames(command, config, state, status);
   }
   static void fill_joint_state(HandCore& core, HandState& state)
   {
@@ -54,8 +55,8 @@ void check(bool ok, const char* what)
 
 HandConfig make_config()
 {
-  HandConfig config{"can0", HandSide::Right, HandModel::Gen2};  // 절대 open 안 함 (생성만); Right = CAN index identity
-  return config;
+  // Constructed only, never opened; Right has the identity CAN index order
+  return HandConfig{"can0", HandSide::Right, HandModel::Gen2};
 }
 
 HandState healthy_state()
@@ -63,34 +64,34 @@ HandState healthy_state()
   return HandState{};
 }
 
-ActuatorHealth all_enabled_health()
+// Every actuator enabled with no error code
+ActuatorStatus all_enabled_status()
 {
-  ActuatorHealth health{};
-  health.enabled.fill(true);  // 기본은 전부 enabled·fault 없음
-  return health;
+  ActuatorStatus status{};
+  status.enabled.fill(true);
+  return status;
 }
 
-// ── (a) fault-mask: disabled set 에 없는 faulted/미-enabled ACTIVE actuator 의 명령이 마스킹된다 ──
-// ActuatorHealth 는 statusword(→enabled)·error_code(→fault)의 디코드 형태다. command_to_frames 는
-// 이 health 를 직접 소비하므로, "statusword not-enabled" = enabled[i]=false, "error_code fault" =
-// fault[i]!=None 로 재현한다.
+// (a) An active actuator not in the disabled set, with an error code or not enabled, is masked
+// ActuatorStatus is the decoded status word (enabled) and error code, and command_to_frames reads
+// it directly: not enabled is enabled[i] false, an error is error_code[i] other than None
 void test_fault_mask_defends_active_actuator(HandCore& core)
 {
-  constexpr std::size_t kFaulted   = 3;  // error_code fault (enabled 여도)
-  constexpr std::size_t kNotEnabled = 6; // statusword not-enabled
-  constexpr std::size_t kHealthy   = 0;  // 대조군 — 정상 구동돼야 함
-  constexpr std::int32_t kHoldA    = 1234;  // faulted 모터의 실제 위치
-  constexpr std::int32_t kHoldB    = 777;   // not-enabled 모터의 실제 위치
-  constexpr std::int32_t kTarget   = 5000;  // 사용자 명령 목표
+  constexpr std::size_t kFaulted    = 3;     // error code set, still enabled
+  constexpr std::size_t kNotEnabled = 6;     // status word not enabled
+  constexpr std::size_t kHealthy    = 0;     // control, follows the command
+  constexpr std::int32_t kHoldA     = 1234;  // measured position of the faulted actuator
+  constexpr std::int32_t kHoldB     = 777;   // measured position of the actuator not enabled
+  constexpr std::int32_t kTarget    = 5000;  // commanded target
 
-  // CSP (ActuatorPositionCommand): faulted/not-enabled → 현재 위치 hold, 정상 → 목표.
+  // CSP (ActuatorPositionCommand): faulted and not enabled hold the measured position
   {
     HandState state = healthy_state();
     state.actuators.position_count[kFaulted]    = static_cast<double>(kHoldA);
     state.actuators.position_count[kNotEnabled] = static_cast<double>(kHoldB);
-    ActuatorHealth health = all_enabled_health();
-    health.fault[kFaulted]    = ActuatorFault::OverCurrentError;  // error_code fault, enabled 유지
-    health.enabled[kNotEnabled] = false;                          // statusword not-enabled
+    ActuatorStatus status = all_enabled_status();
+    status.error_code[kFaulted] = ActuatorErrorCode::OverCurrentError;
+    status.enabled[kNotEnabled] = false;
 
     HandCommand command{};
     ActuatorPositionCommand actuator_position{};
@@ -98,9 +99,9 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
     command.controller = actuator_position;
     command.max_effort_pct.fill(500.0);
 
-    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
 
-    // 핵심 계약: faulted active actuator 는 사용자 목표로 구동되지 않는다.
+    // A faulted active actuator is never driven to the commanded target
     check(frames.target_position[kFaulted] != kTarget,
           "CSP: faulted actuator NOT driven with commanded value");
     check(frames.target_position[kFaulted] == kHoldA,
@@ -109,22 +110,21 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
           "CSP: not-enabled actuator NOT driven with commanded value");
     check(frames.target_position[kNotEnabled] == kHoldB,
           "CSP: not-enabled actuator holds actual position");
-    // per-actuator 마스킹임을 증명 — 정상 모터는 목표를 따른다.
+    // The mask is per actuator, a healthy one follows the target
     check(frames.target_position[kHealthy] == kTarget,
           "CSP: healthy actuator follows commanded value");
-    // ActuatorHealth 가 fault 를 반영 (masking 의 key).
-    check(health.fault[kFaulted] != ActuatorFault::None,
-          "ActuatorHealth reflects the fault");
-    check(!health.enabled[kNotEnabled],
-          "ActuatorHealth reflects the not-enabled state");
+    check(status.error_code[kFaulted] != ActuatorErrorCode::None,
+          "ActuatorStatus reflects the error code");
+    check(!status.enabled[kNotEnabled],
+          "ActuatorStatus reflects the not-enabled state");
   }
 
-  // CST (ActuatorEffortCommand): faulted/not-enabled → 0 토크, 정상 → 목표.
+  // CST (ActuatorEffortCommand): faulted and not enabled get 0 torque, a healthy one the target
   {
     HandState state = healthy_state();
-    ActuatorHealth health = all_enabled_health();
-    health.fault[kFaulted]      = ActuatorFault::HallSensorError;
-    health.enabled[kNotEnabled] = false;
+    ActuatorStatus status = all_enabled_status();
+    status.error_code[kFaulted] = ActuatorErrorCode::HallSensorError;
+    status.enabled[kNotEnabled] = false;
 
     HandCommand command{};
     ActuatorEffortCommand actuator_effort{};
@@ -132,24 +132,24 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
     command.controller = actuator_effort;
     command.max_effort_pct.fill(500.0);
 
-    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
 
     check(frames.target_effort[kFaulted] == 0,   "CST: faulted actuator zero torque");
     check(frames.target_effort[kNotEnabled] == 0, "CST: not-enabled actuator zero torque");
     check(frames.target_effort[kHealthy] == 300,  "CST: healthy actuator follows commanded torque");
   }
 
-  // JointImpedance (CST 경로): impedance 법칙이 0 이 아닌 토크를 낼 상황에서도 faulted → 0.
+  // JointImpedance (CST): faulted gets 0 even where the impedance law gives a torque
   {
-    // 모든 관절 20° 자세 → target 0 과 큰 오차, 기본 stiffness 로 큰 토크 유발
+    // Every joint at 20 deg, far from target 0, a large torque at the default stiffness
     std::array<double, kActiveJointCount> bent{};
     bent.fill(20.0 * 3.14159265358979323846 / 180.0);
     const std::array<int, kActuatorCount> count = ik_joint_to_actuator(HandModel::Gen2, bent);
     HandState state = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = count[i];
     HandCoreTestPeer::fill_joint_state(core, state);
-    ActuatorHealth health = all_enabled_health();
-    health.fault[kFaulted] = ActuatorFault::FollowingError;
+    ActuatorStatus status = all_enabled_status();
+    status.error_code[kFaulted] = ActuatorErrorCode::FollowingError;
 
     HandCommand command{};
     JointImpedanceCommand impedance{};
@@ -157,17 +157,17 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
     command.controller = impedance;
     command.max_effort_pct.fill(30000.0);
 
-    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
     check(frames.target_effort[kFaulted] == 0,
           "JointImpedance: faulted actuator masked to zero torque");
   }
 }
 
-// ── (b) bad/NaN encoder → FK NaN 이 joint state 로 전파되지 않는다 ──
+// (b) A bad encoder count does not carry an FK NaN into the joint state
 void test_fk_nan_does_not_propagate()
 {
-  // 먼저 이 encoder 가 실제로 FK NaN 을 유발함을 공개 API 로 확인(가드가 방어할 위험이 실재).
-  constexpr int kImplausibleEncoder = 1000000;  // 도달불가 — thumb/finger FK 가 non-finite 산출
+  // This encoder count does make the public FK return NaN, the hazard the guard defends against
+  constexpr int kImplausibleEncoder = 1000000;  // unreachable, thumb and finger FK not finite
   std::array<int, kActuatorCount> encoder{};
   encoder.fill(kImplausibleEncoder);
   const auto fk_joints = aidin_hand2::fk_actuator_to_joint(HandModel::Gen2, encoder);
@@ -175,7 +175,7 @@ void test_fk_nan_does_not_propagate()
   for (double value : fk_joints) if (!std::isfinite(value)) fk_has_nonfinite = true;
   check(fk_has_nonfinite, "public FK produces non-finite for implausible encoder (hazard is real)");
 
-  // HandCore::fill_joint_state 는 그 NaN 을 joint state 로 내보내지 않아야 한다(직전 유효값 유지).
+  // HandCore::fill_joint_state keeps that NaN out of the joint state, holding the last valid angle
   HandCore core(make_config());
   HandState state = healthy_state();
   for (std::size_t i = 0; i < kActuatorCount; ++i)
@@ -187,10 +187,10 @@ void test_fk_nan_does_not_propagate()
     if (!std::isfinite(state.joints.position_rad[i])) all_finite = false;
   check(all_finite, "fill_joint_state: FK NaN does NOT reach joint state");
 
-  // 이어서 정상 encoder → 정상 각도, 그 다음 다시 NaN encoder → 직전 유효값 유지(0 튐 없음).
+  // A good count gives finite angles, then a NaN count keeps the last valid ones, no jump to 0
   {
     HandState good = healthy_state();
-    good.actuators.position_count.fill(20000.0);  // 도달 가능 — 유한 각도
+    good.actuators.position_count.fill(20000.0);  // reachable, finite angles
     HandCoreTestPeer::fill_joint_state(core, good);
     std::array<double, kJointCount> last_valid = good.joints.position_rad;
     bool good_finite = true;
@@ -206,12 +206,12 @@ void test_fk_nan_does_not_propagate()
   }
 }
 
-// ── (c) homing 중 present-but-faulted actuator → HomingError, 조용히 homed 안 됨 ──
+// (c) A present actuator that reports an error during homing gives HomingError, not a silent home
 
 namespace status_word_bits = aidin_hand2::status_word;
 namespace canfd = aidin_hand2::canfd;
 
-// CiA402 상태 비트 조합(homing_sequence_test 와 동일 규약).
+// CiA402 state bit patterns, the same as homing_sequence_test
 constexpr std::uint16_t kEnabled    = status_word_bits::kReadyToSwitchOn |
                                       status_word_bits::kSwitchedOn |
                                       status_word_bits::kOperationEnabled;   // 0x07
@@ -229,10 +229,10 @@ canfd::StateFrames make_rx(std::uint16_t status_word_value)
 
 void test_homing_present_but_faulted_actuator()
 {
-  constexpr std::size_t kFaulty = 5;  // present/enabled 로 참여하지만 trigger 에서 fault 보고
+  constexpr std::size_t kFaulty = 5;  // present and enabled, then an error at the trigger
 
   HomingSequence seq;
-  seq.start();  // disabled 없음 — 전 actuator 참여 대상
+  seq.start();  // nothing disabled, every actuator takes part
 
   canfd::CommandFrames out{};
   canfd::StateFrames rx = make_rx(kEnabled);
@@ -242,17 +242,17 @@ void test_homing_present_but_faulted_actuator()
     const ControlWordMode mode = seq.step(rx, out);
     std::uint16_t sw = kEnabled;
     if (mode == ControlWordMode::SwitchOn) {
-      sw = kSwitchedOn;  // ClearDisable: Operation Enabled 에서 빠져나오게
+      sw = kSwitchedOn;  // ClearDisable, out of Operation Enabled
     } else if (mode == ControlWordMode::Homing) {
       ++trigger_cycle;
-      if (trigger_cycle >= 3) sw |= kAttained;  // 정상 모터는 0→1 엣지로 완료
+      if (trigger_cycle >= 3) sw |= kAttained;  // a healthy actuator completes on the 0 to 1 edge
     } else {
       trigger_cycle = 0;
     }
     rx = make_rx(sw);
-    // 고장 모터: enable/preload/clear 는 정상 참여(present 로 latch)하되, trigger 에서 fault(bit13) 보고.
+    // The faulty actuator joins enable, preload and clear as present, then reports bit13
     if (mode == ControlWordMode::Homing && trigger_cycle >= 3) {
-      rx.status_word[kFaulty] = kEnabled | kHomingErr;  // present 였는데 homing error
+      rx.status_word[kFaulty] = kEnabled | kHomingErr;  // present, then a homing error
     }
     for (std::size_t i = 0; i < kActuatorCount; ++i) rx.actual_position[i] = out.target_position[i];
   }
@@ -264,8 +264,8 @@ void test_homing_present_but_faulted_actuator()
         "homing fault: faulted actuator flagged as failure cause");
 }
 
-// 보완: enable 창 내내 fault 로 Operation Enabled 에 못 든 actuator 는 present 에서 제외(excluded)되고
-// 나머지가 정상 homed → 죽은/고장 모터가 정상 모터를 막지 않는다.
+// An actuator held in fault through the whole enable window is excluded from present, and the rest
+// home normally without it
 void test_homing_never_enabled_actuator_excluded()
 {
   constexpr std::size_t kDead = 8;
@@ -274,7 +274,7 @@ void test_homing_never_enabled_actuator_excluded()
 
   canfd::CommandFrames out{};
   canfd::StateFrames rx = make_rx(kEnabled);
-  rx.status_word[kDead] = status_word_bits::kFault;  // 계속 fault — Operation Enabled 못 감
+  rx.status_word[kDead] = status_word_bits::kFault;  // always fault, never Operation Enabled
   int trigger_cycle = 0;
   int guard = 0;
   while (seq.is_active() && guard++ < 12000) {
@@ -289,7 +289,7 @@ void test_homing_never_enabled_actuator_excluded()
       trigger_cycle = 0;
     }
     rx = make_rx(live);
-    rx.status_word[kDead] = status_word_bits::kFault;  // 항상 fault (present 제외)
+    rx.status_word[kDead] = status_word_bits::kFault;  // always fault, excluded from present
     for (std::size_t i = 0; i < kActuatorCount; ++i) rx.actual_position[i] = out.target_position[i];
   }
 

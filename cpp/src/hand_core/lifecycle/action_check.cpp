@@ -37,45 +37,44 @@ struct ActionRule {
 constexpr unsigned kDisc  = bit(HandLifecycle::Disconnected);
 constexpr unsigned kConn  = bit(HandLifecycle::Connected);
 constexpr unsigned kRun   = bit(HandLifecycle::Running);
-constexpr unsigned kStop  = bit(HandLifecycle::Stopped);
 constexpr unsigned kFault = bit(HandLifecycle::Faulted);
 
 // Rejection reasons, named only so the table columns line up
 constexpr Reason kNever            {0, nullptr};
 constexpr Reason kAlreadyConnected {error_code::kAlreadyConnected, "already connected"};
 constexpr Reason kNotConnected     {error_code::kNotConnected, "not connected"};
-constexpr Reason kNotFaulted       {error_code::kNotFaulted, "not faulted"};
 constexpr Reason kNotRunning       {error_code::kNotRunning, "not running"};
+constexpr Reason kHandRunning      {error_code::kHandRunning, "running"};
 
 // Row order is HandAction order
-// reconnect() is allowed only in Faulted, so that a failure cannot be cleared without the cause
-// being seen. Connect, Disconnect, Run and Stop also accept the state that already satisfies their
-// postcondition, where the method no-ops instead of rejecting a caller who asked for what it has.
+// Only Disconnect and ClearFault survive Faulted, the one closing and the other recovering
+// Connect, Disconnect, Run and Stop also accept the state that already satisfies their
+// postcondition, where the method no-ops instead of rejecting a caller who asked for what it has
 constexpr ActionRule kActionTable[kActionCount] = {
-    // action    allowed_states                 disconnected_reason  other_reason
-    /*Connect*/  {kDisc | kConn,                kNever,              kAlreadyConnected},
-    /*Disconn*/  {kDisc | kConn | kRun | kStop, kNever,              kNever},
-    /*Run*/      {kConn | kRun | kStop,         kNotConnected,       kNever},
-    /*Stop*/     {kRun | kStop,                 kNotConnected,       kNotRunning},
-    /*Home*/     {kConn | kRun | kStop,         kNotConnected,       kNever},
-    /*Reconn*/   {kFault,                       kNotConnected,       kNotFaulted},
-    /*SetCmd*/   {kRun,                         kNotConnected,       kNotRunning},
-    /*SetBias*/  {kConn | kRun | kStop,         kNotConnected,       kNever},
-    /*RstBias*/  {kConn | kRun | kStop,         kNotConnected,       kNever},
+    // action    allowed_states                  disconnected_reason  other_reason
+    /*Connect*/  {kDisc | kConn,                 kNever,              kAlreadyConnected},
+    /*Disconn*/  {kDisc | kConn | kRun | kFault, kNever,              kNever},
+    /*ClrFault*/ {kConn | kFault,                kNotConnected,       kHandRunning},
+    /*Run*/      {kConn | kRun,                  kNotConnected,       kNever},
+    /*Stop*/     {kConn | kRun,                  kNotConnected,       kNever},
+    /*Home*/     {kConn | kRun,                  kNotConnected,       kNever},
+    /*SetCmd*/   {kRun,                          kNotConnected,       kNotRunning},
+    /*SetBias*/  {kConn | kRun,                  kNotConnected,       kNever},
+    /*RstBias*/  {kConn | kRun,                  kNotConnected,       kNever},
 };
 
 // Same index as kActionTable
 constexpr const char* kActionPhrase[kActionCount] = {
-    "connect hand", 
-    "disconnect hand", 
-    "run hand", 
+    "connect hand",
+    "disconnect hand",
+    "clear fault",
+    "run hand",
     "stop hand",
-    "home hand",    
-    "reconnect hand",
+    "home hand",
     "set command",
     "set tactile bias",
-    "reset tactile bias"
-  };
+    "reset tactile bias",
+};
 
 // Builds "cannot <action>: <reason>"
 Status reject(HandAction action, std::uint16_t code, const std::string& reason)
@@ -99,7 +98,7 @@ Status hand_destroyed()
 }
 
 Status check_action_allowed(HandAction action, HandLifecycle requested, HandLifecycle observed,
-                            bool destroyed, const StopCause& stop_cause, bool homed)
+                            bool destroyed, std::uint16_t fault_code, bool homed)
 {
   if (destroyed) {
     return hand_destroyed();
@@ -108,12 +107,13 @@ Status check_action_allowed(HandAction action, HandLifecycle requested, HandLife
   const ActionRule& rule = kActionTable[static_cast<std::size_t>(action)];
 
   // A fault is observed, never requested, and only an action that lists Faulted survives it
+  // The refusal carries the cause, and a Faulted with none recorded is an SDK bug
   if (observed == HandLifecycle::Faulted) {
     if ((rule.allowed_states & bit(HandLifecycle::Faulted)) != 0U) {
       return {};
     }
-    const std::string cause = stop_cause_phrase(stop_cause);
-    return reject(action, error_code::kHandFaulted,
+    const std::string cause = fault_phrase(fault_code);
+    return reject(action, fault_code == 0 ? error_code::kInternalError : fault_code,
                   cause.empty() ? "hand faulted" : "hand faulted (" + cause + ")");
   }
 
@@ -159,25 +159,20 @@ std::string to_hex16(std::uint16_t value)
   return out;
 }
 
-std::uint16_t stop_cause_code(const StopCause& cause)
+std::string fault_phrase(std::uint16_t fault_code)
 {
-  switch (cause.reason) {
-    case RealtimeEventKind::ReceiveSilence:     return error_code::kReceiveLost;
-    case RealtimeEventKind::TransmitFailure:    return error_code::kTransmitFailed;
-    case RealtimeEventKind::ControlLoopFailure: return error_code::kControlLoopTerminated;
-    default:                                    return 0;
+  switch (fault_code) {
+    case 0:                                  return "";
+    case error_code::kQuickStopUnconfirmed:  return "quick stop not confirmed";
+    case error_code::kReceiveLost:           return "communication lost";
+    case error_code::kTransmitFailed:        return "CAN TX failed";
+    case error_code::kQuickStopTimeout:      return "quick stop timed out";
+    case error_code::kErrorLimitReached:     return "actuator error limit reached";
+    case error_code::kControlLoopTerminated: return "control loop terminated";
+    default:                                 break;
   }
-}
-
-std::string stop_cause_phrase(const StopCause& cause)
-{
-  const std::string code = "E" + std::to_string(stop_cause_code(cause)) + " ";
-  switch (cause.reason) {
-    case RealtimeEventKind::ReceiveSilence:     return code + "communication lost";
-    case RealtimeEventKind::TransmitFailure:    return code + "CAN TX failed";
-    case RealtimeEventKind::ControlLoopFailure: return code + "control loop terminated";
-    default:                                    return "";
-  }
+  // The rest are the steps of a clear_fault() that failed and left the hand Faulted
+  return "fault clear failed";
 }
 
 }  // namespace aidin_hand2

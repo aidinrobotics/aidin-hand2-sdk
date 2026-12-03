@@ -3,15 +3,16 @@
 
 // AIDIN Hand Gen2 SDK, calling the lifecycle by hand to see which calls the state accepts
 //
-// Pick a transition by number and watch what happens. Every call is offered from every state,
-// so the refusals are as much the point as the transitions: run() before connect(), reconnect()
-// when nothing has faulted, set_command() before homing. The reason the SDK gives is printed
-// as it comes back.
+// There are four states: Disconnected, Connected, Running and Faulted. Pick a transition by
+// number and watch what happens. Every call is offered from every state, so the refusals are as
+// much the point as the transitions: run() before connect(), clear_fault() while running,
+// set_command() before homing. The reason the SDK gives is printed as it comes back.
 //
 // A single keypress is the whole input — no Enter — and the key guide and state stay pinned to
 // the bottom of the terminal, redrawn about ten times a second, so the state is live even while
 // nothing is typed. Pull the CAN cable out and it turns to Faulted on its own about 100 ms after
-// RX stops, and from there reconnect() is the only call that gets you out.
+// RX stops. From there clear_fault() brings it back to Connected and disconnect() closes it, and
+// every other call is refused with the number of the cause.
 //
 // Run as: 03_lifecycle_walkthrough [right|left] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand. run() and home() enable the drives — keep the surroundings clear, and
@@ -168,8 +169,7 @@ const char* color_of(HandLifecycle lifecycle)
     case HandLifecycle::Disconnected: return "\033[90m";  // grey — nothing open yet
     case HandLifecycle::Connected: return "\033[36m";     // cyan — link up, drives off
     case HandLifecycle::Running: return "\033[1;32m";     // green — control loop live
-    case HandLifecycle::Stopped: return "\033[33m";       // yellow — quick stop confirmed
-    case HandLifecycle::Faulted: return "\033[1;31m";     // red — reconnect() only
+    case HandLifecycle::Faulted: return "\033[1;31m";     // red — clear_fault() or disconnect()
   }
   return kReset;
 }
@@ -200,13 +200,14 @@ void draw_status(const Diagnostics& diagnostics, bool& drawn)
 {
   if (drawn) std::printf("\033[%dA", kStatusLines);
 
-  // deadline_misses and nan_command_count are only worth the eye's attention once they move off
-  // zero, so they stay grey until they do.
-  const char* miss_color     = diagnostics.deadline_misses > 0 ? "\033[33m" : kDim;
-  const char* rejected_color = diagnostics.nan_command_count > 0 ? "\033[33m" : kDim;
+  // deadline_misses and rejected_command_count are only worth the eye's attention once they move
+  // off zero, so they stay grey until they do.
+  const LoopHealth& loop     = diagnostics.loop_health;
+  const char* miss_color     = loop.deadline_misses > 0 ? "\033[33m" : kDim;
+  const char* rejected_color = diagnostics.rejected_command_count > 0 ? "\033[33m" : kDim;
 
   std::printf("\033[K %s── keys %s%s\n", kDim, kRule, kReset);
-  std::printf("\033[K   %s1%s connect   %s2%s run   %s3%s stop   %s4%s home   %s5%s reconnect   %s6%s disconnect\n",
+  std::printf("\033[K   %s1%s connect   %s2%s run   %s3%s stop   %s4%s home   %s5%s clear_fault   %s6%s disconnect\n",
               kBold, kReset, kBold, kReset, kBold, kReset, kBold, kReset, kBold, kReset, kBold, kReset);
   std::printf("\033[K   %sset_command%s  %s7%s Idle   %s8%s joints curl   %s9%s joints zero      %s0%s quit\n",
               kDim, kReset, kBold, kReset, kBold, kReset, kBold, kReset, kBold, kReset);
@@ -216,12 +217,12 @@ void draw_status(const Diagnostics& diagnostics, bool& drawn)
               kDim, kReset, color_of(diagnostics.homing_state), to_string(diagnostics.homing_state), kReset);
   std::printf("\033[K   %scycles%s %-10llu %smisses%s %s%-6llu%s %speriod%s %5.2f ms  %scompute%s %5.2f ms  "
               "%srejected%s %s%llu%s\n",
-              kDim, kReset, static_cast<unsigned long long>(diagnostics.control_cycles),
-              kDim, kReset, miss_color, static_cast<unsigned long long>(diagnostics.deadline_misses), kReset,
-              kDim, kReset, diagnostics.last_period_ms,
-              kDim, kReset, diagnostics.last_compute_ms,
+              kDim, kReset, static_cast<unsigned long long>(loop.cycles),
+              kDim, kReset, miss_color, static_cast<unsigned long long>(loop.deadline_misses), kReset,
+              kDim, kReset, loop.period_ms,
+              kDim, kReset, loop.compute_ms,
               kDim, kReset, rejected_color,
-              static_cast<unsigned long long>(diagnostics.nan_command_count), kReset);
+              static_cast<unsigned long long>(diagnostics.rejected_command_count), kReset);
   std::printf("\033[K %s─────────%s%s\n", kDim, kRule, kReset);
   std::fflush(stdout);
 
@@ -266,8 +267,7 @@ int main(int argc, char** argv)
     });
 
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
-    config.auto_home      = false;  // home() is on the menu, so run() should not do it for you
-    config.auto_reconnect = false;  // recovery stays manual here, or Faulted would clear itself
+    config.auto_home = false;  // home() is on the menu, so run() should not do it for you
 
     HandManager manager;
     Hand hand = manager.create(config);
@@ -339,45 +339,47 @@ int main(int argc, char** argv)
         switch (choice) {
           case '1':
             // Disconnected only. Called in Connected it is a no-op that logs what it skipped;
-            // in Running or Stopped it is refused, because a rebuild has to go through
-            // disconnect() first.
+            // in Running it is refused, because a rebuild has to go through disconnect() first.
             hand.connect();
             outcome = "connect() returned";
             break;
 
           case '2':
-            // Connected or Stopped. It blocks until the drives report Operation Enabled, so a
-            // return means the hardware got there. In Faulted it is refused.
+            // Connected only, and a no-op in Running. It blocks until the drives report
+            // Operation Enabled, so a return means the hardware got there, and the drives hold
+            // the measured pose until the first set_command().
             hand.run();
-            outcome = "run() returned — the actuators confirmed the enable";
+            outcome = "run() returned, the actuators confirmed the enable and hold where they are";
             break;
 
           case '3':
-            // Running only. It blocks until the drives reach quick stop, and resets the stored
-            // command to Idle. In Connected there is no control to stop, so it is refused.
+            // Running. It blocks until the drives confirm the quick stop, resets the stored
+            // command to Idle and returns to Connected. In Connected it is a no-op that logs
+            // what it skipped.
             hand.stop();
-            outcome = "stop() returned — the actuators confirmed the quick stop";
+            outcome = "stop() returned, the actuators confirmed the quick stop and the hand is Connected";
             break;
 
           case '4':
-            // Connected, Running or Stopped. It enables the drives if they are not already, so
-            // there is no need to call run() first. Every finger travels to its hard stop.
+            // Connected or Running. It enables the drives if they are not already, so there is
+            // no need to call run() first. Every finger travels to its hard stop.
             hand.home();
-            outcome = "home() returned — homing_state is now Succeeded";
+            outcome = "home() returned, homing_state is now Succeeded";
             break;
 
           case '5':
-            // Faulted only. Outside Faulted it is refused on purpose: a fault should not be
-            // cleared without its cause being seen. It resets homing_state to NotRun and does
-            // not resume control, so run() is still needed afterwards.
-            hand.reconnect();
-            outcome = "reconnect() returned — control has to be asked for again";
+            // Faulted or Connected. From Faulted it reopens the link and clears the actuator
+            // errors, landing in Connected with homing_state back at NotRun, so home() is needed
+            // again before a command. From Connected it clears the actuator errors only. It is
+            // refused in Running, where stop() comes first, and in Disconnected.
+            hand.clear_fault();
+            outcome = "clear_fault() returned, the hand is Connected and control has to be asked for again";
             break;
 
           case '6':
-            // Anything but Disconnected. It confirms the quick stop before closing, and when it
-            // cannot confirm it throws and leaves the socket open rather than dropping a hand
-            // that may still hold torque.
+            // Any state, and a no-op in Disconnected. A running hand is quick stopped before the
+            // link closes. A quick stop that is not confirmed still closes the link and throws,
+            // so the caller hears that the hand may still hold torque.
             hand.disconnect();
             outcome = "disconnect() returned";
             break;
@@ -399,7 +401,7 @@ int main(int argc, char** argv)
             const bool                  is_curl = (choice == '8');
             const JointPositionCommand& pose    = is_curl ? curl : zero;
             hand.set_command(pose);
-            outcome = std::string("set_command(JointPositionCommand) returned — ") +
+            outcome = std::string("set_command(JointPositionCommand) returned, ") +
                       (is_curl ? "curling in" : "opening back out");
             break;
           }
@@ -409,9 +411,9 @@ int main(int argc, char** argv)
             break;
         }
       } catch (const Exception& error) {
-        // This is the interesting half. The kind says what to check and the message says why.
+        // This is the interesting half. The number says where to look and the message says why.
         // The SDK does not log a failure it throws, so this line is the only place it shows.
-        outcome = std::string("refused — ") + to_string(error.kind()) + ": " + error.what();
+        outcome = std::string("refused: ") + error.what();
       }
 
       flush_queued_logs(status_drawn);  // whatever the SDK logged while the call was running
@@ -432,7 +434,7 @@ int main(int argc, char** argv)
   } catch (const Exception& error) {
     // Only create() throws out here. Everything inside the loop is caught above so that a
     // refusal does not end the session.
-    std::printf("\n[example] failed to start: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed to start: %s\n", error.what());
     return 1;
   }
 

@@ -3,38 +3,210 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
+#include <aidin_hand2/types/description.hpp>
 #include <aidin_hand2/types/state.hpp>
 
 namespace aidin_hand2
 {
 
-// SDK and RT loop health, sensor readings are in HandState
-struct Diagnostics {
-  // What the hand was observed to reach, not what was asked for: a stop() that threw leaves this
-  // Running, because the actuators never confirmed the quick stop and may hold the last command
-  HandLifecycle lifecycle{HandLifecycle::Disconnected};
+// ---------------------------------- Alert -----------------------------------
 
-  // The event that put the hand in Faulted: 404, 405 or 702 of error_codes.hpp, 0 while not Faulted
-  // Not the actuator faults, which are actuator_health.fault
-  std::uint16_t fault_code{0};
+// One value to show, computed by the SDK from the rest of Diagnostics
+//   Error  Faulted, an actuator issue, a lost hand frame or an actuator off while running
+//   Warn   an actuator error code alone, a lost tactile frame or a mean loop period of 3 ms or more
+enum class Alert : std::uint8_t {
+  None  = 0,
+  Warn  = 1,
+  Error = 2,
+};
+
+// Alert name for logs
+[[nodiscard]] constexpr const char* to_string(Alert alert) noexcept
+{
+  switch (alert) {
+    case Alert::None: return "None";
+    case Alert::Warn: return "Warn";
+    case Alert::Error: return "Error";
+  }
+  return "Unknown";
+}
+
+// ---------------------------- Actuator error code ---------------------------
+
+// What the actuator itself reports, object 0x603F
+enum class ActuatorErrorCode : std::uint16_t {
+  None = 0x0000,
+  OverCurrentError = 0x2310,
+  OverVoltageError = 0x3210,
+  UnderVoltageError = 0x3220,
+  OverTemperatureError = 0x4210,
+  CurrentDetectionError = 0x5210,
+  SpeedError = 0x7310,
+  CommunicationError = 0x7500,
+  FollowingError = 0x8611,
+  HallSensorError = 0xFF01,
+  OverLoadError = 0xFF02,
+  PositiveLimitSwitchError = 0xFF03,
+  NegativeLimitSwitchError = 0xFF04,
+  EmergencySwitchError = 0xFF05,
+  Sto1Error = 0xFF06,
+  Sto2Error = 0xFF07,
+  SerialEncoderChannelAError = 0xFF24,
+  SerialEncoderChannelADisconnectedError = 0xFF25,
+  SerialEncoderChannelBError = 0xFF26,
+  SerialEncoderChannelBDisconnectedError = 0xFF27,
+};
+
+// ActuatorErrorCode name for logs
+[[nodiscard]] constexpr const char* to_string(ActuatorErrorCode code) noexcept
+{
+  switch (code) {
+    case ActuatorErrorCode::None: return "None";
+    case ActuatorErrorCode::OverCurrentError: return "OverCurrentError";
+    case ActuatorErrorCode::OverVoltageError: return "OverVoltageError";
+    case ActuatorErrorCode::UnderVoltageError: return "UnderVoltageError";
+    case ActuatorErrorCode::OverTemperatureError: return "OverTemperatureError";
+    case ActuatorErrorCode::CurrentDetectionError: return "CurrentDetectionError";
+    case ActuatorErrorCode::SpeedError: return "SpeedError";
+    case ActuatorErrorCode::CommunicationError: return "CommunicationError";
+    case ActuatorErrorCode::FollowingError: return "FollowingError";
+    case ActuatorErrorCode::HallSensorError: return "HallSensorError";
+    case ActuatorErrorCode::OverLoadError: return "OverLoadError";
+    case ActuatorErrorCode::PositiveLimitSwitchError: return "PositiveLimitSwitchError";
+    case ActuatorErrorCode::NegativeLimitSwitchError: return "NegativeLimitSwitchError";
+    case ActuatorErrorCode::EmergencySwitchError: return "EmergencySwitchError";
+    case ActuatorErrorCode::Sto1Error: return "Sto1Error";
+    case ActuatorErrorCode::Sto2Error: return "Sto2Error";
+    case ActuatorErrorCode::SerialEncoderChannelAError: return "SerialEncoderChannelAError";
+    case ActuatorErrorCode::SerialEncoderChannelADisconnectedError: return "SerialEncoderChannelADisconnectedError";
+    case ActuatorErrorCode::SerialEncoderChannelBError: return "SerialEncoderChannelBError";
+    case ActuatorErrorCode::SerialEncoderChannelBDisconnectedError: return "SerialEncoderChannelBDisconnectedError";
+  }
+  return "Unknown";
+}
+
+// ------------------------------ Actuator issue ------------------------------
+
+// What the SDK holds against one actuator, until clear_fault(), run() or home()
+enum class ActuatorIssue : std::uint8_t {
+  None = 0,
+
+  // No data from it after connect
+  NoResponse = 1,
+
+  // run(): not operation enabled within 4 s (E503)
+  EnableTimeout = 2,
+
+  // Its error or enable loss reached the safety policy limit (E507)
+  ErrorLimitReached = 3,
+
+  // Did not confirm the quick stop (E402, E505)
+  StopUnconfirmed = 4,
+
+  // Homing steps 1 Enable, 2 Disable and 3 ReEnable did not finish in time
+  HomingEnableTimeout = 5,
+  HomingDisableTimeout = 6,
+  HomingReEnableTimeout = 7,
+
+  // Homing step 6 SetHome reported a homing error
+  HomingSetHomeError = 8,
+
+  // Homing step 6 SetHome did not finish in time
+  HomingSetHomeTimeout = 9,
+
+  // clear_fault() could not clear its error (E506)
+  ErrorClearFailed = 10,
+};
+
+// ActuatorIssue name for logs
+[[nodiscard]] constexpr const char* to_string(ActuatorIssue issue) noexcept
+{
+  switch (issue) {
+    case ActuatorIssue::None: return "None";
+    case ActuatorIssue::NoResponse: return "NoResponse";
+    case ActuatorIssue::EnableTimeout: return "EnableTimeout";
+    case ActuatorIssue::ErrorLimitReached: return "ErrorLimitReached";
+    case ActuatorIssue::StopUnconfirmed: return "StopUnconfirmed";
+    case ActuatorIssue::HomingEnableTimeout: return "HomingEnableTimeout";
+    case ActuatorIssue::HomingDisableTimeout: return "HomingDisableTimeout";
+    case ActuatorIssue::HomingReEnableTimeout: return "HomingReEnableTimeout";
+    case ActuatorIssue::HomingSetHomeError: return "HomingSetHomeError";
+    case ActuatorIssue::HomingSetHomeTimeout: return "HomingSetHomeTimeout";
+    case ActuatorIssue::ErrorClearFailed: return "ErrorClearFailed";
+  }
+  return "Unknown";
+}
+
+// ---------------------------------- Health ----------------------------------
+
+// One actuator, all cleared for an actuator in HandConfig::disabled_actuators
+struct ActuatorHealth {
+  // Operation enabled, normal to be false while not running
+  bool enabled{};
+
+  // What the SDK holds against it
+  ActuatorIssue issue{};
+
+  // What it reports itself now
+  ActuatorErrorCode actuator_error_code{};
+};
+
+// ms between frames of each CAN frame, mean over the last second
+// 0 = never arrived, -1 = none for 100 ms
+struct LinkHealth {
+  // Hand frames
+  float position{};
+  float velocity{};
+  float current{};
+  float status_word{};
+
+  // Tactile frames
+  float thumb{};
+  float index{};
+  float middle{};
+  float ring{};
+  float baby{};
+  float palm1_upper{};
+  float palm1_lower{};
+  float palm2{};
+};
+
+struct LoopHealth {
+  std::uint64_t cycles{};
+
+  // Cycles that overran the 2 ms period
+  std::uint64_t deadline_misses{};
+
+  // Mean cycle-to-cycle gap over the last second, and the last cycle's processing time
+  double period_ms{};
+  double compute_ms{};
+};
+
+// --------------------------------- Diagnostics ------------------------------
+
+// Health of the link, the loop and each actuator, sensor readings are in HandState
+// Fixed at the event in Faulted, the last values in Disconnected
+struct Diagnostics {
+  Alert alert{};
+
+  // What the hand was observed to reach, not what was asked for
+  HandLifecycle lifecycle{HandLifecycle::Disconnected};
 
   HomingState homing_state{HomingState::NotRun};
 
+  // The cause that put the hand in Faulted, 0 while not Faulted
+  // For an actuator cause each actuator_health entry shows which one
+  std::uint16_t error_code{};
+
+  std::array<ActuatorHealth, kActuatorCount> actuator_health{};
+  LinkHealth link_health{};
+  LoopHealth loop_health{};
+
   // set_command calls rejected by validation: a NaN or Inf target, or one past the int32 range
-  std::uint64_t nan_command_count{0};
-
-  std::uint64_t control_cycles{0};
-
-  // Cycles that overran the target period
-  std::uint64_t deadline_misses{0};
-
-  // Last cycle-to-cycle gap and this cycle's processing time
-  double last_period_ms{0.0};
-  double last_compute_ms{0.0};
-
-  ActuatorHealth actuator_health{};
+  std::uint64_t rejected_command_count{};
 };
 
 }  // namespace aidin_hand2

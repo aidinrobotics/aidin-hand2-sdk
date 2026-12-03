@@ -148,6 +148,8 @@ if(AIDIN_HAND2_BUILD_TESTS)
     canfd/transport_open
     controllers/joint_impedance_controller
     controllers/joint_position_controller
+    hand_core/alert
+    hand_core/clear_fault_reset
     hand_core/command_echo
     hand_core/command_to_frames
     hand_core/command_validators
@@ -155,7 +157,6 @@ if(AIDIN_HAND2_BUILD_TESTS)
     hand_core/failure_messages
     hand_core/fault_robustness
     hand_core/homing_request
-    hand_core/reconnect_reset
     hand_core/tactile_bias
     kinematics/joint_clamp
     kinematics/joint_vel_eff
@@ -181,10 +182,11 @@ if(AIDIN_HAND2_BUILD_TESTS)
   # Skipped where unprivileged user namespaces are restricted
   set_tests_properties(transport_open PROPERTIES SKIP_RETURN_CODE 77)
 
-  # Fails at build time: every check is a static_assert
-  add_executable(abi_lock_test tests/abi/abi_lock_test.cpp)
-  target_link_libraries(abi_lock_test PRIVATE aidin_hand2)
-  add_test(NAME abi_lock COMMAND abi_lock_test)
+  # Fails at build time when code written against a released minor no longer compiles or links,
+  # one file per minor, built together against the public headers only
+  add_executable(public_api_test tests/compat/public_api_1_0_test.cpp)
+  target_link_libraries(public_api_test PRIVATE aidin_hand2)
+  add_test(NAME public_api COMMAND public_api_test)
 
   # The shared library only, so that the catch is outside the library
   add_executable(exception_boundary_test tests/abi/exception_boundary_test.cpp)
@@ -217,8 +219,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
   add_test(NAME kinematics_core COMMAND kinematics_core_test)
 
   # Built from source so that mock_transport.cpp takes the place of transport.cpp
-  add_executable(liveness_test
-    tests/liveness/liveness_test.cpp
+  set(AIDIN_HAND2_MOCK_SOURCES
     tests/liveness/mock_transport.cpp
     src/hand/hand.cpp
     src/hand/hand_manager.cpp
@@ -241,17 +242,20 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/model/gen2b.cpp
     src/logging/logging.cpp
   )
-  target_compile_features(liveness_test PRIVATE cxx_std_17)
-  target_include_directories(liveness_test PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}          # for tests/liveness/mock_transport.hpp
-    ${AIDIN_HAND2_GENERATED_INCLUDE_DIR}
-  )
-  target_include_directories(liveness_test SYSTEM PRIVATE ${AIDIN_HAND2_SPDLOG_INCLUDE_DIR})
-  target_link_libraries(liveness_test PRIVATE
-    aidin_hand2_kinematics Threads::Threads)
-  add_test(NAME liveness COMMAND liveness_test)
+  foreach(test_name IN ITEMS liveness concurrency)
+    add_executable(${test_name}_test tests/liveness/${test_name}_test.cpp ${AIDIN_HAND2_MOCK_SOURCES})
+    target_compile_features(${test_name}_test PRIVATE cxx_std_17)
+    target_include_directories(${test_name}_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}          # for tests/liveness/mock_transport.hpp
+      ${AIDIN_HAND2_GENERATED_INCLUDE_DIR}
+    )
+    target_include_directories(${test_name}_test SYSTEM PRIVATE ${AIDIN_HAND2_SPDLOG_INCLUDE_DIR})
+    target_link_libraries(${test_name}_test PRIVATE
+      aidin_hand2_kinematics Threads::Threads)
+    add_test(NAME ${test_name} COMMAND ${test_name}_test)
+  endforeach()
 
   # On a real hand only: HAND_TEST_CAN=can0 ctest -L hardware, a pass without HAND_TEST_CAN
   add_executable(hand_smoke_test tests/hardware/hand_smoke_test.cpp)

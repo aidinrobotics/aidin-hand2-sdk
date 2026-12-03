@@ -5,7 +5,7 @@
 //
 // Until homing succeeds there is no absolute reference, so the SDK refuses every command but
 // Idle. This example sends one before homing to see that refusal, then homes, then sends the
-// same command again — the printed WrongCallOrder and the printed success are the same call.
+// same command again — the printed E205 and the printed success are the same call.
 //
 // home() blocks until it finishes, so the encoder counts are printed on either side of it
 // rather than during. What they show is the reference being built: nothing meaningful before,
@@ -103,20 +103,21 @@ int main(int argc, char** argv)
 
     std::printf("[example] homing_state = %s\n\n", to_string(hand.get_diagnostics().homing_state));
 
-    // 2) A joint target without a reference. The SDK refuses it, and the code says why:
-    //    WrongCallOrder is the call sequence being wrong, not the target.
+    // 2) A joint target without a reference. Every command needs the drives on, so run() comes
+    //    first; with auto_home off it enables them without homing, and they hold where they are.
+    //    The SDK still refuses the target, and the number says why: E205 is the call order
+    //    being wrong, not the target.
+    hand.run();
     JointPositionCommand zero_pose;
     zero_pose.target.fill(0.0);  // rad
     try {
       hand.set_command(zero_pose);
       std::printf("[example] the command was accepted, which the SDK is not supposed to allow yet\n");
     } catch (const Exception& error) {
-      std::printf("[example] before homing — %s: %s\n\n", to_string(error.kind()), error.what());
+      std::printf("[example] before homing: %s\n\n", error.what());
     }
 
     // 3) Idle is the exception. It needs no reference because it sends an effort of 0.
-    //    It still needs the drives on, so run() comes first.
-    hand.run();
     hand.set_command(Idle{});
     std::printf("[example] Idle was accepted before homing, since it asks for no position\n\n");
 
@@ -127,7 +128,7 @@ int main(int argc, char** argv)
 
     // 5) home() blocks until every finger has reached its hard stop and the zero has been
     //    written. It takes a few seconds, and it enables the drives itself when they are off,
-    //    so the run() above was for the Idle command rather than for this call.
+    //    so the run() above was for the commands in steps 2 and 3 rather than for this call.
     print_section("homing — every finger travels to its hard stop");
     hand.home();
     std::printf("[example] home() returned, homing_state = %s\n\n", to_string(hand.get_diagnostics().homing_state));
@@ -158,16 +159,16 @@ int main(int argc, char** argv)
     print_section("settled off the hard stop — the counts have reached the SDK zero");
     print_count_table(hand.get_state());
 
-    // 9) A failed homing is a HardwareFault whose message names the actuator, and a fault later
-    //    on costs the reference: reconnect() puts homing_state back to NotRun, so a recovered
-    //    hand has to be homed again before it takes a command.
+    // 9) A failed homing is E504, whose message names the actuators, and a fault later on costs
+    //    the reference: clear_fault() from Faulted reopens the link and puts homing_state back
+    //    to NotRun, so a recovered hand has to be homed again before it takes a command.
     hand.stop();
-    std::printf("[example] done — homing_state stays %s until a reconnect() clears it\n",
+    std::printf("[example] done, homing_state stays %s until a new connect() or a clear_fault() from Faulted\n",
                 to_string(hand.get_diagnostics().homing_state));
   } catch (const Exception& error) {
-    // A HardwareFault here is most likely homing itself failing, and the message names the
-    // actuator that did not reach its stop.
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    // An E504 here is homing itself failing, and the message names the actuators that did not
+    // reach their stop.
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

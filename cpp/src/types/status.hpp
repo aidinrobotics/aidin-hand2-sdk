@@ -19,11 +19,6 @@ struct Status {
   {
     return code == 0;
   }
-
-  [[nodiscard]] ErrorKind kind() const noexcept
-  {
-    return kind_of(code);
-  }
 };
 
 // The caller reports a thrown failure, so nothing here logs it

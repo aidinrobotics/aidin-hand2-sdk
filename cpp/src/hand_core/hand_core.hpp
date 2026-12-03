@@ -19,6 +19,7 @@
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/lifecycle/action_check.hpp"
 #include "types/actuator_constants.hpp"
+#include "types/actuator_status.hpp"
 #include "types/hand_command.hpp"
 #include "types/realtime_buffer.hpp"
 #include "types/realtime_event_ring.hpp"
@@ -43,15 +44,18 @@ struct ModelComposition;
 //   tactile bias ---------> request_tactile_bias_ ------>
 //                         <- tactile_bias_buffer_ <------
 //   connect/run/stop ------> requested_lifecycle_ ------->
+//   stop/disconnect -------> stop_pending_ -------------->
+//   clear_fault -----------> request_error_clear_ ------->
 //                         <- lifecycle_ <----------------
 //   state/diagnostics     <- state_buffer_ <-------------
 //                                          event_ring_ -------------> log text
 //
-// The RT loop lives from connect until disconnect, destroy or Faulted, and comms_ belongs to the
-// RT thread while it runs.
+// The RT loop lives from connect until disconnect, clear_fault, destroy or Faulted, and comms_
+// belongs to the RT thread while it runs
 //
-// requested_lifecycle_ is what a call asked for and the only TX input, lifecycle_ is what the hand
-// was observed to reach. Requested Stopped with observed Running is an unconfirmed stop.
+// requested_lifecycle_ is what a call asked for, lifecycle_ is what the hand was observed to reach
+// While the loop runs only the RT thread writes lifecycle_, and stop_pending_ marks a quick stop
+// that has not been confirmed yet
 class HandCore {
   friend struct test::HandCoreTestPeer;
 
@@ -71,21 +75,21 @@ class HandCore {
   // Open the CAN socket and start the read-only control loop (blocking)
   [[nodiscard]] Status connect();
 
-  // Stop the control loop and close the CAN socket (blocking)
+  // Stop the actuators if needed, then stop the control loop and close the CAN socket (blocking)
   [[nodiscard]] Status disconnect();
 
-  // Reopen the CAN socket and restart the control loop, keeping runtime settings (blocking)
-  [[nodiscard]] Status reconnect();
+  // Clear the actuator errors back to Connected, reopening first from Faulted (blocking)
+  [[nodiscard]] Status clear_fault();
 
   // Disconnect and refuse every later call (blocking)
   void close();
 
   // ------------------------------- Operation --------------------------------
 
-  // Enable the drives and wait for them to confirm it (blocking)
+  // Enable the drives holding where they are, and wait for them to confirm it (blocking)
   [[nodiscard]] Status run();
 
-  // Quick stop the drives (blocking)
+  // Quick stop the drives and return to Connected (blocking)
   [[nodiscard]] Status stop();
 
   // Hard stop homing (blocking)
@@ -108,11 +112,13 @@ class HandCore {
   // --------------------------------- Config ---------------------------------
 
   [[nodiscard]] Status set_max_effort(const std::array<double, kActuatorCount>& limit);
-  [[nodiscard]] Status set_controller_config(const ControllerConfig& config);
+  [[nodiscard]] Status set_controller_config(const JointPositionConfig& config);
+  [[nodiscard]] Status set_controller_config(const JointImpedanceConfig& config);
 
   // What the loop takes from the next cycle on, max effort after the clamp
   [[nodiscard]] std::array<double, kActuatorCount> max_effort() const;
-  [[nodiscard]] ControllerConfig controller_config() const;
+  [[nodiscard]] JointPositionConfig joint_position_config() const;
+  [[nodiscard]] JointImpedanceConfig joint_impedance_config() const;
 
   // -------------------------------- Tactile ---------------------------------
 
@@ -125,6 +131,7 @@ class HandCore {
   [[nodiscard]] HandState state() const;
   [[nodiscard]] TactileState tactile_bias() const;
   [[nodiscard]] Diagnostics diagnostics() const;
+  [[nodiscard]] HandInfo hand_info() const;
   [[nodiscard]] CommandMode command_mode() const;
   [[nodiscard]] HandLifecycle lifecycle() const noexcept { return lifecycle_.load(); }
   [[nodiscard]] HandSide hand_side() const noexcept { return hand_side_; }
@@ -133,12 +140,26 @@ class HandCore {
   // What set_tactile_bias() and reset_tactile_bias() ask the RT loop for
   enum class TactileBiasRequest { None, Set, Reset };
 
+  // How a wait for the observed lifecycle ended
+  enum class WaitResult { Reached, Faulted, Interrupted, TimedOut };
+
   // What apply_realtime_scheduling() got, for the connect log
   struct RealtimeReport {
     // 0 = SCHED_FIFO not applied
     int  fifo_priority{0};
     int  running_cpu{-1};
     bool memory_locked{false};
+  };
+
+  // What compute_alert() needs beyond Diagnostics
+  struct AlertContext {
+    ConnectionMode connection_mode{ConnectionMode::HandAndTactile};
+
+    // HandConfig::disabled_actuators as a mask, these are not read
+    std::array<bool, kActuatorCount> disabled{};
+
+    // The settle time after the first frame has passed, before it a frame at 0 is not missing
+    bool settled{false};
   };
 
   // =============================== Functions ================================
@@ -153,18 +174,45 @@ class HandCore {
   // require_homed false skips the homing gate, which set_command(Idle) needs
   [[nodiscard]] Status check_allowed(HandAction action, bool require_homed = true) const;
 
-  // Request control without waiting for the drives, which is what homing needs
-  // operation is the "<action>" of a "cannot <action>: " message, as in "run hand"
-  [[nodiscard]] Status request_control(const char* operation);
+  // Activates comms and starts the threads up to the first frame, the shared part of connect() and
+  // clear_fault(), with transition_mutex_ held
+  // operation is the "<action>" of a "cannot <action>: " message, as in "connect hand"
+  [[nodiscard]] Status open_link(const char* operation);
+
+  // Stops the loop and closes the socket without a stop confirmation, then Disconnected
+  void close_link();
+
+  // Wakes a run() or home() waiting on another thread, before the caller takes transition_mutex_
+  // by is the call named in the interrupted call's message, as in "stop()"
+  void interrupt(const char* by);
+
+  // Request control without waiting for the drives, hold true to start from the measured pose
+  void request_control(bool hold);
 
   // request_control() plus the wait for the drives to confirm the enable, which run() needs
   [[nodiscard]] Status enable_control();
 
-  // The only path for an observed lifecycle change that logs an "<api>() succeeded"
+  // home() and start_homing() with transition_mutex_ held
+  [[nodiscard]] Status home_locked();
+  [[nodiscard]] Status start_homing_locked();
+
+  // Quick stops and waits for Connected, Faulted on an unconfirmed stop
+  [[nodiscard]] Status stop_control(const char* operation);
+
+  // After a failed run() or home(): quick stop back to Connected and report failure, or the cause
+  // of the Faulted an unconfirmed stop led to
+  [[nodiscard]] Status return_to_connected(Status failure);
+
+  // Fault reset the actuators with an error and wait for every error code to clear, in Connected
+  [[nodiscard]] Status clear_actuator_errors();
+
+  // The only path for a user thread lifecycle change that logs an "<api>() succeeded"
+  // It never overwrites an observed Faulted
   void transition_to(HandLifecycle next);
 
-  // Waits for the observed lifecycle to reach one value, giving up on the deadline or on Faulted
-  bool wait_observed(HandLifecycle target, long timeout_nanoseconds);
+  // Waits for the observed lifecycle to reach one value, giving up on the deadline, on Faulted or
+  // when interrupt() is called after epoch was read
+  WaitResult wait_observed(HandLifecycle target, long timeout_nanoseconds, std::uint64_t epoch);
 
   [[nodiscard]] Status wait_first_frame(const char* operation);
   void stop_control_loop();
@@ -172,7 +220,7 @@ class HandCore {
   // Checks the call and hands the request to the RT loop
   [[nodiscard]] Status request_tactile_bias(TactileBiasRequest request, HandAction action);
 
-  // Clear the stop verdict, the cause and the homing channels
+  // Clear the fault cause and the homing channels
   void reset_fault_state();
 
   // ----------------------------- Command write ------------------------------
@@ -183,8 +231,14 @@ class HandCore {
   // Hold actuator position 0 right after homing
   void set_command_to_home_hold();
 
-  // Hold the measured pose after stop -> run
+  // Hold the measured pose when run() enables the drives
   void set_command_to_position_hold(const HandState& hand_state);
+
+  // ------------------------------ Observation -------------------------------
+
+  // Diagnostics::alert from the rest of Diagnostics, ignoring its alert field
+  // The side the connection mode leaves out is not read
+  [[nodiscard]] static Alert compute_alert(const Diagnostics& diagnostics, const AlertContext& context);
 
   // ------------------------ Control loop [RT thread] ------------------------
 
@@ -195,7 +249,7 @@ class HandCore {
     ControllerConfig active_controller_config{};
 
     // Compared against to find what changed since the previous cycle
-    std::array<ActuatorFault, kActuatorCount> previous_fault{};
+    std::array<ActuatorErrorCode, kActuatorCount> previous_error_code{};
     bool          previous_receiving{true};
     bool          first_frame_reported{false};
     bool          homing_was_active{false};
@@ -204,9 +258,11 @@ class HandCore {
     std::uint64_t deadline_misses{0};
     long          previous_cycle_start{0};
 
-    // 0 until the loop enters Faulted with auto_reconnect on
-    long auto_reconnect_deadline{0};
-    bool auto_reconnect_started{false};
+    // Cycles spent waiting on the current stop, 0 while none is pending
+    long stop_cycles{0};
+
+    // Quick stop cycles still to send after Faulted, 0 = leave the loop
+    int fault_quick_stop_cycles{0};
   };
 
   void run_control_loop();
@@ -214,11 +270,13 @@ class HandCore {
   // ----------------------- Loop internals [RT thread] -----------------------
 
   // Best effort: SCHED_FIFO and affinity for this thread, and in RAM its stack between the two
-  // addresses, this core and the SDK's code; warns on what failed and fills realtime_report_
+  // addresses, this core and the SDK's code; fills realtime_report_
   void apply_realtime_scheduling(std::uintptr_t stack_floor, std::uintptr_t stack_top);
 
-  // One in-loop link retry while Faulted
-  [[nodiscard]] bool try_reconnect_once();
+  // The only way into Faulted while the loop runs, with the cause stored first
+  // quick_stop false for a lost link, which leaves the loop without sending anything
+  void enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle, std::int32_t detail,
+                     bool quick_stop);
 
   // FK, updates last_valid_joint_rad_
   void fill_joint_state(HandState& hand_state);
@@ -228,21 +286,21 @@ class HandCore {
 
   [[nodiscard]] canfd::CommandFrames command_to_frames(
       const HandCommand& command, const ControllerConfig& controller_config,
-      const HandState& hand_state, const ActuatorHealth& actuator_health);
+      const HandState& hand_state, const ActuatorStatus& actuator_status);
 
-  // Fills HandState.commanded, NaN targets and no setpoint unless the source is Command
+  // Fills HandState.commanded, NaN target and setpoint unless the source is Command
   static void fill_commanded(CommandedState& echo, const HandCommand& command,
                              const canfd::CommandFrames& frames, CommandSource source);
 
-  // Returns whether frames are still arriving, and moves observed to Faulted on a drop
-  [[nodiscard]] bool watch_link(LoopState& loop, HandLifecycle& observed,
-                                std::uint64_t cycle, long loss_cycles);
+  // Returns whether frames are still arriving, and moves to Faulted on a drop
+  [[nodiscard]] bool watch_link(LoopState& loop, std::uint64_t cycle, long loss_cycles);
 
-  void watch_actuator_faults(LoopState& loop, const ActuatorHealth& actuator_health,
+  void watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                              std::uint64_t cycle);
 
-  // The only place drive evidence moves the observed lifecycle
-  void watch_drive_state(bool receiving);
+  // The only place drive evidence moves the observed lifecycle, and the stop timeout
+  void watch_drive_state(LoopState& loop, bool receiving, bool write_ok, std::uint64_t cycle,
+                         long stop_timeout_cycles);
 
   void watch_homing(LoopState& loop, std::uint64_t cycle);
 
@@ -267,16 +325,14 @@ class HandCore {
   // -1 = unset
   int  rt_cpu_affinity_;
 
-  bool auto_reconnect_;
-
-  // 0 = no limit
-  int  auto_reconnect_timeout_ms_;
-
-  bool auto_reconnect_home_;
   bool auto_home_;
 
   // False only under AIDIN_HAND2_WORKSPACE_CLAMP=0
   bool workspace_clamp_;
+
+  ConnectionMode connection_mode_;
+  SafetyPolicy   hand_safety_policy_;
+  SafetyPolicy   tactile_safety_policy_;
 
   std::string interface_name_;
   HandSide    hand_side_;
@@ -301,12 +357,19 @@ class HandCore {
   // [RT] subtracted from every tactile reading, kept across connects until reset
   TactileState tactile_bias_{};
 
+  // [user] one lifecycle call at a time, from connect to close
+  std::mutex transition_mutex_;
+
   // [user] staging_mutex_ is mutable because command_mode() is const
   HandCommand staging_command_{};
 
   // The RT loop keeps its own copy and every connect() starts a thread that begins from the
   // default, so the last config is kept here to be republished
   ControllerConfig staging_controller_config_{};
+
+  // What the hand reported on connect(), empty until it reports
+  HandInfo staging_hand_info_{};
+
   mutable std::mutex  staging_mutex_;
   mutable HandState    last_state_{};
   mutable Diagnostics  last_diagnostics_{};
@@ -345,11 +408,24 @@ class HandCore {
   // Request, read by RT as the TX input, and Disconnected is the loop's exit signal
   std::atomic<HandLifecycle> requested_lifecycle_{HandLifecycle::Disconnected};
 
-  // Fact, written by RT from drive evidence and by the user thread once the socket is closed
+  // Fact, written by RT while the loop runs and by the user thread once it has ended
   std::atomic<HandLifecycle> lifecycle_{HandLifecycle::Disconnected};
 
-  // Written before the release store to lifecycle_, read after the acquire
-  StopCause last_stop_cause_{};
+  // Written before the release store of Faulted, read after the acquire
+  FaultCause fault_cause_{};
+
+  // Quick stop until the drives confirm it, then the RT loop clears it and stores Connected
+  std::atomic<bool> stop_pending_{false};
+
+  // interrupt() raises it, a wait that read an older value gives up
+  std::atomic<std::uint64_t> requested_interrupt_epoch_{0};
+  std::atomic<const char*>   requested_interrupt_by_{"another call"};
+
+  // A Faulted the user thread asks the RT loop to enter, 0 = none
+  std::atomic<std::uint16_t> request_fault_code_{0};
+
+  // Fault reset in Connected, the one TX outside Running, until clear_fault() lowers it
+  std::atomic<bool> request_error_clear_{false};
 
   // Homing, home() requests, the RT loop runs it and mirrors the result back
   std::atomic<HomingState> homing_state_{HomingState::NotRun};
@@ -357,8 +433,9 @@ class HandCore {
   std::atomic<bool> active_homing_{false};
   std::atomic<bool> result_homing_{false};
 
-  // Pose hold, enable_control() requests it on stop -> run and the RT loop fills the pose
+  // Pose hold, run() requests it and the RT loop fills the pose, held until the first command
   std::atomic<bool> request_hold_{false};
+  std::atomic<bool> active_hold_{false};
 
   // Tactile bias, set_tactile_bias() and reset_tactile_bias() request it and the RT loop takes it
   std::atomic<TactileBiasRequest> request_tactile_bias_{TactileBiasRequest::None};
@@ -368,8 +445,8 @@ class HandCore {
   std::atomic<bool> check_first_frame_{false};
 
   // Rejected commands, the flag keeps the log on the change instead of every cycle
-  std::atomic<std::uint64_t> count_nan_command_{0};
-  std::atomic<bool>          last_command_was_nan_{false};
+  std::atomic<std::uint64_t> count_rejected_command_{0};
+  std::atomic<bool>          last_command_was_rejected_{false};
 
   // Destroy gate, one-shot, every public call is refused once it is set
   std::atomic<bool> request_destroy_{false};

@@ -1,28 +1,25 @@
-// 목적: stop()/destroy() 및 connect→run→stop→disconnect→destroy 전체 lifecycle 이
-//   통신이 "정지 확인(quick-stop-attained)"을 영원히 안 주는 상황에서도 유한 시간에 반환함을
-//   HW 없이 증명한다 (liveness). 실행 seam 은 link-time mock transport:
-//   mock_transport.cpp 가 실제 comms/canfd/transport.cpp 자리에 링크되어, RT 제어 thread 가
-//   진짜 socket 없이 가짜 Transport 를 상대로 돈다.
+// Purpose: stop(), destroy() and the whole connect, run, stop, disconnect, destroy lifecycle return
+// in bounded time even when the quick stop is never confirmed, without hardware
+// The seam is the link-time mock transport: mock_transport.cpp is linked in place of
+// comms/canfd/transport.cpp, so the RT control thread runs against a fake Transport
 //
-// 핵심 계약: 정지 확인이 절대 안 와도 stop()·manager.destroy() 는 자체 판정-창(window)이
-//   만료되며 unblock 한다 — hang 하지 않는다. 각 blocking 호출을 watchdog(별도 thread +
-//   _Exit)로 감싸 유한 시간 내 반환을 강제 검증한다.
+// Contract: with no stop confirmation ever, stop() and manager.destroy() give up on their own window
+// and return. Each blocking call is wrapped in a watchdog (a separate thread and _Exit)
 //
-// 시나리오:
-//   A. 전체 lifecycle: create→connect→run→stop→disconnect→destroy (frames, 정지확인 없음).
-//      stop() 은 창 만료 후 반환(확인 실패라 Exception — 반환했음이 요점).
-//   B. Running 중 destroy: create→connect→run→destroy — close() 의 정지-확인 대기가 창
-//      만료로 unblock 함을 직접 겨냥.
-//   C. 무수신(silence): connect() 가 자체 첫-수신 timeout 으로 유한 반환(Exception).
-//   D. 미확인 정지의 재시도: 확인이 안 온 stop() 을 다시 불러도 "이미 Stopped" 로 조용히
-//      성공하지 않는다 — lifecycle 이 사실을 담으므로 두 번째 호출도 재확인한다.
-//   E. 제어 루프가 도는 동안 앱의 할당: SDK 는 자기 메모리만 잠그므로 memlock 한도보다 큰
-//      할당도 성공한다.
-//   F. 수신이 끊겨 Faulted 가 된 뒤에는 quick stop 을 보내지 않는다.
-//   G. 실시간 설정의 결과는 Connection Info 의 scheduler·memory 줄에만 남는다. SCHED_FIFO 나 메모리
-//      잠금이 안 돼도 warning 을 따로 남기지 않는다 (권한이 있는 환경에서는 그냥 통과).
+// Scenarios:
+//   A. The whole lifecycle with frames but no stop confirmation, stop() returning by an exception
+//   B. destroy() while Running, close() giving up on its own stop window
+//   C. Silence, connect() returning on its own first frame timeout
+//   D. An unconfirmed stop() leaves the hand Faulted with E505, and stop() again is refused at once
+//      with the same number
+//   E. An app allocation while the loop runs succeeds beyond the memlock limit, the SDK locking
+//      only its own memory
+//   F. No quick stop is sent once a lost link has faulted the hand
+//   G. The realtime setup shows only on the scheduler and memory rows of Connection Info, with no
+//      separate warning when SCHED_FIFO or the memory lock is not applied
 //
-// 규약: 익명 namespace, check(bool,const char*)+g_failures, main 이 PASS 출력/ g_failures 반환.
+// Convention: anonymous namespace, check(bool, const char*) with g_failures, main prints PASS and
+// returns g_failures
 
 #include <sys/resource.h>
 
@@ -118,7 +115,6 @@ HandConfig make_config()
 {
   HandConfig config{"mock0", HandSide::Left, HandModel::Gen2};
   config.auto_home = false;   // no homing — run() enables directly (per task)
-  config.auto_reconnect = false;
   return config;
 }
 
@@ -186,9 +182,9 @@ void test_silence_connect_bounded()
         "destroy() after failed connect returns within bounded time");
 }
 
-// D. 확인 없는 정지를 다시 요청했을 때. 예전 구현은 lifecycle 이 이미 Stopped 라는 이유로
-//    두 번째 stop() 을 무검증 성공시켰다 — 문구는 "retry stop()" 인데 재확인이 없었다.
-void test_unconfirmed_stop_retry_reverifies()
+// D. With the link alive and no quick stop confirmed within 1 s, stop() faults the hand with E505
+//    and stop() again is refused at once with the same number
+void test_unconfirmed_stop_faults()
 {
   mock::set_mode(mock::Mode::FramesNoQuickStop);
   HandManager manager;
@@ -197,28 +193,35 @@ void test_unconfirmed_stop_retry_reverifies()
   run_with_watchdog("connect() [D]", kWatchdog, [&] { hand.connect(); });
   run_with_watchdog("run() [D]", kWatchdog, [&] { hand.run(); });
 
-  bool first_threw = false;
-  bool second_threw = false;
-  run_with_watchdog("stop() [D]", kWatchdog, [&] { hand.stop(); }, &first_threw);
-  run_with_watchdog("stop() retry [D]", kWatchdog, [&] { hand.stop(); }, &second_threw);
-  check(first_threw, "확인 없는 stop() 은 예외로 알린다");
-  check(second_threw, "재시도한 stop() 도 재확인한다 — 조용한 성공 금지");
+  auto code_of = [&hand] {
+    try {
+      hand.stop();
+    } catch (const Exception& error) {
+      return error.code();
+    }
+    return std::uint16_t{0};
+  };
+  std::uint16_t first = 0;
+  run_with_watchdog("stop() [D]", kWatchdog, [&] { first = code_of(); });
+  check(first == error_code::kQuickStopTimeout, "an unconfirmed stop() fails with E505");
+  check(hand.get_lifecycle() == HandLifecycle::Faulted, "an unconfirmed stop faults the hand");
 
-  // lifecycle 은 사실만 담으므로, 확인되지 않은 정지는 Stopped 로 보이지 않는다
-  check(hand.get_diagnostics().lifecycle != HandLifecycle::Stopped,
-        "미확인 정지: lifecycle 은 Stopped 가 아니다");
+  std::uint16_t second = 0;
+  const double retry_ms = run_with_watchdog("stop() retry [D]", kWatchdog, [&] { second = code_of(); });
+  check(second == error_code::kQuickStopTimeout, "stop() again in Faulted is refused with the cause");
+  check(retry_ms < 100.0, "the refusal does not wait");
 
   run_with_watchdog("destroy() [D]", kWatchdog, [&] { manager.destroy(hand); });
 }
 
-// sanitizer 는 mlock() 을 아무것도 잠그지 않는 함수로 바꾸므로, 그 빌드에서는 VmLck 가 늘 0 이다
+// A sanitizer replaces mlock() with one that locks nothing, so VmLck stays 0 in that build
 #if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
 constexpr bool kMlockLocks = false;
 #else
 constexpr bool kMlockLocks = true;
 #endif
 
-// /proc/self/status 의 VmLck(kB). 읽지 못하면 -1
+// VmLck of /proc/self/status in kB, -1 = unreadable
 long locked_kb()
 {
   std::ifstream status("/proc/self/status");
@@ -229,9 +232,8 @@ long locked_kb()
   return -1;
 }
 
-// E. 루프가 도는 동안 앱의 할당. 프로세스 전체를 앞으로 할당분까지 잠그면 web_bridge 가
-//    시퀀스 문서를 받다가 bad_alloc 으로 죽었다(memlock 64 MiB). SDK 는 자기 스택·core·코드만
-//    잠그므로 한도보다 큰 할당도 된다.
+// E. An app allocation while the loop runs, which succeeds beyond the memlock limit because the SDK
+//    locks only its own stack, core and code
 void test_host_allocation_while_running()
 {
   rlimit limit{};
@@ -244,10 +246,10 @@ void test_host_allocation_while_running()
   Hand hand = manager.create(make_config());
   run_with_watchdog("connect() [E]", kWatchdog, [&] { hand.connect(); });
 
-  // 한도가 SDK 몫(수 MiB)을 넉넉히 넘을 때만 잠겼는지 본다
+  // The lock is checked only when the limit is well above what the SDK locks
   if (limit.rlim_cur >= (32u << 20)) {
     if (kMlockLocks) {
-      check(locked_kb() > 0, "루프가 쓰는 메모리는 잠겨 있다");
+      check(locked_kb() > 0, "the memory the loop uses is locked");
     } else {
       std::printf("  (sanitizer build, VmLck check skipped)\n");
     }
@@ -260,13 +262,13 @@ void test_host_allocation_while_running()
     allocated = false;
   }
   std::printf("  (VmLck %ld kB while the loop runs)\n", locked_kb());
-  check(allocated, "루프가 도는 동안 memlock 한도보다 큰 할당이 된다");
+  check(allocated, "an allocation beyond the memlock limit succeeds while the loop runs");
 
   run_with_watchdog("destroy() [E]", kWatchdog, [&] { manager.destroy(hand); });
 }
 
-// F. 통신이 끊긴 bus 에는 받을 노드가 없다. 그때 보낸 frame 은 adapter 대기열에 쌓였다가
-//    핸드가 다시 켜질 때 나가므로, fault 가 난 뒤에는 quick stop 도 보내지 않는다.
+// F. A bus with the link lost has no node to acknowledge a frame, so nothing is sent once that
+//    fault is in, the quick stop included
 void test_no_quick_stop_after_link_loss()
 {
   mock::set_mode(mock::Mode::FramesNoQuickStop);
@@ -281,16 +283,16 @@ void test_no_quick_stop_after_link_loss()
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     faulted = hand.get_diagnostics().lifecycle == HandLifecycle::Faulted;
   }
-  check(faulted, "전제: 수신이 끊기면 Faulted 가 된다");
+  check(faulted, "precondition, a lost link faults the hand");
 
-  // fault 를 판정한 주기의 송신까지 끝날 시간
+  // Long enough for the TX of the cycle that judged the fault to finish
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  check(!mock::quick_stop_sent(), "통신이 끊긴 뒤 quick stop 을 보내지 않는다");
+  check(!mock::quick_stop_sent(), "no quick stop is sent once the link is lost");
 
   run_with_watchdog("destroy() [F]", kWatchdog, [&] { manager.destroy(hand); });
 }
 
-// G. 실시간 설정은 실패가 아니라 실행 환경이므로 Connection Info 한 곳에만 남는다.
+// G. The realtime setup is the environment, not a failure, and shows in Connection Info only
 void test_realtime_setup_in_connection_info_only()
 {
   std::vector<std::string> warnings;
@@ -307,10 +309,10 @@ void test_realtime_setup_in_connection_info_only()
   run_with_watchdog("destroy() [G]", kWatchdog, [&] { manager.destroy(hand); });
   set_log_callback(nullptr);
 
-  check(connection_info.find("\nscheduler   ") != std::string::npos, "Connection Info 에 scheduler 줄이 있다");
+  check(connection_info.find("\nscheduler   ") != std::string::npos, "Connection Info has a scheduler row");
   for (const std::string& warning : warnings) {
-    check(warning.find("SCHED_FIFO") == std::string::npos, "SCHED_FIFO 결과는 warning 이 아니다");
-    check(warning.find("memory not locked") == std::string::npos, "메모리 잠금 결과는 warning 이 아니다");
+    check(warning.find("SCHED_FIFO") == std::string::npos, "the SCHED_FIFO result is not a warning");
+    check(warning.find("memory not locked") == std::string::npos, "the memory lock result is not a warning");
   }
 }
 
@@ -321,7 +323,7 @@ int main()
   test_full_lifecycle_bounded();
   test_destroy_while_running_bounded();
   test_silence_connect_bounded();
-  test_unconfirmed_stop_retry_reverifies();
+  test_unconfirmed_stop_faults();
   test_host_allocation_while_running();
   test_no_quick_stop_after_link_loss();
   test_realtime_setup_in_connection_info_only();

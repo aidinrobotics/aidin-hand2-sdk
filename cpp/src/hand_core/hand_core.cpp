@@ -39,6 +39,21 @@ constexpr double kHomeHoldCount = 1000.0;
 constexpr std::size_t kInfoRuleWidth = 68;
 constexpr std::size_t kInfoKeyWidth  = 12;
 
+// The same budget the homing enable stage uses, because it is the same drive handshake
+constexpr long kEnableTimeoutNanoseconds = 4000000000L;
+
+// Above the RT loop's 1 s stop timeout, which faults the hand before this runs out
+constexpr long kStopWaitNanoseconds = 2000000000L;
+
+// How long clear_fault() gives the fault reset
+constexpr long kErrorClearTimeoutNanoseconds = 1000000000L;
+
+// A wait_observed() epoch that no interrupt() reaches
+constexpr std::uint64_t kNoInterrupt = std::numeric_limits<std::uint64_t>::max();
+
+// ms, a mean loop period at or above it warns
+constexpr double kSlowLoopPeriodMs = 3.0;
+
 // Off only under AIDIN_HAND2_WORKSPACE_CLAMP=0, for measuring the reachable limits
 bool workspace_clamp_enabled(HandSide side);
 
@@ -47,7 +62,7 @@ template <std::size_t Size>
 bool all_finite(const std::array<double, Size>& values);
 
 // Joint stiffness in [0, 1] and cutoff_freq >= 0, all finite
-Status check_joint_impedance(const ControllerConfig::JointImpedanceController& config);
+Status check_joint_impedance(const JointImpedanceConfig& config);
 
 bool is_command_valid(const JointPositionCommand& command);
 bool is_command_valid(const JointImpedanceCommand& command);
@@ -68,6 +83,16 @@ std::string homing_debug_detail(const char* stage,
                                 const std::array<std::uint16_t, kActuatorCount>& status,
                                 const std::array<std::int32_t, kActuatorCount>& position);
 
+// The reason a stop ended in Faulted, in the words of a "cannot <action>: " message
+std::string stop_failure_reason(std::uint16_t fault_code);
+
+// Builds "<index> <name>, <index> <name>" from the actuators reporting an error, empty when none
+std::string actuator_error_list(const Diagnostics& diagnostics,
+                                const std::array<bool, kActuatorCount>& disabled);
+
+// -1 = lost, and 0 = never arrived counts once the settle time has passed
+bool frame_missing(float interval_ms, bool settled);
+
 }  // namespace
 
 // ------------------------------- Construction -------------------------------
@@ -80,11 +105,11 @@ HandCore::HandCore(const HandConfig& config)
 HandCore::HandCore(const HandConfig& config, const ModelComposition& composition)
 : comms_(config),
   rt_cpu_affinity_(config.rt_cpu_affinity),
-  auto_reconnect_(config.auto_reconnect),
-  auto_reconnect_timeout_ms_(config.auto_reconnect_timeout_ms),
-  auto_reconnect_home_(config.auto_reconnect_home),
   auto_home_(config.auto_home),
   workspace_clamp_(workspace_clamp_enabled(config.hand_side)),
+  connection_mode_(config.connection_mode),
+  hand_safety_policy_(config.hand_safety_policy),
+  tactile_safety_policy_(config.tactile_safety_policy),
   interface_name_(config.interface_name),
   hand_side_(config.hand_side),
   hand_model_(config.hand_model),
@@ -108,55 +133,16 @@ HandCore::~HandCore()
 
 Status HandCore::connect()
 {
+  std::lock_guard<std::mutex> lock(transition_mutex_);
   if (Status allowed = check_allowed(HandAction::Connect); !allowed.ok()) {
     return allowed;
   }
-  // Only a confirmed link is a no-op, so a retry after one that never observed a frame reopens
-  if (requested_lifecycle_.load() == HandLifecycle::Connected &&
-      lifecycle_.load() == HandLifecycle::Connected) {
+  if (lifecycle_.load() == HandLifecycle::Connected) {
     log_info(hand_side_, "connect() ignored, already connected");
     return {};
   }
-  // The CAN layer names the interface and the failure, so the call goes in front here
-  const Status activated = comms_.activate();
-  if (!activated.ok()) {
-    return {activated.code, "cannot connect hand: " + activated.message};
-  }
-
-  // "auto" may have resolved to a real channel
-  interface_name_ = comms_.interface_name();
-
-  check_first_frame_.store(false);
-  check_communication_.store(false);
-
-  // A new link may mean a rebooted drive
-  homing_state_.store(HomingState::NotRun);
-
-  republish_staged();
-
-  // The RT loop only stays alive while the request is not Disconnected, so set it before the start
-  requested_lifecycle_.store(HandLifecycle::Connected);
-  try {
-    if (!event_logging_thread_.joinable()) {
-      event_logging_running_.store(true);
-      event_logging_thread_ = std::thread(&HandCore::run_event_logging_loop, this);
-    }
-    rt_thread_ = std::thread(&HandCore::run_control_loop, this);
-  } catch (const std::system_error& thread_failure) {
-    requested_lifecycle_.store(HandLifecycle::Disconnected);
-    lifecycle_.store(HandLifecycle::Disconnected);
-    event_logging_running_.store(false);
-    if (event_logging_thread_.joinable()) event_logging_thread_.join();
-    comms_.deactivate();
-    return {error_code::kThreadStartFailed,
-            std::string("cannot connect hand: failed to start SDK threads (") + thread_failure.what() + ")"};
-  }
-
-  // Succeed only once observation has started, so state() never returns a blank snapshot
-  if (const Status observed = wait_first_frame("connect hand"); !observed.ok()) {
-    stop_control_loop();
-    comms_.deactivate();
-    return observed;
+  if (Status opened = open_link("connect hand"); !opened.ok()) {
+    return opened;
   }
   transition_to(HandLifecycle::Connected);
   return {};
@@ -164,6 +150,8 @@ Status HandCore::connect()
 
 Status HandCore::disconnect()
 {
+  interrupt("disconnect()");
+  std::lock_guard<std::mutex> lock(transition_mutex_);
   if (Status allowed = check_allowed(HandAction::Disconnect); !allowed.ok()) {
     return allowed;
   }
@@ -176,58 +164,56 @@ Status HandCore::disconnect()
   // out spares every way back in its own reset, and holds even if the stop below is not confirmed
   reset_command_to_idle();
 
-  const HandLifecycle control = requested_lifecycle_.load();
-  const bool control_requested =
-      control == HandLifecycle::Running || control == HandLifecycle::Stopped;
-  if (control_requested && lifecycle_.load() != HandLifecycle::Stopped) {
-    // The drives hold the last command when the link drops, so confirm the stop before cutting TX
-    requested_lifecycle_.store(HandLifecycle::Stopped);
-    constexpr long kDisconnectStopTimeoutNanoseconds = 500000000L;
-    if (!wait_observed(HandLifecycle::Stopped, kDisconnectStopTimeoutNanoseconds)) {
-      // A fault ends the wait early, so the fault cause is the honest answer
-      if (lifecycle_.load() == HandLifecycle::Faulted) {
-        if (Status faulted = check_allowed(HandAction::Disconnect); !faulted.ok()) return faulted;
-      }
-      if (!check_communication_.load()) {
-        return {error_code::kQuickStopUnconfirmed,
-                "cannot disconnect hand: quick stop not confirmed (CAN communication failed)"};
-      }
-      return {error_code::kQuickStopTimeout,
-              "cannot disconnect hand: actuators did not reach quick stop within 500 ms"};
-    }
+  // The drives hold the last command when the link drops, so a running hand stops first
+  // An unconfirmed stop still closes, and the failure tells the caller. Faulted only closes
+  Status stopped{};
+  const HandLifecycle observed = lifecycle_.load();
+  if (observed != HandLifecycle::Faulted && (observed == HandLifecycle::Running || stop_pending_.load())) {
+    stopped = stop_control("disconnect hand");
   }
-  stop_control_loop();
-  comms_.deactivate();
-  check_first_frame_.store(false);
-  check_communication_.store(false);
-  transition_to(HandLifecycle::Disconnected);
+  close_link();
+  if (!stopped.ok()) {
+    return stopped;
+  }
+  log_info(hand_side_, "disconnect() succeeded");
   return {};
 }
 
-Status HandCore::reconnect()
+Status HandCore::clear_fault()
 {
-  if (Status allowed = check_allowed(HandAction::Reconnect); !allowed.ok()) {
+  std::lock_guard<std::mutex> lock(transition_mutex_);
+  if (Status allowed = check_allowed(HandAction::ClearFault); !allowed.ok()) {
     return allowed;
   }
-  stop_control_loop();
-  comms_.deactivate();
+  const bool faulted = lifecycle_.load() == HandLifecycle::Faulted;
+  const std::uint16_t previous_code = faulted ? fault_cause_.code : 0;
 
-  // connect() does not touch the stop verdict or the homing channels
-  const StopCause stop_cause_before_reset = last_stop_cause_;
-  reset_fault_state();
-
-  // So the command from before the fault cannot move the hand on recovery, as auto-reconnect does
-  // enable_control() only clears it when coming from Stopped, and this path ends in Connected
-  reset_command_to_idle();
-
-  const Status connected = connect();
-  if (!connected.ok()) {
-    // Stay Faulted so the retry is again reconnect(), and keep the cause that put it there:
-    // a default StopCause renders as "E404 communication lost", which never happened
-    last_stop_cause_ = stop_cause_before_reset;
-    lifecycle_.store(HandLifecycle::Faulted);
+  // Reopen without a stop confirmation: the hand was stopped when it faulted
+  // The command staged before the fault is voided, as on disconnect()
+  if (faulted) {
+    log_info(hand_side_, "clearing fault (was E" + std::to_string(previous_code) + ")");
+    reset_command_to_idle();
+    close_link();
+    if (Status opened = open_link("clear fault"); !opened.ok()) {
+      fault_cause_ = {opened.code, 0, 0};
+      lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
+      log_critical(hand_side_, opened.code, "fault clear failed: " + opened.message);
+      return opened;
+    }
   }
-  return connected;
+
+  if (Status cleared = clear_actuator_errors(); !cleared.ok()) {
+    // From Faulted the hand goes back to Faulted with this cause, from Connected it stays
+    if (faulted && lifecycle_.load() != HandLifecycle::Faulted) {
+      request_fault_code_.store(cleared.code);
+      (void)wait_observed(HandLifecycle::Faulted, kStopWaitNanoseconds, kNoInterrupt);
+    }
+    if (faulted) log_critical(hand_side_, cleared.code, "fault clear failed: " + cleared.message);
+    return cleared;
+  }
+  log_info(hand_side_, faulted ? "fault cleared (was E" + std::to_string(previous_code) + ")"
+                               : std::string("clear_fault() succeeded, no actuator error"));
+  return {};
 }
 
 void HandCore::close()
@@ -235,26 +221,16 @@ void HandCore::close()
   if (request_destroy_.exchange(true)) {
     return;
   }
-  const HandLifecycle control = requested_lifecycle_.load();
-  const bool control_requested =
-      control == HandLifecycle::Running || control == HandLifecycle::Stopped;
+  interrupt("destroy()");
+  std::lock_guard<std::mutex> lock(transition_mutex_);
+
+  // The drives hold the last command when the link drops, so a running hand stops first
   // A faulted hand is not sent anything, and its fault was logged when it happened
   const HandLifecycle observed = lifecycle_.load();
-  if (control_requested && observed != HandLifecycle::Stopped && observed != HandLifecycle::Faulted) {
-    // The drives hold the last command when the link drops, so confirm the stop before cutting TX
-    requested_lifecycle_.store(HandLifecycle::Stopped);
-    constexpr long kCloseStopTimeoutNanoseconds = 500000000L;
-    if (!wait_observed(HandLifecycle::Stopped, kCloseStopTimeoutNanoseconds) &&
-        lifecycle_.load() != HandLifecycle::Faulted) {
-      if (!check_communication_.load()) {
-        // The same words stop() throws, as destroy() stops the hand first and has no caller to throw to
-        log_critical(hand_side_, error_code::kQuickStopUnconfirmed,
-                     "cannot stop hand: quick stop not confirmed (CAN communication failed)");
-      } else {
-        log_critical(hand_side_, error_code::kQuickStopTimeout,
-                     "cannot stop hand: actuators did not reach quick stop within " +
-                         std::to_string(kCloseStopTimeoutNanoseconds / 1000000L) + " ms");
-      }
+  if (observed != HandLifecycle::Faulted && (observed == HandLifecycle::Running || stop_pending_.load())) {
+    if (Status stopped = stop_control("stop hand"); !stopped.ok()) {
+      // destroy() has no caller to throw to
+      log_critical(hand_side_, stopped.code, stopped.message);
     }
   }
   stop_control_loop();
@@ -265,6 +241,7 @@ void HandCore::close()
     event_logging_thread_.join();
   }
   comms_.deactivate();
+  lifecycle_.store(HandLifecycle::Disconnected);
 
   // Only a session that actually observed something
   if (check_first_frame_.load()) {
@@ -276,13 +253,17 @@ void HandCore::close()
 
 Status HandCore::run()
 {
+  std::lock_guard<std::mutex> lock(transition_mutex_);
   if (Status allowed = check_allowed(HandAction::Run); !allowed.ok()) {
     return allowed;
+  }
+  if (connection_mode_ == ConnectionMode::TactileOnly) {
+    return {error_code::kTactileOnly, "cannot run hand: connection mode is tactile only"};
   }
   // auto_home makes run() home first, and home() completes enable, homing and Running on its own
   // Without it the hand runs unhomed, and set_command stays refused until home() succeeds
   if (auto_home_ && homing_state_.load() != HomingState::Succeeded) {
-    return home();
+    return home_locked();
   }
   if (requested_lifecycle_.load() == HandLifecycle::Running &&
       lifecycle_.load() == HandLifecycle::Running) {
@@ -294,32 +275,24 @@ Status HandCore::run()
 
 Status HandCore::stop()
 {
+  // The request goes in before the lock, so a run() or home() on another thread stops at once
+  if (requested_lifecycle_.load() == HandLifecycle::Running) {
+    stop_pending_.store(true);
+    requested_lifecycle_.store(HandLifecycle::Connected);
+  }
+  interrupt("stop()");
+  std::lock_guard<std::mutex> lock(transition_mutex_);
   if (Status allowed = check_allowed(HandAction::Stop); !allowed.ok()) {
     return allowed;
   }
-  // Only a confirmed stop is a no-op, so a retry after an unconfirmed one waits again
-  if (requested_lifecycle_.load() == HandLifecycle::Stopped &&
-      lifecycle_.load() == HandLifecycle::Stopped) {
+  // Only a confirmed stop is a no-op, so a stop still pending is waited for again
+  if (lifecycle_.load() == HandLifecycle::Connected && !stop_pending_.load()) {
     log_info(hand_side_, "stop() ignored, already stopped");
     return {};
   }
-  requested_lifecycle_.store(HandLifecycle::Stopped);
   reset_command_to_idle();
-  constexpr long kStopTimeoutNanoseconds = 500000000L;
-  if (!wait_observed(HandLifecycle::Stopped, kStopTimeoutNanoseconds)) {
-    // A fault ends the wait early, so the fault cause is the honest answer
-    if (lifecycle_.load() == HandLifecycle::Faulted) {
-      if (Status faulted = check_allowed(HandAction::Stop); !faulted.ok()) return faulted;
-    }
-    // A failing link means the stop could not be confirmed, a live link means the drives did not
-    // reach it. A lost RX faults within the wait, so a failing link here is a failing TX
-    if (!check_communication_.load()) {
-      return {error_code::kQuickStopUnconfirmed,
-              "cannot stop hand: quick stop not confirmed (CAN communication failed)"};
-    }
-    return {error_code::kQuickStopTimeout,
-            "cannot stop hand: actuators did not reach quick stop within " +
-                std::to_string(kStopTimeoutNanoseconds / 1000000L) + " ms"};
+  if (Status stopped = stop_control("stop hand"); !stopped.ok()) {
+    return stopped;
   }
   log_info(hand_side_, "stop() succeeded, control stopped");
   return {};
@@ -327,58 +300,14 @@ Status HandCore::stop()
 
 Status HandCore::home()
 {
-  if (Status started = start_homing(); !started.ok()) {
-    return started;
-  }
-  while (requested_lifecycle_.load() == HandLifecycle::Running &&
-         lifecycle_.load() != HandLifecycle::Faulted && is_homing()) {
-    timespec poll{0, 1000000L};
-    nanosleep(&poll, nullptr);
-  }
-  if (requested_lifecycle_.load() != HandLifecycle::Running ||
-      lifecycle_.load() == HandLifecycle::Faulted) {
-    // Re-run the table so the message matches why it stopped
-    if (Status allowed = check_allowed(HandAction::Home); !allowed.ok()) {
-      return allowed;
-    }
-    return {error_code::kHomingInterrupted, "cannot home hand: interrupted during homing"};
-  }
-  if (result_homing_.load()) {
-    // The RT completion point already stored the homing state and logged it
-    return {};
-  }
-
-  // CiA402 wording stays in the debug log, and the step and reason in the RT log of the failure
-  log_debug(hand_side_, homing_debug_detail(comms_.last_homing_failure_stage(),
-                                            comms_.last_homing_failed_actuators(),
-                                            comms_.last_homing_status_snapshot(),
-                                            comms_.last_homing_position_snapshot()));
-  const std::string actuators = failed_actuator_list(comms_.last_homing_failed_actuators());
-  return {error_code::kHomingFailed, "cannot home hand: homing failed (actuators " + actuators + ")"};
+  std::lock_guard<std::mutex> lock(transition_mutex_);
+  return home_locked();
 }
 
 Status HandCore::start_homing()
 {
-  if (Status allowed = check_allowed(HandAction::Home); !allowed.ok()) {
-    return allowed;
-  }
-  const HomingState previous_homing_state = homing_state_.exchange(HomingState::InProgress);
-
-  // Homing moves the hand, so the previous command is void
-  reset_command_to_idle();
-
-  // Homing is active motion, so control has to be requested first. The sequence enables the
-  // drives itself, so this does not wait for them
-  if (Status requested = request_control("home hand"); !requested.ok()) {
-    homing_state_.store(previous_homing_state);
-    return requested;
-  }
-
-  // comms_ belongs to the RT thread, so the sequence is requested rather than called here
-  log_info(hand_side_, "homing started");
-  result_homing_.store(false);
-  request_homing_.store(true);
-  return {};
+  std::lock_guard<std::mutex> lock(transition_mutex_);
+  return start_homing_locked();
 }
 
 bool HandCore::is_homing() const
@@ -394,6 +323,7 @@ Status HandCore::set_command(const Idle& command)
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = command;
   command_buffer_.write(staging_command_);
+  active_hold_.store(false);
   return {};
 }
 
@@ -401,9 +331,9 @@ Status HandCore::set_command(const JointPositionCommand& command)
 {
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
-    return drop_invalid_command(hand_side_, count_nan_command_, last_command_was_nan_);
+    return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
-  last_command_was_nan_.store(false, std::memory_order_relaxed);
+  last_command_was_rejected_.store(false, std::memory_order_relaxed);
 
   // Pull the target into the reachable workspace before storing
   JointPositionCommand clamped_command = command;
@@ -411,6 +341,7 @@ Status HandCore::set_command(const JointPositionCommand& command)
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = clamped_command;
   command_buffer_.write(staging_command_);
+  active_hold_.store(false);
   return {};
 }
 
@@ -418,15 +349,16 @@ Status HandCore::set_command(const JointImpedanceCommand& command)
 {
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
-    return drop_invalid_command(hand_side_, count_nan_command_, last_command_was_nan_);
+    return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
-  last_command_was_nan_.store(false, std::memory_order_relaxed);
+  last_command_was_rejected_.store(false, std::memory_order_relaxed);
 
   JointImpedanceCommand clamped_command = command;
   if (workspace_clamp_) clamped_command.clamp();
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = clamped_command;
   command_buffer_.write(staging_command_);
+  active_hold_.store(false);
   return {};
 }
 
@@ -434,12 +366,13 @@ Status HandCore::set_command(const ActuatorPositionCommand& command)
 {
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
-    return drop_invalid_command(hand_side_, count_nan_command_, last_command_was_nan_);
+    return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
-  last_command_was_nan_.store(false, std::memory_order_relaxed);
+  last_command_was_rejected_.store(false, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = command;
   command_buffer_.write(staging_command_);
+  active_hold_.store(false);
   return {};
 }
 
@@ -447,12 +380,13 @@ Status HandCore::set_command(const ActuatorEffortCommand& command)
 {
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
-    return drop_invalid_command(hand_side_, count_nan_command_, last_command_was_nan_);
+    return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
-  last_command_was_nan_.store(false, std::memory_order_relaxed);
+  last_command_was_rejected_.store(false, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = command;
   command_buffer_.write(staging_command_);
+  active_hold_.store(false);
   return {};
 }
 
@@ -476,22 +410,31 @@ Status HandCore::set_max_effort(const std::array<double, kActuatorCount>& limit)
   return {};
 }
 
-Status HandCore::set_controller_config(const ControllerConfig& config)
+Status HandCore::set_controller_config(const JointPositionConfig& config)
 {
   if (request_destroy_.load()) {
     return hand_destroyed();
   }
-  const ControllerConfig::JointPositionController& position = config.joint_position_controller;
-  if (!std::isfinite(position.cutoff_freq) || position.cutoff_freq < 0.0 ||
-      !std::isfinite(position.deadband) || position.deadband < 0.0) {
-    return {error_code::kPositionControllerInvalid,
+  if (!std::isfinite(config.cutoff_freq) || config.cutoff_freq < 0.0 ||
+      !std::isfinite(config.deadband) || config.deadband < 0.0) {
+    return {error_code::kJointPositionConfigInvalid,
             "cannot set controller config: joint position cutoff_freq and deadband must be finite and >= 0"};
   }
-  const ControllerConfig::JointImpedanceController& impedance = config.joint_impedance_controller;
-  if (Status joint = check_joint_impedance(impedance); !joint.ok()) return joint;
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_controller_config_ = config;
-  controller_config_buffer_.write(config);
+  staging_controller_config_.joint_position = config;
+  controller_config_buffer_.write(staging_controller_config_);
+  return {};
+}
+
+Status HandCore::set_controller_config(const JointImpedanceConfig& config)
+{
+  if (request_destroy_.load()) {
+    return hand_destroyed();
+  }
+  if (Status joint = check_joint_impedance(config); !joint.ok()) return joint;
+  std::lock_guard<std::mutex> lock(staging_mutex_);
+  staging_controller_config_.joint_impedance = config;
+  controller_config_buffer_.write(staging_controller_config_);
   return {};
 }
 
@@ -501,10 +444,16 @@ std::array<double, kActuatorCount> HandCore::max_effort() const
   return staging_command_.max_effort_pct;
 }
 
-ControllerConfig HandCore::controller_config() const
+JointPositionConfig HandCore::joint_position_config() const
 {
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  return staging_controller_config_;
+  return staging_controller_config_.joint_position;
+}
+
+JointImpedanceConfig HandCore::joint_impedance_config() const
+{
+  std::lock_guard<std::mutex> lock(staging_mutex_);
+  return staging_controller_config_.joint_impedance;
 }
 
 // --------------------------------- Tactile ----------------------------------
@@ -551,13 +500,26 @@ Diagnostics HandCore::diagnostics() const
   Diagnostics latest{};
   if (diagnostics_buffer_.read(latest)) last_diagnostics_ = latest;
   Diagnostics diagnostics = last_diagnostics_;
-  // Loaded first, so last_stop_cause_ is read only after Faulted has been seen
+  // Loaded first, so fault_cause_ is read only after Faulted has been seen
   diagnostics.lifecycle = lifecycle_.load();
-  diagnostics.fault_code =
-      diagnostics.lifecycle == HandLifecycle::Faulted ? stop_cause_code(last_stop_cause_) : 0;
+  diagnostics.error_code = diagnostics.lifecycle == HandLifecycle::Faulted ? fault_cause_.code : 0;
   diagnostics.homing_state = homing_state_.load();
-  diagnostics.nan_command_count = count_nan_command_.load(std::memory_order_relaxed);
+  diagnostics.rejected_command_count = count_rejected_command_.load(std::memory_order_relaxed);
+
+  AlertContext context{};
+  context.connection_mode = connection_mode_;
+  context.disabled = comms_.disabled_actuators();
+  diagnostics.alert = compute_alert(diagnostics, context);
   return diagnostics;
+}
+
+HandInfo HandCore::hand_info() const
+{
+  if (request_destroy_.load()) {
+    throw_if_error(hand_side_, hand_destroyed());
+  }
+  std::lock_guard<std::mutex> lock(staging_mutex_);
+  return staging_hand_info_;
 }
 
 CommandMode HandCore::command_mode() const
@@ -566,66 +528,269 @@ CommandMode HandCore::command_mode() const
   return to_command_mode(staging_command_.controller);
 }
 
+Alert HandCore::compute_alert(const Diagnostics& diagnostics, const AlertContext& context)
+{
+  if (diagnostics.lifecycle == HandLifecycle::Disconnected) return Alert::None;
+  if (diagnostics.lifecycle == HandLifecycle::Faulted) return Alert::Error;
+
+  const LinkHealth& link = diagnostics.link_health;
+  bool warn = false;
+
+  if (context.connection_mode != ConnectionMode::TactileOnly) {
+    for (const float interval_ms : {link.position, link.velocity, link.current, link.status_word}) {
+      if (frame_missing(interval_ms, context.settled)) return Alert::Error;
+    }
+    const bool running = diagnostics.lifecycle == HandLifecycle::Running;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (context.disabled[i]) continue;
+      const ActuatorHealth& actuator = diagnostics.actuator_health[i];
+      if (actuator.issue != ActuatorIssue::None) return Alert::Error;
+      if (running && !actuator.enabled) return Alert::Error;
+      if (actuator.actuator_error_code != ActuatorErrorCode::None) warn = true;
+    }
+  }
+
+  if (context.connection_mode != ConnectionMode::HandOnly) {
+    for (const float interval_ms : {link.thumb, link.index, link.middle, link.ring, link.baby,
+                                    link.palm1_upper, link.palm1_lower, link.palm2}) {
+      if (frame_missing(interval_ms, context.settled)) warn = true;
+    }
+  }
+
+  if (diagnostics.loop_health.period_ms >= kSlowLoopPeriodMs) warn = true;
+  return warn ? Alert::Warn : Alert::None;
+}
+
 // ----------------------------- State transition -----------------------------
 
-// Load the observed value first, so last_stop_cause_ is read only after Faulted has been seen
+// Load the observed value first, so fault_cause_ is read only after Faulted has been seen
 Status HandCore::check_allowed(HandAction action, bool require_homed) const
 {
   const HandLifecycle observed = lifecycle_.load();
   const HandLifecycle requested = requested_lifecycle_.load();
   const bool homed = require_homed ? homing_state_.load() == HomingState::Succeeded : true;
-  return check_action_allowed(action, requested, observed, request_destroy_.load(),
-                              last_stop_cause_, homed);
+  const std::uint16_t fault_code = observed == HandLifecycle::Faulted ? fault_cause_.code : 0;
+  return check_action_allowed(action, requested, observed, request_destroy_.load(), fault_code, homed);
 }
 
-Status HandCore::request_control(const char* operation)
+Status HandCore::open_link(const char* operation)
+{
+  // The CAN layer names the interface and the failure, so the call goes in front here
+  const Status activated = comms_.activate();
+  if (!activated.ok()) {
+    return {activated.code, std::string("cannot ") + operation + ": " + activated.message};
+  }
+
+  // "auto" may have resolved to a real channel
+  interface_name_ = comms_.interface_name();
+
+  check_first_frame_.store(false);
+  check_communication_.store(false);
+  reset_fault_state();
+
+  // A new link may mean a rebooted drive
+  homing_state_.store(HomingState::NotRun);
+
+  republish_staged();
+
+  // The RT loop only stays alive while the request is not Disconnected, so set it before the start
+  requested_lifecycle_.store(HandLifecycle::Connected);
+  try {
+    if (!event_logging_thread_.joinable()) {
+      event_logging_running_.store(true);
+      event_logging_thread_ = std::thread(&HandCore::run_event_logging_loop, this);
+    }
+    rt_thread_ = std::thread(&HandCore::run_control_loop, this);
+  } catch (const std::system_error& thread_failure) {
+    requested_lifecycle_.store(HandLifecycle::Disconnected);
+    lifecycle_.store(HandLifecycle::Disconnected);
+    event_logging_running_.store(false);
+    if (event_logging_thread_.joinable()) event_logging_thread_.join();
+    comms_.deactivate();
+    return {error_code::kThreadStartFailed,
+            std::string("cannot ") + operation + ": failed to start SDK threads (" + thread_failure.what() + ")"};
+  }
+
+  // Succeed only once observation has started, so state() never returns a blank snapshot
+  if (const Status observed = wait_first_frame(operation); !observed.ok()) {
+    close_link();
+    return observed;
+  }
+  return {};
+}
+
+// The loop has ended once stop_control_loop() returns, so lifecycle_ is the user thread's to write
+void HandCore::close_link()
+{
+  stop_control_loop();
+  comms_.deactivate();
+  check_first_frame_.store(false);
+  check_communication_.store(false);
+  stop_pending_.store(false);
+  lifecycle_.store(HandLifecycle::Disconnected);
+}
+
+void HandCore::interrupt(const char* by)
+{
+  requested_interrupt_by_.store(by);
+  requested_interrupt_epoch_.fetch_add(1);
+}
+
+void HandCore::request_control(bool hold)
 {
   const HandLifecycle requested = requested_lifecycle_.load();
   if (requested == HandLifecycle::Running && lifecycle_.load() == HandLifecycle::Running) {
-    return {};
+    return;
   }
-  // Enabling drives that cannot be observed or reached would leave them uncontrolled
-  if (!check_communication_.load()) {
-    return {error_code::kLinkFailed, std::string("cannot ") + operation + ": CAN communication failed"};
-  }
-  if (requested == HandLifecycle::Stopped) {
-    // Idle first, so the worst case is torque-free until the RT loop fills the hold
-    reset_command_to_idle();
-    request_hold_.store(true);
-  }
+  // Idle first, so the worst case is torque-free until the RT loop fills the hold
+  reset_command_to_idle();
+  request_hold_.store(hold);
   requested_lifecycle_.store(HandLifecycle::Running);
-  return {};
 }
 
 Status HandCore::enable_control()
 {
-  if (Status requested = request_control("run hand"); !requested.ok()) {
-    return requested;
+  const std::uint64_t epoch = requested_interrupt_epoch_.load();
+  request_control(true);
+  switch (wait_observed(HandLifecycle::Running, kEnableTimeoutNanoseconds, epoch)) {
+    case WaitResult::Reached:
+      transition_to(HandLifecycle::Running);
+      return {};
+    case WaitResult::Faulted:
+      return check_allowed(HandAction::Run);
+    case WaitResult::Interrupted:
+      return return_to_connected({error_code::kInterrupted, std::string("cannot run hand: interrupted by ") +
+                                                                requested_interrupt_by_.load()});
+    case WaitResult::TimedOut:
+      break;
   }
-  // The same budget the homing enable stage uses, because it is the same drive handshake
-  constexpr long kEnableTimeoutNanoseconds = 4000000000L;
-  if (!wait_observed(HandLifecycle::Running, kEnableTimeoutNanoseconds)) {
-    // A fault ends the wait early, so the fault cause is the honest answer
+  return return_to_connected({error_code::kEnableTimeout,
+                              "cannot run hand: actuators did not reach operation enabled within " +
+                                  std::to_string(kEnableTimeoutNanoseconds / 1000000L) + " ms"});
+}
+
+Status HandCore::home_locked()
+{
+  const std::uint64_t epoch = requested_interrupt_epoch_.load();
+  if (Status started = start_homing_locked(); !started.ok()) {
+    return started;
+  }
+  bool interrupted = false;
+  while (is_homing()) {
     if (lifecycle_.load() == HandLifecycle::Faulted) {
-      if (Status faulted = check_allowed(HandAction::Run); !faulted.ok()) return faulted;
+      return check_allowed(HandAction::Home);
     }
-
-    // Some actuators may have come up, so the hand is asked to stop instead of being left with the
-    // staged command on the wire. Requesting Connected would cut TX and leave whatever came up
-    // enabled, with no quick stop to bring it down
-    requested_lifecycle_.store(HandLifecycle::Stopped);
-    reset_command_to_idle();
-
-    // A failing link means the enable could not be confirmed, a live link means the drives did not
-    // follow
-    if (!check_communication_.load()) {
-      return {error_code::kLinkFailed, "cannot run hand: CAN communication failed"};
+    if (requested_interrupt_epoch_.load() != epoch) {
+      interrupted = true;
+      break;
     }
-    return {error_code::kEnableTimeout,
-            "cannot run hand: actuators did not reach operation enabled within " +
-                std::to_string(kEnableTimeoutNanoseconds / 1000000L) + " ms"};
+    timespec poll{0, 1000000L};
+    nanosleep(&poll, nullptr);
   }
-  transition_to(HandLifecycle::Running);
+  if (interrupted) {
+    return return_to_connected({error_code::kInterrupted, std::string("cannot home hand: interrupted by ") +
+                                                              requested_interrupt_by_.load()});
+  }
+  if (result_homing_.load()) {
+    // The RT completion point already stored the homing state and logged it
+    return {};
+  }
+  if (lifecycle_.load() == HandLifecycle::Faulted) {
+    return check_allowed(HandAction::Home);
+  }
+
+  // CiA402 wording stays in the debug log, and the step and reason in the RT log of the failure
+  log_debug(hand_side_, homing_debug_detail(comms_.last_homing_failure_stage(),
+                                            comms_.last_homing_failed_actuators(),
+                                            comms_.last_homing_status_snapshot(),
+                                            comms_.last_homing_position_snapshot()));
+  const std::string actuators = failed_actuator_list(comms_.last_homing_failed_actuators());
+  return return_to_connected(
+      {error_code::kHomingFailed, "cannot home hand: homing failed (actuators " + actuators + ")"});
+}
+
+Status HandCore::start_homing_locked()
+{
+  if (Status allowed = check_allowed(HandAction::Home); !allowed.ok()) {
+    return allowed;
+  }
+  if (connection_mode_ == ConnectionMode::TactileOnly) {
+    return {error_code::kTactileOnly, "cannot home hand: connection mode is tactile only"};
+  }
+  homing_state_.store(HomingState::InProgress);
+
+  // Homing moves the hand, so the previous command is void
+  reset_command_to_idle();
+
+  // Homing is active motion, so control has to be requested first. The sequence enables the
+  // drives itself, so this does not wait for them
+  request_control(false);
+
+  // comms_ belongs to the RT thread, so the sequence is requested rather than called here
+  log_info(hand_side_, "homing started");
+  result_homing_.store(false);
+  request_homing_.store(true);
+  return {};
+}
+
+Status HandCore::stop_control(const char* operation)
+{
+  stop_pending_.store(true);
+  requested_lifecycle_.store(HandLifecycle::Connected);
+
+  // The RT loop faults the hand on a stop it cannot confirm in time, so this wait always ends
+  const long deadline = now_nanoseconds() + kStopWaitNanoseconds;
+  while (now_nanoseconds() < deadline) {
+    if (lifecycle_.load() == HandLifecycle::Faulted) {
+      const std::uint16_t code = fault_cause_.code;
+      return {code, std::string("cannot ") + operation + ": " + stop_failure_reason(code)};
+    }
+    if (!stop_pending_.load() && lifecycle_.load() == HandLifecycle::Connected) {
+      return {};
+    }
+    timespec poll{0, 1000000L};
+    nanosleep(&poll, nullptr);
+  }
+  return {error_code::kInternalError,
+          std::string("cannot ") + operation + ": the stop was neither confirmed nor timed out"};
+}
+
+Status HandCore::return_to_connected(Status failure)
+{
+  reset_command_to_idle();
+  const Status stopped = stop_control("stop hand");
+  if (stopped.ok()) {
+    return failure;
+  }
+  // The Faulted the unconfirmed stop led to is what the hand is in now, so its number wins
+  return {stopped.code, failure.message + ", then " + stop_failure_reason(stopped.code)};
+}
+
+Status HandCore::clear_actuator_errors()
+{
+  const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+  if (actuator_error_list(diagnostics(), disabled).empty()) {
+    return {};
+  }
+  request_error_clear_.store(true);
+  const long deadline = now_nanoseconds() + kErrorClearTimeoutNanoseconds;
+  std::string remaining;
+  while (true) {
+    timespec poll{0, 1000000L};
+    nanosleep(&poll, nullptr);
+    if (lifecycle_.load() == HandLifecycle::Faulted) break;
+    remaining = actuator_error_list(diagnostics(), disabled);
+    if (remaining.empty() || now_nanoseconds() >= deadline) break;
+  }
+  request_error_clear_.store(false);
+
+  if (lifecycle_.load() == HandLifecycle::Faulted) {
+    const std::uint16_t code = fault_cause_.code;
+    return {code, "cannot clear fault: hand faulted (" + fault_phrase(code) + ")"};
+  }
+  if (!remaining.empty()) {
+    return {error_code::kErrorClearFailed, "cannot clear fault: actuator errors not cleared (" + remaining + ")"};
+  }
   return {};
 }
 
@@ -633,7 +798,12 @@ Status HandCore::enable_control()
 // stop() logs after its own confirmation, and Faulted is logged from the event ring
 void HandCore::transition_to(HandLifecycle next)
 {
-  lifecycle_.store(next);
+  // The RT loop may have stored Faulted meanwhile, and a fault is never overwritten
+  HandLifecycle current = lifecycle_.load();
+  do {
+    if (current == HandLifecycle::Faulted) return;
+  } while (!lifecycle_.compare_exchange_weak(current, next));
+
   switch (next) {
     case HandLifecycle::Connected: {
       // A Connection Info block between two rules, under the succeeded line and from the first column
@@ -643,9 +813,9 @@ void HandCore::transition_to(HandLifecycle next)
       };
       const std::string title  = " Connection Info ";
       const std::size_t dashes = kInfoRuleWidth - title.size();
-      std::size_t faulted = 0;
-      for (const ActuatorFault fault : diagnostics().actuator_health.fault) {
-        if (fault != ActuatorFault::None) ++faulted;
+      std::size_t errors = 0;
+      for (const ActuatorHealth& actuator : diagnostics().actuator_health) {
+        if (actuator.actuator_error_code != ActuatorErrorCode::None) ++errors;
       }
       const RealtimeReport& realtime = realtime_report_;
 
@@ -655,6 +825,9 @@ void HandCore::transition_to(HandLifecycle next)
       text += row("model", to_string(hand_model_));
       text += row("interface", interface_name_);
       text += row("rate", std::to_string(1000000000L / kPeriodNanoseconds) + " Hz");
+      text += row("mode", to_string(connection_mode_));
+      text += row("safety", std::string("hand ") + to_string(hand_safety_policy_) + ", tactile " +
+                                to_string(tactile_safety_policy_));
       text += row("auto_home", auto_home_ ? "on" : "off");
       text += row("scheduler", realtime.fifo_priority > 0 ? "SCHED_FIFO " + std::to_string(realtime.fifo_priority)
                                                           : std::string("SCHED_OTHER"));
@@ -663,34 +836,39 @@ void HandCore::transition_to(HandLifecycle next)
       text += row("memory", realtime.memory_locked ? "locked" : "not locked");
       text += row("actuators", std::to_string(kActuatorCount));
       text += row("disabled", std::to_string(comms_.disabled_actuator_count()));
-      text += row("faulted", std::to_string(faulted));
+      text += row("errors", std::to_string(errors));
       text += row("sdk", kVersionString);
       text += std::string(kInfoRuleWidth, '-');
       log_info(hand_side_, text);
+      if (hand_safety_policy_ == SafetyPolicy::LooseSafe) {
+        log_warn(hand_side_, "hand safety policy loose_safe: actuator errors never stop the hand, "
+                             "for development and hardware checks only");
+      }
       break;
     }
     case HandLifecycle::Running:
       log_info(hand_side_, "run() succeeded, control active");
       break;
     case HandLifecycle::Disconnected:
-      log_info(hand_side_, "disconnect() succeeded");
-      break;
-    case HandLifecycle::Stopped:
     case HandLifecycle::Faulted:
       break;
   }
 }
 
 // A fault ends the wait early, because the loop will not reach the target after one
-bool HandCore::wait_observed(HandLifecycle target, long timeout_nanoseconds)
+HandCore::WaitResult HandCore::wait_observed(HandLifecycle target, long timeout_nanoseconds,
+                                             std::uint64_t epoch)
 {
   const long deadline = now_nanoseconds() + timeout_nanoseconds;
-  while (lifecycle_.load() != HandLifecycle::Faulted && now_nanoseconds() < deadline) {
-    if (lifecycle_.load() == target) return true;
+  while (true) {
+    const HandLifecycle observed = lifecycle_.load();
+    if (observed == target) return WaitResult::Reached;
+    if (observed == HandLifecycle::Faulted) return WaitResult::Faulted;
+    if (epoch != kNoInterrupt && requested_interrupt_epoch_.load() != epoch) return WaitResult::Interrupted;
+    if (now_nanoseconds() >= deadline) return WaitResult::TimedOut;
     timespec poll{0, 1000000L};
     nanosleep(&poll, nullptr);
   }
-  return lifecycle_.load() == target;
 }
 
 // The drives send state frames without being enabled, so silence means the hand is not responding
@@ -710,35 +888,33 @@ Status HandCore::wait_first_frame(const char* operation)
   return {};
 }
 
-// Requesting Disconnected is the loop's exit signal, and the closed socket makes it a fact
+// Requesting Disconnected is the loop's exit signal
 void HandCore::stop_control_loop()
 {
   requested_lifecycle_.store(HandLifecycle::Disconnected);
   if (rt_thread_.joinable()) {
     rt_thread_.join();
   }
-  lifecycle_.store(HandLifecycle::Disconnected);
 }
 
 // The RT loop logs the cycle it takes the request in, so nothing is logged here
 Status HandCore::request_tactile_bias(TactileBiasRequest request, HandAction action)
 {
   if (Status allowed = check_allowed(action); !allowed.ok()) return allowed;
-
-  // Without a live link the reading is the last frame before the link dropped
-  if (request == TactileBiasRequest::Set && !check_communication_.load()) {
-    return {error_code::kLinkFailed, "cannot set tactile bias: CAN communication failed"};
-  }
   request_tactile_bias_.store(request);
   return {};
 }
 
 void HandCore::reset_fault_state()
 {
-  last_stop_cause_ = {};
+  fault_cause_ = {};
+  stop_pending_.store(false);
+  request_fault_code_.store(0);
+  request_error_clear_.store(false);
   request_homing_.store(false);
   active_homing_.store(false);
   request_hold_.store(false);
+  active_hold_.store(false);
 }
 
 // ------------------------------ Command write -------------------------------
@@ -768,6 +944,7 @@ void HandCore::set_command_to_home_hold()
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = hold;
   command_buffer_.write(staging_command_);
+  active_hold_.store(true, std::memory_order_relaxed);
 }
 
 void HandCore::set_command_to_position_hold(const HandState& hand_state)
@@ -779,6 +956,7 @@ void HandCore::set_command_to_position_hold(const HandState& hand_state)
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = hold;
   command_buffer_.write(staging_command_);
+  active_hold_.store(true, std::memory_order_relaxed);
 }
 
 // --------------------------------- Helpers ----------------------------------
@@ -802,7 +980,7 @@ bool all_finite(const std::array<double, Size>& values)
   return true;
 }
 
-Status check_joint_impedance(const ControllerConfig::JointImpedanceController& config)
+Status check_joint_impedance(const JointImpedanceConfig& config)
 {
   const auto fail = [](std::uint16_t code, const char* what) {
     return Status{code, std::string("cannot set controller config: joint impedance ") + what};
@@ -875,6 +1053,35 @@ std::string homing_debug_detail(const char* stage,
               ", pos " + std::to_string(position[actuator_index]) + "}";
   }
   return detail;
+}
+
+std::string stop_failure_reason(std::uint16_t fault_code)
+{
+  if (fault_code == error_code::kQuickStopTimeout) {
+    return "actuators did not reach quick stop within 1000 ms";
+  }
+  if (fault_code == error_code::kQuickStopUnconfirmed) {
+    return "quick stop not confirmed (CAN communication failed)";
+  }
+  return "hand faulted (" + fault_phrase(fault_code) + ")";
+}
+
+std::string actuator_error_list(const Diagnostics& diagnostics,
+                                const std::array<bool, kActuatorCount>& disabled)
+{
+  std::string list;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    const ActuatorErrorCode code = diagnostics.actuator_health[i].actuator_error_code;
+    if (disabled[i] || code == ActuatorErrorCode::None) continue;
+    if (!list.empty()) list += ", ";
+    list += std::to_string(i) + " " + to_string(code);
+  }
+  return list;
+}
+
+bool frame_missing(float interval_ms, bool settled)
+{
+  return interval_ms < 0.0f || (settled && interval_ms == 0.0f);
 }
 
 }  // namespace

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace aidin_hand2
@@ -37,24 +38,24 @@ inline constexpr std::size_t kPalm2Count             = 18;
 // ----------------------------------- Enums ----------------------------------
 
 enum class HandSide {
-  Left,
-  Right,
+  Left  = 0,
+  Right = 1,
 };
 
 enum class Finger {
-  Thumb,
-  Index,
-  Middle,
-  Ring,
-  Baby,
+  Thumb  = 0,
+  Index  = 1,
+  Middle = 2,
+  Ring   = 3,
+  Baby   = 4,
 };
 
 // -------------------------------- Hand model --------------------------------
 
 // The robot hand's model, given with the hand
 enum class HandModel {
-  Gen2,
-  Gen2B,
+  Gen2  = 0,
+  Gen2B = 1,
 };
 
 // HandModel name for launch arguments and settings
@@ -64,7 +65,7 @@ enum class HandModel {
     case HandModel::Gen2: return "gen2";
     case HandModel::Gen2B: return "gen2b";
   }
-  return "gen2";
+  return "unknown";
 }
 
 // "gen2" or "gen2b" in any letter case, nullopt for anything else
@@ -83,5 +84,18 @@ enum class HandModel {
   if (matches("gen2b")) return HandModel::Gen2B;
   return std::nullopt;
 }
+
+// --------------------------------- Hand info --------------------------------
+
+// What the hand reports about itself, read on connect() and kept after disconnect()
+// Empty or nullopt when the hand does not report it
+struct HandInfo {
+  std::string serial_number{};
+
+  // The master board firmware
+  std::string firmware_version{};
+
+  std::optional<HandModel> hand_model{};
+};
 
 }  // namespace aidin_hand2

@@ -26,8 +26,8 @@ constexpr long kEventLoggingPeriodNanoseconds = 50000000L;
 // One flush per second, since spdlog already flushes warn and above on its own
 constexpr int kLoggingCyclesPerFlush = 20;
 
-// Builds "<name> 0x<code>", the name for people and the hex for the drive manual
-std::string fault_description(std::int32_t fault_code);
+// Builds "<name> (0x<code>)", the name for people and the hex for the drive manual
+std::string error_description(std::int32_t error_code);
 
 // Builds "<index>, <index>" from the bitmask, empty when no bit is set
 std::string actuator_mask_text(std::int32_t mask);
@@ -43,30 +43,28 @@ std::string homing_phase_text(HomingPhase phase);
 // It never touches control or comms, so falling behind only delays the log
 void HandCore::run_event_logging_loop()
 {
-  // A silent exit would lose every later RT event, so leave at least one line behind
-  try {
-    int cycles_until_flush = kLoggingCyclesPerFlush;
-    while (event_logging_running_.load(std::memory_order_relaxed)) {
+  int cycles_until_flush = kLoggingCyclesPerFlush;
+  bool running = true;
+  while (running) {
+    // Read before the pass, so the last pass drains what the RT thread left behind
+    running = event_logging_running_.load(std::memory_order_relaxed);
+
+    // A failed pass is reported and the next one goes on, so later RT events still reach the log
+    try {
       log_pending_events();
-      if (--cycles_until_flush <= 0) {
+      if (--cycles_until_flush <= 0 || !running) {
         flush_log();
         cycles_until_flush = kLoggingCyclesPerFlush;
       }
+    } catch (const std::exception& pass_exception) {
+      log_critical(hand_side_, std::string("event logging pass failed (") + pass_exception.what() + ")");
+    } catch (...) {
+      log_critical(hand_side_, "event logging pass failed (unknown exception)");
+    }
+    if (running) {
       timespec pause{0, kEventLoggingPeriodNanoseconds};
       nanosleep(&pause, nullptr);
     }
-
-    // Drain what the RT thread left behind before ending
-    log_pending_events();
-    flush_log();
-  } catch (const std::exception& thread_exception) {
-    log_critical(hand_side_, error_code::kEventLoggingTerminated,
-                 std::string("event logging thread terminated (") + thread_exception.what() + ")");
-    flush_log();
-  } catch (...) {
-    log_critical(hand_side_, error_code::kEventLoggingTerminated,
-                 "event logging thread terminated (unknown exception)");
-    flush_log();
   }
 }
 
@@ -75,14 +73,13 @@ void HandCore::log_pending_events()
   RealtimeEvent event{};
   while (event_ring_.pop(event)) {
     switch (event.kind) {
-      case RealtimeEventKind::ActuatorFaultSet:
-        // The fault mask keeps the other actuators running, so this is a warning
-        log_warn(hand_side_, error_code::kActuatorFault,
-                 "actuator " + std::to_string(event.actuator_index) + " fault set (" +
-                     fault_description(event.detail) + ")");
+      case RealtimeEventKind::ActuatorErrorSet:
+        // The error mask keeps the other actuators running, so this is a warning
+        log_warn(hand_side_, "actuator " + std::to_string(event.actuator_index) + " " +
+                                 error_description(event.detail));
         break;
-      case RealtimeEventKind::ActuatorFaultCleared:
-        log_info(hand_side_, "actuator " + std::to_string(event.actuator_index) + " fault cleared");
+      case RealtimeEventKind::ActuatorErrorCleared:
+        log_info(hand_side_, "actuator " + std::to_string(event.actuator_index) + " error cleared");
         break;
       case RealtimeEventKind::ReceiveSilence:
         log_critical(hand_side_, error_code::kReceiveLost,
@@ -95,12 +92,20 @@ void HandCore::log_pending_events()
       case RealtimeEventKind::ControlLoopFailure:
         // The exception text cannot travel as POD, so the dying thread logs it itself
         break;
+      case RealtimeEventKind::FaultEntered: {
+        const auto code = static_cast<std::uint16_t>(event.detail);
+        log_critical(hand_side_, code, "hand faulted (" + fault_phrase(code) + ")");
+        break;
+      }
       case RealtimeEventKind::HomingPhaseEntered:
         log_info(hand_side_, std::string("homing: ") +
                  homing_phase_text(static_cast<HomingPhase>(event.detail)));
         break;
       case RealtimeEventKind::HomingCompleted:
         log_info(hand_side_, "homing complete, home position established");
+        break;
+      case RealtimeEventKind::HomingInterrupted:
+        log_info(hand_side_, "homing interrupted, no home position");
         break;
       case RealtimeEventKind::HomingFailed:
         // Index -1 is the whole hand, index 0 and up is one actuator's status word
@@ -138,38 +143,11 @@ void HandCore::log_pending_events()
 namespace
 {
 
-const char* fault_name(ActuatorFault fault)
-{
-  switch (fault) {
-    case ActuatorFault::None: return "None";
-    case ActuatorFault::OverCurrentError: return "OverCurrentError";
-    case ActuatorFault::OverVoltageError: return "OverVoltageError";
-    case ActuatorFault::UnderVoltageError: return "UnderVoltageError";
-    case ActuatorFault::OverTemperatureError: return "OverTemperatureError";
-    case ActuatorFault::CurrentDetectionError: return "CurrentDetectionError";
-    case ActuatorFault::SpeedError: return "SpeedError";
-    case ActuatorFault::CommunicationError: return "CommunicationError";
-    case ActuatorFault::FollowingError: return "FollowingError";
-    case ActuatorFault::HallSensorError: return "HallSensorError";
-    case ActuatorFault::OverLoadError: return "OverLoadError";
-    case ActuatorFault::PositiveLimitSwitchError: return "PositiveLimitSwitchError";
-    case ActuatorFault::NegativeLimitSwitchError: return "NegativeLimitSwitchError";
-    case ActuatorFault::EmergencySwitchError: return "EmergencySwitchError";
-    case ActuatorFault::Sto1Error: return "Sto1Error";
-    case ActuatorFault::Sto2Error: return "Sto2Error";
-    case ActuatorFault::SerialEncoderChannelAError: return "SerialEncoderChannelAError";
-    case ActuatorFault::SerialEncoderChannelADisconnectedError: return "SerialEncoderChannelADisconnectedError";
-    case ActuatorFault::SerialEncoderChannelBError: return "SerialEncoderChannelBError";
-    case ActuatorFault::SerialEncoderChannelBDisconnectedError: return "SerialEncoderChannelBDisconnectedError";
-  }
-  return "UnknownError";
-}
-
-std::string fault_description(std::int32_t fault_code)
+std::string error_description(std::int32_t error_code)
 {
   char hex_text[8];
-  std::snprintf(hex_text, sizeof(hex_text), "0x%04X", static_cast<unsigned>(fault_code) & 0xFFFFu);
-  return std::string(fault_name(static_cast<ActuatorFault>(fault_code))) + " " + hex_text;
+  std::snprintf(hex_text, sizeof(hex_text), "0x%04X", static_cast<unsigned>(error_code) & 0xFFFFu);
+  return std::string(to_string(static_cast<ActuatorErrorCode>(error_code))) + " (" + hex_text + ")";
 }
 
 std::string actuator_mask_text(std::int32_t mask)

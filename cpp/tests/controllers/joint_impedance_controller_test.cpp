@@ -1,11 +1,12 @@
-// 목적(Tier 1, HW 무관): joint 공간 impedance 제어기를 host 에서 회귀 점검한다.
-//   1) joint torque → actuator effort: Jacobian 전치와 효율, 2-rod 쌍, 긴 손가락 j3 는 d3 에만.
-//   2) joint impedance torque: stiffness 항, 현재 자세 관성에서 구한 damping 항.
-//   3) compute(): FK 각도·rpm 에서 frame 까지, clamp, NaN 자세, home 자세, 목표 필터·속도 제한,
-//      stiffness 램프, hard stop 여유.
-//   4) 마찰 보상: Coulomb + 점성을 impedance effort 를 직접 넣어 보고, compute() 가 더하는지 본다.
-// 기준값은 Gen2 kinematics 로 기준 자세(엄지 20/20/0/20°, 긴 손가락 0/20/20°)에서 구했다.
-// Gen2B 는 같은 torque 에 엄지 d1·d2 쌍의 effort 가 두 배이고 그 쌍의 hard stiffness 가 1/4 이다.
+// Purpose: the joint space impedance controller, on the host with no hardware
+//   1) Joint torque to actuator effort: the Jacobian transpose, the 2-rod pairs, long finger j3 on
+//      d3 only
+//   2) Joint impedance torque: the stiffness term and the damping term from the inertia at the pose
+//   3) compute(): from FK angles and rpm to the frame, the clamp, a NaN pose, the home pose, the
+//      target filter and velocity limit, the stiffness ramp and the hard stop margin
+// Expected values are from Gen2 kinematics at the reference pose (thumb 20/20/0/20 deg, long
+// fingers 0/20/20 deg)
+// For the same torque Gen2B doubles the effort of the thumb d1 d2 pair, whose hard stiffness is 1/4
 
 #include <array>
 #include <cmath>
@@ -36,14 +37,14 @@ constexpr double kCountPerRad = 1024.0 / (2.0 * 3.14159265358979323846);
 constexpr double kRatedMotorTorqueNm = 3.62e-3 * 0.4;
 constexpr long kPeriodNs = 2'000'000;  // 500 Hz
 
-using Config = ControllerConfig::JointImpedanceController;
+using Config = JointImpedanceConfig;
 using Active = std::array<double, kActiveJointCount>;
 
-// 숫자 기준값은 모두 Gen2 의 것이다.
+// Every expected number is Gen2's
 const ModelComposition& kGen2  = kGen2Composition;
 const ModelComposition& kGen2B = kGen2BComposition;
 
-// 엄지 q0..q3, 긴 손가락마다 q1..q3 (deg)
+// Thumb q0..q3, then q1..q3 of each long finger, in deg
 Active pose_deg(std::array<double, 4> thumb, std::array<double, 3> finger)
 {
   Active q{};
@@ -54,7 +55,7 @@ Active pose_deg(std::array<double, 4> thumb, std::array<double, 3> finger)
   return q;
 }
 
-// 기준 자세: GUI 가 n 상수를 읽던 자세.
+// Reference pose
 Active reference_pose() { return pose_deg({20, 20, 0, 20}, {0, 20, 20}); }
 
 struct Jacobians {
@@ -70,7 +71,7 @@ Jacobians jacobians_at(const ModelComposition& model, const Active& q)
   return j;
 }
 
-// joint 하나에만 torque 를 준다.
+// Torque on one joint only
 Active torque_on(std::size_t joint, double torque)
 {
   Active tau{};
@@ -78,7 +79,7 @@ Active torque_on(std::size_t joint, double torque)
   return tau;
 }
 
-// expected 에 없는 actuator 는 0 이어야 한다.
+// An actuator not in expected must be 0
 bool efforts_are(const std::array<double, kActuatorCount>& effort,
                  std::initializer_list<std::pair<std::size_t, double>> expected)
 {
@@ -93,7 +94,8 @@ bool efforts_are(const std::array<double, kActuatorCount>& effort,
   return true;
 }
 
-// ── Test 1: joint torque → actuator effort. s 는 엄지 d1·d2 쌍의 effort 배율(Gen2 1, Gen2B 2) ──
+// Test 1: joint torque to actuator effort, s the effort factor of the thumb d1 d2 pair
+// (Gen2 1, Gen2B 2)
 void test_joint_torque_to_effort(const ModelComposition& model, double s)
 {
   const Jacobians j = jacobians_at(model, reference_pose());
@@ -106,10 +108,10 @@ void test_joint_torque_to_effort(const ModelComposition& model, double s)
   check(efforts_are(effort(3, 5), {{3, 82.76}}), "thumb j3 1 deg at K 5");
   check(efforts_are(effort(4, 3.75), {{4, 77.52}, {5, -77.52}}), "index j1 is the differential mode");
   check(efforts_are(effort(5, 22.5), {{4, 186.75}, {5, 186.75}}), "index j2 is the common mode");
-  // d3 링크의 반작용(d1·d2 로 5.64 씩 상쇄하던 몫)은 보내지 않는다. j2 가 자기 강성으로 버틴다.
+  // No reaction share of the d3 link goes to d1 d2, j2 holds it with its own stiffness
   check(efforts_are(effort(6, 6.75), {{6, 151.90}}), "index j3 drives d3 only");
 
-  // 엄지 q2 20°: 두 rod 의 몫이 갈라져도 j1 torque 는 j1 에만 걸린다.
+  // Thumb q2 at 20 deg: the two rod shares split, and the j1 torque still lands on j1 only
   const Jacobians tilted = jacobians_at(model, pose_deg({20, 20, 20, 20}, {0, 20, 20}));
   const auto split = controllers::joint_torque_to_effort(model.actuator, torque_on(1, 90 * kDeg), tilted.joint_per_count);
   check(efforts_are(split, {{1, 308.99 * s}, {2, 373.60 * s}}), "thumb j1 at j2 20 deg splits 308.99 / 373.60 (x2 on Gen2B)");
@@ -123,7 +125,7 @@ void test_joint_torque_to_effort(const ModelComposition& model, double s)
   check(std::abs(back[2]) < 1e-6, "no torque leaks to j2");
 }
 
-// ── Test 2: joint impedance torque ──
+// Test 2: joint impedance torque
 void test_joint_impedance_torque()
 {
   const Active q = reference_pose();
@@ -134,7 +136,7 @@ void test_joint_impedance_torque()
   config.stiffness.fill(0.0);
   config.stiffness[0] = 1.0;
 
-  // 엄지 j0 stiffness 1 은 hard 27.4 N·m/rad.
+  // Thumb j0 stiffness 1 is the hard 27.4 N m/rad
   Active target = q;
   target[0] += 1.0 * kDeg;
   const Active still{};
@@ -149,8 +151,8 @@ void test_joint_impedance_torque()
                  0.239110) < 1e-6,
         "stiffness scales the hard stiffness linearly");
 
-  // q̇0 0.61698 rad/s 는 d0 6000 rpm. 관성 1018.4² × 3.3e-9 = 3.4224e-3 kg·m².
-  // 엄지 j0 의 감쇠비는 0.62 로 고정이라 D = 0.37972.
+  // q0 velocity 0.61698 rad/s is d0 at 6000 rpm, inertia 1018.4^2 x 3.3e-9 = 3.4224e-3 kg m^2
+  // Thumb j0 has a fixed damping ratio of 0.62, D = 0.37972
   Active moving{};
   moving[0] = 0.61698;
   const Active damped = controllers::joint_impedance_torque(hard, actuator,q, q, moving, config.stiffness, j.count_per_joint);
@@ -161,7 +163,7 @@ void test_joint_impedance_torque()
   check(controllers::joint_impedance_torque(hard, actuator,q, q, moving, soft.stiffness, j.count_per_joint)[0] == 0.0,
         "no stiffness, no damping");
 
-  // Gen2B 의 엄지 j1 hard 는 15 N·m/rad(Gen2 60 의 1/4), 1° 오차에 0.261799.
+  // Gen2B thumb j1 hard is 15 N m/rad (1/4 of Gen2's 60), 0.261799 for a 1 deg error
   Config thumb_j1{};
   thumb_j1.stiffness.fill(0.0);
   thumb_j1.stiffness[1] = 1.0;
@@ -175,8 +177,8 @@ void test_joint_impedance_torque()
                                                      j.count_per_joint)[1] - 1.047198) < 1e-6,
         "Gen2 thumb j1 stiffness 1 is 60 N m/rad");
 
-  // 긴 손가락 j3 의 hard 는 모터 쪽 강성 3.62e-5 N·m/rad 를 지킨다. middle j3(9) 는 (0, 20, 20) 에서
-  // J⁻¹ 536 이라 10.40 N·m/rad, (0, 80, 0) 에서는 J⁻¹ 744 가 상한 652 에서 멈춰 15.39 N·m/rad.
+  // Long finger j3 hard keeps the motor side stiffness 3.62e-5 N m/rad: middle j3 (9) has J^-1 536
+  // at (0, 20, 20), 10.40 N m/rad, and at (0, 80, 0) J^-1 744 stops at the cap 652, 15.39 N m/rad
   Config j3{};
   j3.stiffness.fill(0.0);
   j3.stiffness[9] = 1.0;
@@ -195,7 +197,7 @@ void test_joint_impedance_torque()
         "long finger j3 hard stiffness stops at the cap");
 }
 
-// count 를 actuator 에, 그 count 의 FK 를 joint 에 채운 상태. 실제 루프와 같은 경로다.
+// The count in the actuators and its FK in the joints, the same path as the real loop
 HandState state_from_counts(const std::array<int, kActuatorCount>& count)
 {
   HandState state{};
@@ -207,7 +209,7 @@ HandState state_from_counts(const std::array<int, kActuatorCount>& count)
   return state;
 }
 
-// 자세 q 의 IK count 로 만든 상태.
+// The state from the IK count of pose q
 HandState state_at(const Active& q)
 {
   std::array<int, kActuatorCount> count{};
@@ -215,7 +217,7 @@ HandState state_at(const Active& q)
   return state_from_counts(count);
 }
 
-// 21 개 FK 각도에서 passive q4 를 뺀 16 개.
+// The 16 of the 21 FK angles without the passive q4
 Active active_of(const HandState& state)
 {
   Active active{};
@@ -226,7 +228,7 @@ Active active_of(const HandState& state)
   return active;
 }
 
-// 엄지 j0 에만 stiffness 1(27.4 N·m/rad), 나머지 0, 마찰 없음. 목표 필터를 꺼서 한 주기에 법칙만 본다.
+// Stiffness 1 (27.4 N m/rad) on thumb j0 only, the rest 0, target filter off for the law alone
 Config thumb_j0_gains()
 {
   Config config{};
@@ -236,7 +238,7 @@ Config thumb_j0_gains()
   return config;
 }
 
-// 상태를 고정한 채 100 주기(목표가 250°/s 제한 아래 50° 까지 닿는 시간) 돌린 마지막 frame.
+// The last frame of 100 cycles on a fixed state, the time the target needs for 50 deg at 250 deg/s
 canfd::CommandFrames run_settled(const Active& target, const Config& config, const HandState& state, double max_effort)
 {
   controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
@@ -257,13 +259,13 @@ bool all_cst(const canfd::CommandFrames& frames)
   return true;
 }
 
-// ── Test 3: compute() ──
+// Test 3: compute()
 void test_compute()
 {
   const HandState state = state_at(reference_pose());
   const Active pose = active_of(state);
 
-  // a. 엄지 j0 1° 오차 → 324.30, int16 절단
+  // a. Thumb j0 1 deg error gives 324.30, truncated to int16
   Active target = pose;
   target[0] += 1.0 * kDeg;
   const auto stiff = run_settled(target, thumb_j0_gains(), state, 30000.0);
@@ -272,18 +274,18 @@ void test_compute()
   check(stiff.target_effort[0] >= 323 && stiff.target_effort[0] <= 325 && others_zero && all_cst(stiff),
         "compute: thumb j0 1 deg gives 323..325 on d0 only, CST");
 
-  // b. 오차 0, d0 6000 rpm, ζ 0.62 → −158.87
+  // b. Error 0, d0 at 6000 rpm, damping ratio 0.62 gives -158.87
   HandState moving = state;
   moving.actuators.velocity_rpm[0] = 6000;
   const auto damped = run_settled(pose, thumb_j0_gains(), moving, 30000.0);
   check(damped.target_effort[0] >= -160 && damped.target_effort[0] <= -158, "compute: damping from the drive rpm");
 
-  // c. 10° 오차는 max_effort 에서 잘린다
+  // c. A 10 deg error is cut at max_effort
   Active far = pose;
   far[0] += 10.0 * kDeg;
   check(run_settled(far, thumb_j0_gains(), state, 1000.0).target_effort[0] == 1000, "compute: clamped to max_effort");
 
-  // d. joint 가 NaN 이면 effort 0
+  // d. A NaN joint gives effort 0
   HandState unknown = state;
   unknown.joints.position_rad.fill(std::nan(""));
   const auto blind = run_settled(target, thumb_j0_gains(), unknown, 1000.0);
@@ -291,7 +293,7 @@ void test_compute()
   for (std::size_t i = 0; i < kActuatorCount; ++i) zero = zero && blind.target_effort[i] == 0;
   check(zero, "compute: a NaN pose sends zero effort");
 
-  // e. home 자세(count 0, joint 0), 엄지 j0 1° → 유한하고 max_effort 안
+  // e. Home pose (count 0, joint 0) and thumb j0 1 deg give a finite effort within max_effort
   HandState home{};
   Active home_target{};
   home_target[0] = 1.0 * kDeg;
@@ -300,7 +302,8 @@ void test_compute()
   for (std::size_t i = 0; i < kActuatorCount; ++i) bounded = bounded && std::abs(edge.target_effort[i]) <= 1000;
   check(bounded && edge.target_effort[0] > 0, "compute: the home pose gives a bounded effort toward the target");
 
-  // f. 목표 필터(기본 10 Hz)는 측정 자세에서 시작해, 첫 주기에는 거의 0 이고 1 s 뒤에는 1° 오차의 effort 다.
+  // f. The target filter (10 Hz default) starts at the measured pose, about 0 on the first cycle
+  //    and the 1 deg effort after 1 s
   {
     Config filtered = thumb_j0_gains();
     filtered.filter_enabled = true;
@@ -317,7 +320,8 @@ void test_compute()
           "compute: the target filter starts at the measured pose and settles on the target");
   }
 
-  // g. 목표는 250°/s 로만 움직인다: 1° 계단은 첫 주기에 0.5°(162.15), 두 번째 주기에 1°(324.30).
+  // g. The target moves at most 250 deg/s: a 1 deg step is 0.5 deg (162.15) on the first cycle
+  //    and 1 deg (324.30) on the second
   {
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
     JointImpedanceCommand command{};
@@ -332,7 +336,8 @@ void test_compute()
           "compute: the target moves at most 250 deg/s");
   }
 
-  // h. 새 stiffness 는 0.2 s 시정수로 다가간다: 1 → 0.5 로 바꾼 다음 주기는 0.995 → 322.7.
+  // h. A new stiffness is approached with a 0.2 s time constant: changed from 1 to 0.5, the next
+  //    cycle is at 0.995, 322.7
   {
     Config ramp = thumb_j0_gains();
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
@@ -347,11 +352,11 @@ void test_compute()
     check(frames.target_effort[0] >= 321 && frames.target_effort[0] <= 324, "compute: a new stiffness is approached, not jumped to");
   }
 
-  // 엄지 j0 2° 자세(d0 4197). i·j 는 d0 만 바꾼다.
+  // Thumb j0 at 2 deg (d0 4197), i and j change d0 only
   std::array<int, kActuatorCount> near_stop{};
   kGen2.solver.ik_joint_to_actuator(pose_deg({2, 20, 0, 20}, {0, 20, 20}), near_stop);
 
-  // i. −1° 목표는 d0 1000(0.486°)으로 올라간다.
+  // i. A -1 deg target is raised to d0 1000 (0.486 deg)
   {
     const HandState at_2deg = state_from_counts(near_stop);
     Active below = active_of(at_2deg);
@@ -365,7 +370,8 @@ void test_compute()
     check(std::abs(raised - direct) <= 1, "compute: a target below count 1000 is raised to it");
   }
 
-  // j. count 1000 아래에서 − 쪽 상한만 count 0 까지 0 으로 준다. d0 500, 30000 rpm → −500.
+  // j. Below count 1000 only the negative bound tapers to 0 at count 0, d0 500 at 30000 rpm
+  //    gives -500
   {
     auto at = [&](int d0, double rpm) {
       std::array<int, kActuatorCount> count = near_stop;

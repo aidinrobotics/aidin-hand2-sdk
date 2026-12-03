@@ -3,9 +3,9 @@
 
 // AIDIN Hand Gen2 SDK, who owns the hand and what a Hand handle actually is
 //
-// HandManager owns the resources; Hand is a handle that points at them. Copying a Hand does
-// not copy anything behind it, and destroy() invalidates every handle that pointed there —
-// this example calls a method on a stale handle to show what that looks like.
+// HandManager owns the resources; Hand is a handle that points at them. A Hand cannot be
+// copied, only moved, so each create() gives exactly one handle, and destroy() invalidates it.
+// This example calls a method on that stale handle to show what that looks like.
 //
 // Nothing moves: no run(), no home(), no set_command(). It does not even connect, because
 // ownership is decided before any CAN traffic.
@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <csignal>
 #include <string>
+#include <utility>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -52,16 +53,15 @@ int main(int argc, char** argv)
     // 2) The manager holds the HandCore. It is move-only, so there is exactly one owner.
     HandManager manager;
 
-    Hand hand = manager.create(config);
+    Hand created = manager.create(config);
     std::printf("[example] create() returned a handle, lifecycle = %s\n",
-                to_string(hand.get_diagnostics().lifecycle));
+                to_string(created.get_lifecycle()));
 
-    // 3) A copy is a second handle to the same HandCore. There is no second hand and no
-    //    second control loop — both names read the same state.
-    Hand copy = hand;
-    std::printf("[example] copied the handle, and both read lifecycle = %s / %s\n",
-                to_string(hand.get_diagnostics().lifecycle),
-                to_string(copy.get_diagnostics().lifecycle));
+    // 3) A Hand cannot be copied, so there is never a second handle to the same HandCore.
+    //    Moving hands the one handle to a new name, and the old name is not used again.
+    Hand hand = std::move(created);
+    std::printf("[example] moved the handle, and the new name reads lifecycle = %s\n",
+                to_string(hand.get_lifecycle()));
 
     // 4) destroy() releases the HandCore that this handle points at. If it were connected it
     //    would confirm the quick stop and close the link first, so a disconnect() beforehand
@@ -69,13 +69,12 @@ int main(int argc, char** argv)
     manager.destroy(hand);
     std::printf("\n[example] destroy() released the HandCore\n");
 
-    // 5) Both handles are stale now, the copy included. A method on either one throws instead
-    //    of touching freed resources.
+    // 5) The handle is stale now. A method on it throws instead of touching freed resources.
     try {
-      (void)copy.get_diagnostics();
-      std::printf("[example] the copy still answered, which the SDK is not supposed to allow\n");
+      (void)hand.get_lifecycle();
+      std::printf("[example] the handle still answered, which the SDK is not supposed to allow\n");
     } catch (const Exception& error) {
-      std::printf("[example] the copy is invalid too — %s: %s\n", to_string(error.kind()), error.what());
+      std::printf("[example] the handle is invalid now: %s\n", error.what());
     }
 
     // 6) destroy_all() is the same for everything the manager owns, and the destructor does
@@ -83,7 +82,7 @@ int main(int argc, char** argv)
     manager.destroy_all();
     std::printf("\n[example] destroy_all() on an empty manager is a no-op\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

@@ -154,7 +154,7 @@ int main(int argc, char** argv)
   } catch (const Exception& error) {
     // No hand attached is the ordinary case for this half, so it is reported and not treated
     // as a failure of the example.
-    std::printf("[example] no hand to compare against — %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("[example] no hand to compare against: %s\n", error.what());
     std::printf("[example] the conversion half above needed no connection\n");
   }
 

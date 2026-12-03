@@ -129,7 +129,7 @@ int main(int argc, char** argv)
     // 6) The value check. A NaN in the target is not clamped and does not throw: the command is
     //    dropped and the previous one keeps going out every cycle. The hand holds the clamped
     //    pose from step 4 rather than doing anything sudden.
-    const std::uint64_t before = hand.get_diagnostics().nan_command_count;
+    const std::uint64_t before = hand.get_diagnostics().rejected_command_count;
 
     JointPositionCommand broken;
     broken.target.fill(0.0);
@@ -138,9 +138,9 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
 
     const Diagnostics diagnostics = hand.get_diagnostics();
-    std::printf("[example] sent a NaN target: no exception, nan_command_count %llu -> %llu\n",
+    std::printf("[example] sent a NaN target: no exception, rejected_command_count %llu -> %llu\n",
                 static_cast<unsigned long long>(before),
-                static_cast<unsigned long long>(diagnostics.nan_command_count));
+                static_cast<unsigned long long>(diagnostics.rejected_command_count));
     std::printf("[example] the hand still holds the previous pose, active 5 at %+.3f rad\n",
                 hand.get_state().joints.position_rad[active_to_joint[5]]);
     std::printf("[example] so check a computed target for finiteness, or watch that counter\n\n");
@@ -153,8 +153,8 @@ int main(int argc, char** argv)
     hand.stop();
     std::printf("[example] done — of the three checks, only the state check throws\n");
   } catch (const Exception& error) {
-    // A WrongCallOrder here is the state check: not Running, or not homed.
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    // An E204 or E205 here is the state check: not Running, or not homed.
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

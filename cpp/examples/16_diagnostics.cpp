@@ -7,13 +7,13 @@
 // run(), no home(), no set_command(). Leave it running alongside another program, or on its
 // own, and it reports what the control and communication loop is doing.
 //
-// The live display refreshes twice a second and covers the four loop fields, the deadline miss
-// rate computed from their differences rather than from the totals, and any actuator fault.
-// The last section prints the diagnostic record the guide asks for — the whole set of values
-// worth keeping when something needs explaining afterwards.
+// The live display refreshes twice a second and covers the alert, the loop fields, the
+// deadline miss rate computed from their differences rather than from the totals, and any
+// actuator issue or error code. The last section prints the diagnostic record the guide asks
+// for — the whole set of values worth keeping when something needs explaining afterwards.
 //
 // Pull the CAN cable while it runs and the lifecycle turns to Faulted about 100 ms later, with
-// fault_code 404, at which point the cycle counter and the timestamp both stop advancing. That
+// error_code 403, at which point the cycle counter and the timestamp both stop advancing. That
 // pair stopping together is the signal; neither one alone tells you frames are still arriving.
 //
 // Run as: 16_diagnostics [right|left] [interface=can0] [hand_model=gen2|gen2b]
@@ -71,38 +71,41 @@ int main(int argc, char** argv)
       //    Calling again mid-line would mix two cycles into one row.
       const Diagnostics diagnostics = hand.get_diagnostics();
       const HandState   state       = hand.get_state();
+      const LoopHealth& loop        = diagnostics.loop_health;
 
       // 2) The miss rate over this interval. deadline_misses counts cycles whose processing ran
       //    past the 2 ms period, and what matters is the trend rather than any single spike.
-      const std::uint64_t delta_cycles = diagnostics.control_cycles - previous_cycles;
-      const std::uint64_t delta_misses = diagnostics.deadline_misses - previous_misses;
+      const std::uint64_t delta_cycles = loop.cycles - previous_cycles;
+      const std::uint64_t delta_misses = loop.deadline_misses - previous_misses;
       const double        miss_rate    = delta_cycles > 0
                                              ? static_cast<double>(delta_misses) / static_cast<double>(delta_cycles)
                                              : 0.0;
-      previous_cycles = diagnostics.control_cycles;
-      previous_misses = diagnostics.deadline_misses;
+      previous_cycles = loop.cycles;
+      previous_misses = loop.deadline_misses;
 
-      // 3) The loop's four fields, plus the timestamp that should be advancing with them.
-      //    fault_code is 0 until the lifecycle turns to Faulted.
-      std::printf("\r\033[K[example] %-12s fault %3u %-10s | cycles %10llu  miss %8llu (%.2f%% now)"
+      // 3) The alert, the loop fields, and the timestamp that should be advancing with them.
+      //    alert is the one value to show, computed by the SDK from the rest of Diagnostics.
+      //    error_code is 0 until the lifecycle turns to Faulted, and then names the cause.
+      std::printf("\r\033[K[example] %-12s alert %-5s error %3u %-10s | cycles %10llu  miss %8llu (%.2f%% now)"
                   "  period %5.3f ms  compute %5.3f ms  ts %s",
-                  to_string(diagnostics.lifecycle), static_cast<unsigned>(diagnostics.fault_code),
+                  to_string(diagnostics.lifecycle), to_string(diagnostics.alert),
+                  static_cast<unsigned>(diagnostics.error_code),
                   to_string(diagnostics.homing_state),
-                  static_cast<unsigned long long>(diagnostics.control_cycles),
-                  static_cast<unsigned long long>(diagnostics.deadline_misses),
-                  miss_rate * 100.0, diagnostics.last_period_ms, diagnostics.last_compute_ms,
+                  static_cast<unsigned long long>(loop.cycles),
+                  static_cast<unsigned long long>(loop.deadline_misses),
+                  miss_rate * 100.0, loop.period_ms, loop.compute_ms,
                   state.timestamp == 0 ? "unset" : "advancing");
       std::fflush(stdout);
 
-      // 4) A fault on any actuator, printed on its own line so it scrolls into the history
-      //    instead of being overwritten. The loop keeps trying to reset a faulted actuator,
-      //    and a faulted or disabled one is masked out of the command: its position setpoint
-      //    is replaced by the measured position and its effort setpoint becomes 0.
+      // 4) An issue or an error code on any actuator, printed on its own line so it scrolls into
+      //    the history instead of being overwritten. issue is what the SDK holds against the
+      //    actuator, and actuator_error_code is what the actuator reports about itself.
       for (std::size_t a = 0; a < kActuatorCount; ++a) {
-        const ActuatorFault fault = diagnostics.actuator_health.fault[a];
-        if (fault != ActuatorFault::None) {
-          std::printf("\n  [example] actuator %2zu: %s, enabled = %s\n", a, to_string(fault),
-                      diagnostics.actuator_health.enabled[a] ? "yes" : "no");
+        const ActuatorHealth& health = diagnostics.actuator_health[a];
+        if (health.issue != ActuatorIssue::None || health.actuator_error_code != ActuatorErrorCode::None) {
+          std::printf("\n  [example] actuator %2zu: issue %s, error code %s, enabled = %s\n", a,
+                      to_string(health.issue), to_string(health.actuator_error_code),
+                      health.enabled ? "yes" : "no");
         }
       }
 
@@ -123,26 +126,38 @@ int main(int argc, char** argv)
     std::printf("[example] diagnostic record\n");
     std::printf("  monotonic_ns     %lld\n", static_cast<long long>(monotonic_ns));
     std::printf("  state.timestamp  %lld\n", static_cast<long long>(state.timestamp));
+    std::printf("  alert            %s\n", to_string(diagnostics.alert));
     std::printf("  lifecycle        %s\n", to_string(diagnostics.lifecycle));
-    std::printf("  fault_code       %u\n", static_cast<unsigned>(diagnostics.fault_code));
+    std::printf("  error_code       %u\n", static_cast<unsigned>(diagnostics.error_code));
     std::printf("  homing_state     %s\n", to_string(diagnostics.homing_state));
-    std::printf("  nan_commands     %llu\n",
-                static_cast<unsigned long long>(diagnostics.nan_command_count));
-    std::printf("  control_cycles   %llu\n",
-                static_cast<unsigned long long>(diagnostics.control_cycles));
+    std::printf("  rejected_cmds    %llu\n",
+                static_cast<unsigned long long>(diagnostics.rejected_command_count));
+    std::printf("  cycles           %llu\n",
+                static_cast<unsigned long long>(diagnostics.loop_health.cycles));
     std::printf("  deadline_misses  %llu\n",
-                static_cast<unsigned long long>(diagnostics.deadline_misses));
-    std::printf("  last_period_ms   %.3f\n", diagnostics.last_period_ms);
-    std::printf("  last_compute_ms  %.3f\n", diagnostics.last_compute_ms);
+                static_cast<unsigned long long>(diagnostics.loop_health.deadline_misses));
+    std::printf("  period_ms        %.3f\n", diagnostics.loop_health.period_ms);
+    std::printf("  compute_ms       %.3f\n", diagnostics.loop_health.compute_ms);
 
-    // 6) The measurements, per actuator, with the joint angle beside them for the first 16.
-    std::printf("  actuators        idx  position_cnt  velocity_rpm   current_mA  en fault\n");
+    // The ms between frames of each CAN frame, a mean over the last second. 0 is a frame that
+    // never arrived and -1 one that stopped for 100 ms, so neither is a fast link.
+    const LinkHealth& link = diagnostics.link_health;
+    std::printf("  link_health ms   position %.2f  velocity %.2f  current %.2f  status_word %.2f\n",
+                link.position, link.velocity, link.current, link.status_word);
+    std::printf("                   thumb %.2f  index %.2f  middle %.2f  ring %.2f  baby %.2f\n",
+                link.thumb, link.index, link.middle, link.ring, link.baby);
+    std::printf("                   palm1_upper %.2f  palm1_lower %.2f  palm2 %.2f\n",
+                link.palm1_upper, link.palm1_lower, link.palm2);
+
+    // 6) The measurements, per actuator, with the actuator's health beside them.
+    std::printf("  actuators        idx  position_cnt  velocity_rpm   current_mA  en issue / error code\n");
     for (std::size_t a = 0; a < kActuatorCount; ++a) {
-      std::printf("                   %3zu  %12d  %12d  %11d  %2s %s\n", a,
+      const ActuatorHealth& health = diagnostics.actuator_health[a];
+      std::printf("                   %3zu  %12d  %12d  %11d  %2s %s / %s\n", a,
                   state.actuators.position_count[a], state.actuators.velocity_rpm[a],
                   state.actuators.current_mA[a],
-                  diagnostics.actuator_health.enabled[a] ? "y" : "n",
-                  to_string(diagnostics.actuator_health.fault[a]));
+                  health.enabled ? "y" : "n",
+                  to_string(health.issue), to_string(health.actuator_error_code));
     }
 
     // 7) Joint positions, all 21 of them.
@@ -153,39 +168,50 @@ int main(int argc, char** argv)
     }
     std::printf("\n");
 
-    // 8) The command echo. An output type of None has to be recorded as its own case: writing
+    // 8) The command echo. A setpoint mode of None has to be recorded as its own case: writing
     //    it down as 0 makes "outside a control session" and "commanded zero torque" the same
     //    entry, and they are not the same thing at all.
-    std::printf("  selected_source  %s\n", to_string(state.commanded.selected_source));
-    switch (state.commanded.controller_output_type) {
-      case OutputType::None:
-        std::printf("  controller_output None, no setpoint, which is not a setpoint of 0\n");
+    std::printf("  source           %s\n", to_string(state.commanded.source));
+    switch (state.commanded.setpoint_mode) {
+      case SetpointMode::None:
+        std::printf("  setpoint         None, no setpoint, which is not a setpoint of 0\n");
         break;
-      case OutputType::ActuatorPosition:
-        std::printf("  controller_output ActuatorPosition, a0 %.0f cnt\n", state.commanded.controller_output[0]);
+      case SetpointMode::ActuatorPosition:
+        std::printf("  setpoint         ActuatorPosition, a0 %.0f cnt\n", state.commanded.setpoint[0]);
         break;
-      case OutputType::ActuatorEffort:
-        std::printf("  controller_output ActuatorEffort, a0 %.1f\n", state.commanded.controller_output[0]);
+      case SetpointMode::ActuatorEffort:
+        std::printf("  setpoint         ActuatorEffort, a0 %.1f\n", state.commanded.setpoint[0]);
         break;
     }
 
     // 9) The settings in force, read back from the hand rather than from what the application
     //    remembers setting. Nothing here has set them, so these are the defaults.
-    const ControllerConfig controller_config = hand.get_controller_config();
-    const ControllerConfig::JointPositionController& position = controller_config.joint_position_controller;
-    const ControllerConfig::JointImpedanceController& impedance = controller_config.joint_impedance_controller;
+    const JointPositionConfig  position  = hand.get_joint_position_config();
+    const JointImpedanceConfig impedance = hand.get_joint_impedance_config();
     std::printf("  max_effort       a0 %.0f\n", hand.get_max_effort()[0]);
     std::printf("  joint_position   filter %s, cutoff %.1f Hz, deadband %.6f rad\n",
                 position.filter_enabled ? "on" : "off", position.cutoff_freq, position.deadband);
     std::printf("  joint_impedance  filter %s, cutoff %.1f Hz, stiffness j0 %.2f\n",
                 impedance.filter_enabled ? "on" : "off", impedance.cutoff_freq, impedance.stiffness[0]);
 
-    // 10) disabled_actuators belongs in the record too: an actuator on that list reports no
-    //     fault because it is not reported on at all, which reads exactly like a healthy one.
+    // 10) The config the hand was created with belongs in the record too. disabled_actuators
+    //     most of all: an actuator on that list reports nothing because it is not reported on
+    //     at all, which reads exactly like a healthy one.
+    std::printf("  connection_mode  %s\n", to_string(config.connection_mode));
+    std::printf("  safety_policy    hand %s, tactile %s\n",
+                to_string(config.hand_safety_policy), to_string(config.tactile_safety_policy));
     std::printf("  disabled_actuators none\n");
+
+    // 11) What the hand reported about itself on connect(). A field the hand does not report
+    //     stays empty, so an empty one is recorded as such rather than as a value.
+    const HandInfo info = hand.get_hand_info();
+    std::printf("  serial_number    %s\n", info.serial_number.empty() ? "(not reported)" : info.serial_number.c_str());
+    std::printf("  firmware_version %s\n",
+                info.firmware_version.empty() ? "(not reported)" : info.firmware_version.c_str());
+    std::printf("  hand_model       %s\n", info.hand_model ? to_string(*info.hand_model) : "(not reported)");
     std::printf("\n[example] done\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

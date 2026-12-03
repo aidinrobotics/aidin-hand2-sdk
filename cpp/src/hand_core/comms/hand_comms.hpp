@@ -15,6 +15,12 @@
 namespace aidin_hand2
 {
 
+// What write() puts in the control word
+//   Control     the enable ladder, or the homing sequence while it runs
+//   QuickStop   0x02 to every actuator, cancelling a running homing
+//   ClearError  the ladder's fault reset to a faulted actuator, Shutdown to the rest
+enum class TransmitMode { Control, QuickStop, ClearError };
+
 // Owns the Transport that moves frames and the Protocol that gives them meaning
 // It activates the communication, while HandCore owns the typed commands and the loop
 class HandComms {
@@ -46,6 +52,12 @@ class HandComms {
   // Actuators in config_.disabled_actuators, each counted once
   [[nodiscard]] std::size_t disabled_actuator_count() const noexcept;
 
+  // config_.disabled_actuators as a per-actuator mask, fixed after construction
+  [[nodiscard]] const std::array<bool, kActuatorCount>& disabled_actuators() const noexcept
+  {
+    return actuator_disabled_;
+  }
+
   // -------------------------------- RT path ---------------------------------
 
   // Called every cycle, so these return false instead of a Status: building a message allocates
@@ -55,12 +67,12 @@ class HandComms {
   [[nodiscard]] bool start_homing();
 
   // Drains RX, decodes it and fills the observation, false while not active
-  [[nodiscard]] bool read(HandState& hand_state, ActuatorHealth& actuator_health);
+  [[nodiscard]] bool read(HandState& hand_state, ActuatorStatus& actuator_status);
 
-  // The control word comes from the internal state machine
-  // quick_stop forces 0x02, which stops the drives themselves and cancels a running homing
+  // The control word comes from the internal state machine in the given mode
   // False while not active or when a frame was not sent, with last_transmit_errno() telling why
-  [[nodiscard]] bool write(const canfd::CommandFrames& command_frames, bool quick_stop = false);
+  [[nodiscard]] bool write(const canfd::CommandFrames& command_frames,
+                           TransmitMode mode = TransmitMode::Control);
 
   // Whether every enabled actuator reached quick stop, which is what stop() waits on
   [[nodiscard]] bool quick_stop_attained() const noexcept;

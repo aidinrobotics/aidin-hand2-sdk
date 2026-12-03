@@ -1,6 +1,6 @@
-// 목적: 로깅 배선 smoke — public 함수 실기능 + 파일 sink(debug까지) + callback sink + 포맷 +
-//   to_string(ErrorKind). 콘솔은 캡처가 번거로워 파일 sink 로 검증한다 (파일은 debug 까지
-//   항상 기록이 규약).
+// Purpose: logging wiring smoke, the public functions, the file sink, the callback sink and the
+//   line format
+// Method: the formatted line is read from the file sink, which always keeps Debug
 
 #include <cstdio>
 #include <fstream>
@@ -10,7 +10,6 @@
 #include <vector>
 
 #include <aidin_hand2/logging/logging.hpp>
-#include <aidin_hand2/types/error.hpp>
 
 #include "logging/log.hpp"
 
@@ -30,11 +29,7 @@ void check(bool ok, const char* what)
 
 int main()
 {
-  // to_string(ErrorKind)
-  check(std::string(to_string(ErrorKind::InterfaceUnavailable)) == "InterfaceUnavailable", "to_string InterfaceUnavailable");
-  check(std::string(to_string(ErrorKind::None)) == "None", "to_string None");
-
-  // 파일 sink 활성 후 각 채널 기록 → flush → 내용 확인.
+  // Each channel written to the file sink, flushed and read back
   const char* log_path = "logging_test_output.log";
   std::remove(log_path);
   set_log_to_file(log_path);
@@ -56,7 +51,7 @@ int main()
 
   std::remove(log_path);
 
-  // callback sink — (레벨, 포맷 없는 본문) 수신, debug 까지 전달, 교체·해제.
+  // The callback takes the level and the body without the pattern, from Debug up
   std::vector<std::pair<LogLevel, std::string>> received;
   set_log_callback([&received](LogLevel level, const std::string& message) {
     received.emplace_back(level, message);
@@ -70,7 +65,7 @@ int main()
         "callback body without the formatter pattern");
   check(received.size() == 2 && received[1].first == LogLevel::Warn, "callback warn level");
 
-  // 재호출 = 교체 — 이전 callback 으로는 더 이상 안 간다.
+  // A second call replaces the callback, and the old one gets nothing more
   std::vector<std::pair<LogLevel, std::string>> replaced;
   set_log_callback([&replaced](LogLevel level, const std::string& message) {
     replaced.emplace_back(level, message);
@@ -79,7 +74,7 @@ int main()
   check(received.size() == 2, "old callback detached after replace");
   check(replaced.size() == 1 && replaced[0].second == "[left] after replace", "new callback attached");
 
-  // nullptr = 해제.
+  // nullptr clears it
   set_log_callback(nullptr);
   log_info(HandSide::Left, "after unset");
   check(replaced.size() == 1, "callback detached after nullptr");

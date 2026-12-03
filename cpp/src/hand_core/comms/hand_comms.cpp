@@ -191,6 +191,8 @@ bool HandComms::quick_stop_attained() const noexcept
     if (actuator_disabled_[actuator_index]) continue;
     // Never seen operating, so it was never enabled and cannot hold torque
     if (!quick_stop_seen_high_[actuator_index]) continue;
+    // A faulted drive holds no torque, and its bit5 is undefined
+    if (rx_frames_.status_word[actuator_index] & status_word::kFault) continue;
     // bit5 is active low, so 1 means the quick stop has not happened yet
     if (rx_frames_.status_word[actuator_index] & status_word::kQuickStopActive) return false;
   }
@@ -203,7 +205,7 @@ bool HandComms::drives_enabled() const noexcept
                                      actuator_disabled_);
 }
 
-bool HandComms::read(HandState& hand_state, ActuatorHealth& actuator_health)
+bool HandComms::read(HandState& hand_state, ActuatorStatus& actuator_status)
 {
   if (!is_active()) {
     return false;
@@ -232,17 +234,17 @@ bool HandComms::read(HandState& hand_state, ActuatorHealth& actuator_health)
     if (rx_frames_.status_word[actuator_index] & status_word::kQuickStopActive) quick_stop_seen_high_[actuator_index] = true;
   }
   protocol_.frames_to_hand_state(rx_frames_, hand_state);
-  protocol_.frames_to_actuator_health(rx_frames_, actuator_health);
+  protocol_.frames_to_actuator_status(rx_frames_, actuator_status);
   // A disabled actuator is never enabled, so its status word must not reach the logs
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
     if (!actuator_disabled_[actuator_index]) continue;
-    actuator_health.fault[actuator_index]   = ActuatorFault::None;
-    actuator_health.enabled[actuator_index] = false;
+    actuator_status.error_code[actuator_index] = ActuatorErrorCode::None;
+    actuator_status.enabled[actuator_index]    = false;
   }
   return true;
 }
 
-bool HandComms::write(const canfd::CommandFrames& command_frames, bool quick_stop)
+bool HandComms::write(const canfd::CommandFrames& command_frames, TransmitMode mode)
 {
   if (!is_active()) {
     return false;
@@ -251,7 +253,7 @@ bool HandComms::write(const canfd::CommandFrames& command_frames, bool quick_sto
   // Quick stop wins over everything, cancelling a running homing without resuming it
   ControlWordMode control_word_mode = ControlWordMode::Enable;
   canfd::CommandFrames outgoing_frames = command_frames;
-  if (quick_stop) {
+  if (mode == TransmitMode::QuickStop) {
     homing_.cancel();
     control_word_mode = ControlWordMode::QuickStop;
   } else if (homing_.is_active()) {
@@ -260,9 +262,15 @@ bool HandComms::write(const canfd::CommandFrames& command_frames, bool quick_sto
 
   // Only the control word is added here, and a disabled actuator is held at Shutdown so its
   // drive never powers up and never reports a Hall error
+  // ClearError runs the ladder only where the fault bit is set, so no healthy drive is enabled
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
-    const ControlWordMode actuator_mode =
-        actuator_disabled_[actuator_index] ? ControlWordMode::Shutdown : control_word_mode;
+    ControlWordMode actuator_mode = control_word_mode;
+    if (mode == TransmitMode::ClearError) {
+      actuator_mode = (rx_frames_.status_word[actuator_index] & status_word::kFault)
+                          ? ControlWordMode::Enable
+                          : ControlWordMode::Shutdown;
+    }
+    if (actuator_disabled_[actuator_index]) actuator_mode = ControlWordMode::Shutdown;
     const std::uint16_t control_word = compute_control_word(
         actuator_mode, rx_frames_.status_word[actuator_index], last_control_word_[actuator_index]);
     outgoing_frames.control_word[actuator_index] = control_word;

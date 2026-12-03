@@ -10,6 +10,8 @@
 #include <aidin_hand2/types/description.hpp>
 #include <aidin_hand2/types/state.hpp>
 
+#include "types/actuator_status.hpp"
+
 // This hand's CAN rules: it gives meaning to the frames transport moved, and builds the ones to send
 //   RX: canfd_frame --decode--> StateFrames --frames_to_hand_state--> HandState
 //   TX: command --(command_to_frames)--> CommandFrames --encode--> TxFrames --> bus
@@ -127,8 +129,8 @@ class Protocol {
   // Signal to observation
   void frames_to_hand_state(const StateFrames& frames, HandState& state) const;
 
-  // Signal to per-actuator enable and fault
-  void frames_to_actuator_health(const StateFrames& frames, ActuatorHealth& health) const;
+  // Signal to per-actuator enable and error code
+  void frames_to_actuator_status(const StateFrames& frames, ActuatorStatus& status) const;
 
  private:
   // Cached, so decode and encode do not rebuild them every cycle

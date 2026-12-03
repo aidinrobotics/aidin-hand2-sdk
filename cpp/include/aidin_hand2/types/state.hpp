@@ -14,14 +14,14 @@ namespace aidin_hand2
 
 // -------------------------------- Lifecycle ---------------------------------
 
-// Connected observes without torque, Running is under control
-// Stopped comes from stop(), Faulted from a fault the SDK caught
+// Connected observes with nothing sent and no torque, Running is under control
+// stop() returns to Connected once the actuators confirm the quick stop
+// Faulted is a stop the SDK made on an error, left through clear_fault() or disconnect()
 enum class HandLifecycle {
-  Disconnected,
-  Connected,
-  Running,
-  Stopped,
-  Faulted,
+  Disconnected = 0,
+  Connected    = 1,
+  Running      = 2,
+  Faulted      = 3,
 };
 
 // HandLifecycle name for logs
@@ -31,10 +31,9 @@ enum class HandLifecycle {
     case HandLifecycle::Disconnected: return "Disconnected";
     case HandLifecycle::Connected: return "Connected";
     case HandLifecycle::Running: return "Running";
-    case HandLifecycle::Stopped: return "Stopped";
     case HandLifecycle::Faulted: return "Faulted";
   }
-  return "Disconnected";
+  return "Unknown";
 }
 
 // ---------------------------------- Homing ----------------------------------
@@ -55,60 +54,6 @@ enum class HomingState {
     case HomingState::InProgress: return "InProgress";
     case HomingState::Failed: return "Failed";
   }
-  return "NotRun";
-}
-
-// ------------------------------ Actuator fault ------------------------------
-
-// Actuator error code, object 0x603F
-enum class ActuatorFault : std::uint16_t {
-  None = 0x0000,
-  OverCurrentError = 0x2310,
-  OverVoltageError = 0x3210,
-  UnderVoltageError = 0x3220,
-  OverTemperatureError = 0x4210,
-  CurrentDetectionError = 0x5210,
-  SpeedError = 0x7310,
-  CommunicationError = 0x7500,
-  FollowingError = 0x8611,
-  HallSensorError = 0xFF01,
-  OverLoadError = 0xFF02,
-  PositiveLimitSwitchError = 0xFF03,
-  NegativeLimitSwitchError = 0xFF04,
-  EmergencySwitchError = 0xFF05,
-  Sto1Error = 0xFF06,
-  Sto2Error = 0xFF07,
-  SerialEncoderChannelAError = 0xFF24,
-  SerialEncoderChannelADisconnectedError = 0xFF25,
-  SerialEncoderChannelBError = 0xFF26,
-  SerialEncoderChannelBDisconnectedError = 0xFF27,
-};
-
-// ActuatorFault name for logs
-[[nodiscard]] constexpr const char* to_string(ActuatorFault fault) noexcept
-{
-  switch (fault) {
-    case ActuatorFault::None: return "";
-    case ActuatorFault::OverCurrentError: return "OverCurrentError";
-    case ActuatorFault::OverVoltageError: return "OverVoltageError";
-    case ActuatorFault::UnderVoltageError: return "UnderVoltageError";
-    case ActuatorFault::OverTemperatureError: return "OverTemperatureError";
-    case ActuatorFault::CurrentDetectionError: return "CurrentDetectionError";
-    case ActuatorFault::SpeedError: return "SpeedError";
-    case ActuatorFault::CommunicationError: return "CommunicationError";
-    case ActuatorFault::FollowingError: return "FollowingError";
-    case ActuatorFault::HallSensorError: return "HallSensorError";
-    case ActuatorFault::OverLoadError: return "OverLoadError";
-    case ActuatorFault::PositiveLimitSwitchError: return "PositiveLimitSwitchError";
-    case ActuatorFault::NegativeLimitSwitchError: return "NegativeLimitSwitchError";
-    case ActuatorFault::EmergencySwitchError: return "EmergencySwitchError";
-    case ActuatorFault::Sto1Error: return "Sto1Error";
-    case ActuatorFault::Sto2Error: return "Sto2Error";
-    case ActuatorFault::SerialEncoderChannelAError: return "SerialEncoderChannelAError";
-    case ActuatorFault::SerialEncoderChannelADisconnectedError: return "SerialEncoderChannelADisconnectedError";
-    case ActuatorFault::SerialEncoderChannelBError: return "SerialEncoderChannelBError";
-    case ActuatorFault::SerialEncoderChannelBDisconnectedError: return "SerialEncoderChannelBDisconnectedError";
-  }
   return "Unknown";
 }
 
@@ -119,12 +64,6 @@ struct ActuatorState {
   std::array<std::int32_t, kActuatorCount> position_count{};
   std::array<std::int32_t, kActuatorCount> velocity_rpm{};
   std::array<std::int16_t, kActuatorCount> current_mA{};
-};
-
-// Straight from the actuator statusword and error code, exposed through Diagnostics
-struct ActuatorHealth {
-  std::array<bool, kActuatorCount> enabled{};
-  std::array<ActuatorFault, kActuatorCount> fault{};
 };
 
 // Joint angles, velocities and estimated torques from the actuator readings
@@ -145,28 +84,28 @@ struct TactileState {
 
 // ------------------------------- Command echo -------------------------------
 
-// The setpoint kind sent to the hand, fixed values, a new type takes the next number
-enum class OutputType {
+// The setpoint kind sent to each actuator, fixed values, a new kind takes the next number
+enum class SetpointMode {
   None             = 0,
   ActuatorPosition = 1,
   ActuatorEffort   = 2,
 };
 
-// OutputType name for logs
-[[nodiscard]] constexpr const char* to_string(OutputType type) noexcept
+// SetpointMode name for logs
+[[nodiscard]] constexpr const char* to_string(SetpointMode mode) noexcept
 {
-  switch (type) {
-    case OutputType::None: return "None";
-    case OutputType::ActuatorPosition: return "ActuatorPosition";
-    case OutputType::ActuatorEffort: return "ActuatorEffort";
+  switch (mode) {
+    case SetpointMode::None: return "None";
+    case SetpointMode::ActuatorPosition: return "ActuatorPosition";
+    case SetpointMode::ActuatorEffort: return "ActuatorEffort";
   }
-  return "None";
+  return "Unknown";
 }
 
 // What controlled the hand this cycle, fixed values
 //   None      nothing sent, the lifecycle is Connected or Faulted
 //   Command   the received command
-//   Internal  the SDK itself: quick stop, homing, or the idle held until homing succeeds
+//   Internal  the SDK itself: quick stop, homing, the hold after run(), or the idle before homing
 enum class CommandSource {
   None     = 0,
   Command  = 1,
@@ -181,21 +120,21 @@ enum class CommandSource {
     case CommandSource::Command: return "Command";
     case CommandSource::Internal: return "Internal";
   }
-  return "None";
+  return "Unknown";
 }
 
 // One array holds the 16 active joints or the 16 actuators
 static_assert(kActiveJointCount == kActuatorCount);
 
-// controller_input is the command's target, NaN for Idle
-// controller_output is the setpoint sent, encoder count or 0.1% of rated current
-// Both are NaN unless selected_source is Command
+// target is what the command asked for, NaN for Idle
+// setpoint is what each actuator was sent, encoder count or 0.1% of rated current
+// Both are NaN unless source is Command
 struct CommandedState {
-  CommandMode controller_input_mode{CommandMode::Idle};
-  std::array<double, kActuatorCount> controller_input{};
-  OutputType controller_output_type{OutputType::None};
-  std::array<double, kActuatorCount> controller_output{};
-  CommandSource selected_source{CommandSource::None};
+  CommandMode command_mode{CommandMode::Idle};
+  std::array<double, kActuatorCount> target{};
+  SetpointMode setpoint_mode{SetpointMode::None};
+  std::array<double, kActuatorCount> setpoint{};
+  CommandSource source{CommandSource::None};
 };
 
 // -------------------------------- Hand state --------------------------------

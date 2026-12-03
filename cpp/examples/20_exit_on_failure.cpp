@@ -79,7 +79,7 @@ int main(int argc, char** argv)
     // Ctrl-C is not a failure, so the exit code stays 0; the run simply ended early
     if (g_shutdown.load()) std::printf("[example] interrupted, leaving through the destructor\n");
   } catch (const Exception& error) {
-    std::printf("[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("[example] failed: %s\n", error.what());
     exit_code = 1;
   }
 

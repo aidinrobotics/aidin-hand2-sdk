@@ -83,7 +83,7 @@ int main(int argc, char** argv)
       for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
         const HandState state = hand.get_state();
         std::printf("\r\033[K  [example] asked %+7.1f  ->  setpoint %+7.1f  |  %8d cnt  %+7d rpm  %+7d mA",
-                    effort, state.commanded.controller_output[kActuator],
+                    effort, state.commanded.setpoint[kActuator],
                     state.actuators.position_count[kActuator],
                     state.actuators.velocity_rpm[kActuator],
                     state.actuators.current_mA[kActuator]);
@@ -102,7 +102,7 @@ int main(int argc, char** argv)
 
     const HandState capped = hand.get_state();
     std::printf("[example] asked for 1500 under a cap of %.0f, setpoint %+.1f\n",
-                hand.get_max_effort()[kActuator], capped.commanded.controller_output[kActuator]);
+                hand.get_max_effort()[kActuator], capped.commanded.setpoint[kActuator]);
 
     // 5) Raise the cap and nothing else. The command has not been resent, so this is the cap
     //    alone deciding what the same stored command produces.
@@ -111,7 +111,7 @@ int main(int argc, char** argv)
 
     const HandState raised = hand.get_state();
     std::printf("[example] same command, cap raised to %.0f, setpoint %+.1f\n\n",
-                hand.get_max_effort()[kActuator], raised.commanded.controller_output[kActuator]);
+                hand.get_max_effort()[kActuator], raised.commanded.setpoint[kActuator]);
 
     // 6) Release before finishing. Idle is the same zero effort as filling the array with 0,
     //    and it says so more plainly.
@@ -125,7 +125,7 @@ int main(int argc, char** argv)
     hand.stop();
     std::printf("[example] done — the cap bounds the command, and the command carries the sign\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

@@ -134,7 +134,7 @@ int main(int argc, char** argv)
     }
     std::printf("\n[example] done — call set_tactile_bias() again whenever nothing is in contact\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

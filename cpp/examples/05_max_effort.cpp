@@ -120,14 +120,14 @@ int main(int argc, char** argv)
     }
     std::printf("\n");
 
-    // 7) The cap does not survive a destroy, but it does survive a reconnect: connect()
-    //    reissues the staged config, so a recovered hand comes back with this cap in place
-    //    rather than with the default 1000.
+    // 7) The cap does not survive a destroy, but it does survive a new link: connect() and
+    //    clear_fault() from Faulted reissue the staged config, so a hand connected again or
+    //    recovered comes back with this cap in place rather than with the default 1000.
     hand.set_command(Idle{});
     hand.stop();
-    std::printf("[example] done — the cap is reissued by connect(), so a reconnect() keeps it\n");
+    std::printf("[example] done, the cap is reissued whenever the link opens, so connect() and clear_fault() keep it\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

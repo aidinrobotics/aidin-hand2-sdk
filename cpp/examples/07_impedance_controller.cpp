@@ -86,8 +86,8 @@ int main(int argc, char** argv)
     for (const double stiffness : {0.2, 0.5, 1.0}) {
       if (g_shutdown.load()) break;
 
-      ControllerConfig controller;  // constructed fresh, so the other 15 stay at the default
-      controller.joint_impedance_controller.stiffness[kJoint] = stiffness;
+      JointImpedanceConfig controller;  // constructed fresh, so the other 15 stay at the default
+      controller.stiffness[kJoint] = stiffness;
       hand.set_controller_config(controller);
 
       // Resending the command is not required — the config change lands on the next cycle by
@@ -99,14 +99,13 @@ int main(int argc, char** argv)
         const HandState state = hand.get_state();
 
         // 4) An impedance command produces an actuator effort setpoint, where a position command
-        //    produces an actuator position one. controller_output_type is how the difference
-        //    shows up.
-        const bool effort = state.commanded.controller_output_type == OutputType::ActuatorEffort;
+        //    produces an actuator position one. setpoint_mode is how the difference shows up.
+        const bool effort = state.commanded.setpoint_mode == SetpointMode::ActuatorEffort;
 
         std::printf("\r\033[K  [example] pos %7d cnt  vel %7d rpm  ->  effort %7.1f  |  measured %6d mA",
                     state.actuators.position_count[kActuator],
                     state.actuators.velocity_rpm[kActuator],
-                    effort ? state.commanded.controller_output[kActuator] : 0.0,
+                    effort ? state.commanded.setpoint[kActuator] : 0.0,
                     state.actuators.current_mA[kActuator]);
         std::fflush(stdout);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -120,9 +119,9 @@ int main(int argc, char** argv)
     std::printf("[example] Idle — effort 0 with the actuators still enabled\n");
     for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
-      const bool effort = state.commanded.controller_output_type == OutputType::ActuatorEffort;
+      const bool effort = state.commanded.setpoint_mode == SetpointMode::ActuatorEffort;
       std::printf("\r\033[K  [example] effort %7.1f  |  measured %6d mA",
-                  effort ? state.commanded.controller_output[kActuator] : 0.0,
+                  effort ? state.commanded.setpoint[kActuator] : 0.0,
                   state.actuators.current_mA[kActuator]);
       std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -133,9 +132,9 @@ int main(int argc, char** argv)
     //    two columns above cannot be subtracted from one another. Rated is 400 mA, which makes
     //    1000 the whole of it, but the loop between them is the drive's rather than the SDK's.
     hand.stop();
-    std::printf("[example] done — gains are per actuator, so joint index and gain index are not the same\n");
+    std::printf("[example] done, stiffness is per joint, so its index is the joint index and not the actuator index\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

@@ -21,7 +21,7 @@ class JointPositionController
   JointPositionController(long period_nanoseconds, const kinematics::Solver& solver);
 
   void compute(const JointPositionCommand& command,
-               const ControllerConfig::JointPositionController& config, const HandState& state,
+               const JointPositionConfig& config, const HandState& state,
                canfd::CommandFrames& frames);
 
   // Next entry starts from the measured pose

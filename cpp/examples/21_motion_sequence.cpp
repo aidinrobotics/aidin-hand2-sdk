@@ -454,10 +454,10 @@ int main(int argc, char** argv)
 
     hand.set_max_effort(1000.0);
 
-    ControllerConfig controller;
-    controller.joint_position_controller.filter_enabled = true;
-    controller.joint_position_controller.cutoff_freq    = 5.0;
-    controller.joint_position_controller.deadband       = 0.0;
+    JointPositionConfig controller;
+    controller.filter_enabled = true;
+    controller.cutoff_freq    = 5.0;
+    controller.deadband       = 0.0;
     hand.set_controller_config(controller);
 
     hand.run();
@@ -495,7 +495,7 @@ int main(int argc, char** argv)
     hand.set_command(Idle{});
     hand.stop();
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     exit_code = 1;
   }
 

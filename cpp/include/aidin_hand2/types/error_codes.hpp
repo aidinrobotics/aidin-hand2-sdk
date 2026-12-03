@@ -5,37 +5,48 @@
 
 #include <cstdint>
 
-// One number per cause, the value Exception::code(), Diagnostics::fault_code and the log line carry
-// The hundreds digit is the ErrorKind. Within a kind the numbers follow the order the SDK checks
-// along create, connect, run, home, command and config, stop, disconnect, reconnect and destroy,
-// with the realtime events after the calls. Features left out of the documentation come last
-// A number is never changed or reused, and a new cause takes the next free number of its kind
+// One number per cause, the value Exception::code(), Diagnostics::error_code and the log line carry
+// The hundreds digit is where to look for the cause
+//   1 the arguments, 2 the call order, 3 the PC's CAN setup, 4 the link, 5 the actuators,
+//   6 the SDK control loop, 9 unexpected
+// Within a digit the numbers follow the order a hand is used along create, connect, run, home,
+// command and config, stop, disconnect, clear_fault and destroy, with the realtime events last
+// A number is never changed or reused, and a new cause takes the next free number of its digit
 
 namespace aidin_hand2::error_code
 {
 
-// ------------------------- E1xx InvalidArgument --------------------------
+// ------------------------------ E1xx Arguments ------------------------------
 
 constexpr std::uint16_t kInterfaceNameEmpty          = 101;
 constexpr std::uint16_t kHandSideInvalid             = 102;
 constexpr std::uint16_t kHandModelInvalid            = 103;
 
-constexpr std::uint16_t kMaxEffortInvalid            = 104;
-constexpr std::uint16_t kPositionControllerInvalid   = 105;
-constexpr std::uint16_t kImpedanceStiffnessInvalid   = 106;
-constexpr std::uint16_t kImpedanceCutoffInvalid      = 107;
+// run() or home() with ConnectionMode::TactileOnly, which controls no actuator
+constexpr std::uint16_t kTactileOnly                 = 104;
 
-// -------------------------- E2xx WrongCallOrder --------------------------
+constexpr std::uint16_t kMaxEffortInvalid            = 105;
+constexpr std::uint16_t kJointPositionConfigInvalid  = 106;
+constexpr std::uint16_t kImpedanceStiffnessInvalid   = 107;
+constexpr std::uint16_t kImpedanceCutoffInvalid      = 108;
+
+// ----------------------------- E2xx Call order ------------------------------
 
 constexpr std::uint16_t kAlreadyConnected            = 201;
 constexpr std::uint16_t kNotConnected                = 202;
-constexpr std::uint16_t kHomingInterrupted           = 203;
+
+// run() or home() ended by stop() or disconnect() from another thread
+constexpr std::uint16_t kInterrupted                 = 203;
+
 constexpr std::uint16_t kNotRunning                  = 204;
 constexpr std::uint16_t kNotHomed                    = 205;
-constexpr std::uint16_t kNotFaulted                  = 206;
+
+// clear_fault() while Running
+constexpr std::uint16_t kHandRunning                 = 206;
+
 constexpr std::uint16_t kHandDestroyed               = 207;
 
-// ----------------------- E3xx InterfaceUnavailable -----------------------
+// ------------------------------ E3xx CAN setup ------------------------------
 
 constexpr std::uint16_t kInterfaceNotFound           = 301;
 constexpr std::uint16_t kSocketPermissionDenied      = 302;
@@ -49,36 +60,38 @@ constexpr std::uint16_t kOtherMaster                 = 307;
 constexpr std::uint16_t kAutoNoInterface             = 308;
 constexpr std::uint16_t kAutoNoHand                  = 309;
 
-// ------------------------ E4xx CommunicationLost -------------------------
+// -------------------------------- E4xx Link ---------------------------------
 
 constexpr std::uint16_t kNoFirstFrame                = 401;
-constexpr std::uint16_t kLinkFailed                  = 402;
-constexpr std::uint16_t kQuickStopUnconfirmed        = 403;
-constexpr std::uint16_t kReceiveLost                 = 404;
-constexpr std::uint16_t kTransmitFailed              = 405;
-constexpr std::uint16_t kAutoReconnectTimeout        = 406;
+constexpr std::uint16_t kQuickStopUnconfirmed        = 402;
+constexpr std::uint16_t kReceiveLost                 = 403;
+constexpr std::uint16_t kTransmitFailed              = 404;
 
-// -------------------------- E5xx HardwareFault ---------------------------
+// ------------------------------ E5xx Actuators ------------------------------
 
-constexpr std::uint16_t kEnableTimeout               = 501;
-constexpr std::uint16_t kHomingFailed                = 502;
-constexpr std::uint16_t kQuickStopTimeout            = 503;
-constexpr std::uint16_t kActuatorFault               = 504;
+constexpr std::uint16_t kNoResponse                  = 501;
 
-// --------------------------- E6xx HandFaulted ----------------------------
+// run() or home() while an actuator reports an error the policy does not clear
+constexpr std::uint16_t kErrorReported               = 502;
 
-// Every call refused in Faulted, whatever put the hand there
-constexpr std::uint16_t kHandFaulted                 = 601;
+constexpr std::uint16_t kEnableTimeout               = 503;
+constexpr std::uint16_t kHomingFailed                = 504;
+constexpr std::uint16_t kQuickStopTimeout            = 505;
+constexpr std::uint16_t kErrorClearFailed            = 506;
 
-// ------------------------- E7xx ControlLoopFault -------------------------
+// Actuator errors or enable losses while running reached the safety policy limit
+constexpr std::uint16_t kErrorLimitReached           = 507;
 
-constexpr std::uint16_t kThreadStartFailed           = 701;
-constexpr std::uint16_t kControlLoopTerminated       = 702;
-constexpr std::uint16_t kEventLoggingTerminated      = 703;
+// --------------------------- E6xx SDK control loop --------------------------
 
-// ------------------------- E9xx UnexpectedError -------------------------
+constexpr std::uint16_t kThreadStartFailed           = 601;
+constexpr std::uint16_t kControlLoopTerminated       = 602;
+
+// ------------------------------ E9xx Unexpected -----------------------------
 
 constexpr std::uint16_t kUnexpectedException         = 901;
-constexpr std::uint16_t kInternalState               = 902;
+
+// A condition inside the SDK that should always hold did not, which is an SDK bug
+constexpr std::uint16_t kInternalError               = 902;
 
 }  // namespace aidin_hand2::error_code

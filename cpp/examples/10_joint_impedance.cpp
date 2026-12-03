@@ -7,7 +7,7 @@
 // in rad. The command type is what picks the controller, and the controller decides what
 // reaches the drives — a position for one, an effort for the other.
 //
-// So this example sends one target both ways and prints the controller output each time. The
+// So this example sends one target both ways and prints the setpoint each time. The
 // variant that comes back is the difference, and it is the whole difference: the target
 // arrays are identical.
 //
@@ -91,8 +91,8 @@ int main(int argc, char** argv)
     for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
       std::printf("\r\033[K  [example] output %-16s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
-                  to_string(state.commanded.controller_output_type), kActuator,
-                  state.commanded.controller_output[kActuator],
+                  to_string(state.commanded.setpoint_mode), kActuator,
+                  state.commanded.setpoint[kActuator],
                   kActive, state.joints.position_rad[kJoint],
                   state.actuators.current_mA[kActuator]);
       std::fflush(stdout);
@@ -110,8 +110,8 @@ int main(int argc, char** argv)
     // 3) Gains before the command. The stiffness is a level 0..1 of each joint's hard stiffness
     //    and the damping follows it — set here explicitly so this pass does not depend on
     //    whatever ran before it.
-    ControllerConfig controller;
-    controller.joint_impedance_controller.stiffness.fill(0.5);
+    JointImpedanceConfig controller;
+    controller.stiffness.fill(0.5);
     hand.set_controller_config(controller);
 
     // 4) The same 16 numbers, assigned to the other struct. Nothing else changed.
@@ -124,8 +124,8 @@ int main(int argc, char** argv)
     for (int i = 0; i < 30 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
       std::printf("\r\033[K  [example] output %-16s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
-                  to_string(state.commanded.controller_output_type), kActuator,
-                  state.commanded.controller_output[kActuator],
+                  to_string(state.commanded.setpoint_mode), kActuator,
+                  state.commanded.setpoint[kActuator],
                   kActive, state.joints.position_rad[kJoint],
                   state.actuators.current_mA[kActuator]);
       std::fflush(stdout);
@@ -144,7 +144,7 @@ int main(int argc, char** argv)
     hand.stop();
     std::printf("[example] done — the command struct picks the controller, not a mode setting\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

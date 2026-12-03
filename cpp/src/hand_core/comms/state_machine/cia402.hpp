@@ -34,7 +34,7 @@ constexpr std::uint16_t kHomingError    = 1u << 13;
 constexpr std::uint16_t kStateBits            = 0x6F;  // bit 0,1,2,3,5,6
 constexpr std::uint16_t kOperationEnabledBits = 0x27;  // bit 0,1,2,5 (3,6 = 0)
 
-// The one Operation Enabled test: ActuatorHealth::enabled and the run() enable wait share it
+// The one Operation Enabled test: ActuatorStatus::enabled and the run() enable wait share it
 inline bool is_operation_enabled(std::uint16_t status)
 {
   return (status & kStateBits) == kOperationEnabledBits;

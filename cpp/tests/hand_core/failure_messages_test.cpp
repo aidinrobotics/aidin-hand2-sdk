@@ -1,9 +1,11 @@
 // The messages HandCore returns for each failure, and the error code that goes with them
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 #include <aidin_hand2/hand/hand_manager.hpp>
 #include <aidin_hand2/logging/logging.hpp>
@@ -16,15 +18,41 @@ using namespace aidin_hand2;
 
 namespace aidin_hand2::test
 {
-// Reaches the lifecycle, the link liveness, the stop cause and the private waits, a friend in hand_core.hpp
+// Reaches the lifecycle, the fault cause, the pending stop and the private waits, a friend in
+// hand_core.hpp
 struct HandCoreTestPeer {
   static void set_lifecycle(HandCore& core, HandLifecycle requested, HandLifecycle observed)
   {
     core.requested_lifecycle_.store(requested);
     core.lifecycle_.store(observed);
   }
-  static void set_link(HandCore& core, bool alive) { core.check_communication_.store(alive); }
-  static void set_stop_cause(HandCore& core, const StopCause& cause) { core.last_stop_cause_ = cause; }
+  // 0 = no cause recorded
+  static void set_fault_cause(HandCore& core, std::uint16_t code) { core.fault_cause_ = {code, 0, 0}; }
+  // Running with a command staged and no stop pending
+  static void running(HandCore& core)
+  {
+    set_fault_cause(core, 0);
+    core.stop_pending_.store(false);
+    {
+      std::lock_guard<std::mutex> lock(core.staging_mutex_);
+      core.staging_command_.controller = ActuatorEffortCommand{};
+    }
+    set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
+  }
+  // Stands in for the RT loop: faults the hand with code once the call under test has reset the
+  // command and is waiting on its stop
+  static std::thread fault_unconfirmed_stop(HandCore& core, std::uint16_t code)
+  {
+    return std::thread([&core, code] {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+      while (core.command_mode() != CommandMode::Idle || !core.stop_pending_.load()) {
+        if (std::chrono::steady_clock::now() > deadline) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      core.fault_cause_ = {code, 0, 0};
+      core.lifecycle_.store(HandLifecycle::Faulted);
+    });
+  }
   static Status enable_control(HandCore& core) { return core.enable_control(); }
   static Status wait_first_frame(HandCore& core) { return core.wait_first_frame("connect hand"); }
   // What destroy() raises first, so a call from another thread meets a destroy in progress
@@ -66,19 +94,24 @@ HandConfig config_without_auto_home()
   return config;
 }
 
-// A link that is not alive refuses run(), home() and set_tactile_bias() with one message
-void test_link_not_alive()
+// A Faulted hand refuses run(), home() and set_tactile_bias() with the cause's number and words
+void test_faulted_refuses()
 {
   HandCore core(config_without_auto_home());
-  Peer::set_lifecycle(core, HandLifecycle::Connected, HandLifecycle::Connected);
-  Peer::set_link(core, false);
+  Peer::set_lifecycle(core, HandLifecycle::Connected, HandLifecycle::Faulted);
+  Peer::set_fault_cause(core, error_code::kReceiveLost);
 
-  check_status(core.run(), 402, "cannot run hand: CAN communication failed",
-               "run() without a live link");
-  check_status(core.home(), 402, "cannot home hand: CAN communication failed",
-               "home() without a live link");
-  check_status(core.set_tactile_bias(), 402,
-               "cannot set tactile bias: CAN communication failed", "set_tactile_bias() without a live link");
+  check_status(core.run(), 403, "cannot run hand: hand faulted (communication lost)",
+               "run() on a hand faulted by a lost link");
+  check_status(core.home(), 403, "cannot home hand: hand faulted (communication lost)",
+               "home() on a hand faulted by a lost link");
+  check_status(core.set_tactile_bias(), 403,
+               "cannot set tactile bias: hand faulted (communication lost)",
+               "set_tactile_bias() on a hand faulted by a lost link");
+
+  // A Faulted with no cause recorded is an SDK bug, E902
+  Peer::set_fault_cause(core, 0);
+  check_status(core.run(), 902, "cannot run hand: hand faulted", "run() on a hand faulted with no cause");
   Peer::disconnected(core);
 }
 
@@ -87,49 +120,52 @@ void test_fault_during_enable()
 {
   HandCore core(config_without_auto_home());
   Peer::set_lifecycle(core, HandLifecycle::Connected, HandLifecycle::Faulted);
-  Peer::set_link(core, true);
-  Peer::set_stop_cause(core, StopCause{RealtimeEventKind::ControlLoopFailure, 7, 0});
-  check_status(Peer::enable_control(core), 601,
-               "cannot run hand: hand faulted (E702 control loop terminated)",
+  Peer::set_fault_cause(core, error_code::kControlLoopTerminated);
+  check_status(Peer::enable_control(core), 602,
+               "cannot run hand: hand faulted (control loop terminated)",
                "loop failure during the enable wait");
 
   Peer::set_lifecycle(core, HandLifecycle::Connected, HandLifecycle::Faulted);
-  Peer::set_link(core, true);
-  Peer::set_stop_cause(core, StopCause{RealtimeEventKind::TransmitFailure, 9, 0});
-  check_status(Peer::enable_control(core), 601,
-               "cannot run hand: hand faulted (E405 CAN TX failed)",
+  Peer::set_fault_cause(core, error_code::kTransmitFailed);
+  check_status(Peer::enable_control(core), 404,
+               "cannot run hand: hand faulted (CAN TX failed)",
                "TX failure during the enable wait");
   Peer::disconnected(core);
 }
 
-// Each case waits out the 500 ms stop budget, since no loop is there to confirm the stop
+// An unconfirmed stop faults the hand with E402 (link failing) or E505, a helper thread stands in
+// for the RT loop that does it
 void test_stop_not_confirmed()
 {
   HandCore core(config_without_auto_home());
+  const auto stop_with = [&core](std::uint16_t code) {
+    Peer::running(core);
+    std::thread rt = Peer::fault_unconfirmed_stop(core, code);
+    const Status status = core.stop();
+    rt.join();
+    return status;
+  };
+  const auto disconnect_with = [&core](std::uint16_t code) {
+    Peer::running(core);
+    std::thread rt = Peer::fault_unconfirmed_stop(core, code);
+    const Status status = core.disconnect();
+    rt.join();
+    return status;
+  };
 
-  Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
-  Peer::set_link(core, false);
-  check_status(core.stop(), 403,
+  check_status(stop_with(error_code::kQuickStopUnconfirmed), 402,
                "cannot stop hand: quick stop not confirmed (CAN communication failed)",
                "stop() without a live link");
-
-  Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
-  Peer::set_link(core, true);
-  check_status(core.stop(), 503,
-               "cannot stop hand: actuators did not reach quick stop within 500 ms",
+  check_status(stop_with(error_code::kQuickStopTimeout), 505,
+               "cannot stop hand: actuators did not reach quick stop within 1000 ms",
                "stop() with a live link");
-
-  Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
-  Peer::set_link(core, false);
-  check_status(core.disconnect(), 403,
+  check_status(disconnect_with(error_code::kQuickStopUnconfirmed), 402,
                "cannot disconnect hand: quick stop not confirmed (CAN communication failed)",
                "disconnect() without a live link");
-
-  Peer::set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
-  Peer::set_link(core, true);
-  check_status(core.disconnect(), 503,
-               "cannot disconnect hand: actuators did not reach quick stop within 500 ms",
+  check_status(disconnect_with(error_code::kQuickStopTimeout), 505,
+               "cannot disconnect hand: actuators did not reach quick stop within 1000 ms",
                "disconnect() with a live link");
+  check(core.lifecycle() == HandLifecycle::Disconnected, "disconnect() closes after an unconfirmed stop");
   Peer::disconnected(core);
 }
 
@@ -152,7 +188,6 @@ void test_destroyed_handle()
     check(false, "connect() on a destroyed hand throws");
   } catch (const Exception& error) {
     check(error.code() == 207, "destroyed hand is E207");
-    check(error.kind() == ErrorKind::WrongCallOrder, "destroyed hand is WrongCallOrder");
     check(std::string(error.what()) == "[left] [E207] cannot use hand: hand is destroyed", "destroyed hand message");
   }
 }
@@ -198,8 +233,10 @@ void test_destroy_in_progress()
 
   check_status(core.set_max_effort(std::array<double, kActuatorCount>{}), 207,
                "cannot use hand: hand is destroyed", "set_max_effort() during destroy");
-  check_status(core.set_controller_config(ControllerConfig{}), 207,
-               "cannot use hand: hand is destroyed", "set_controller_config() during destroy");
+  check_status(core.set_controller_config(JointPositionConfig{}), 207,
+               "cannot use hand: hand is destroyed", "set_controller_config(JointPositionConfig) during destroy");
+  check_status(core.set_controller_config(JointImpedanceConfig{}), 207,
+               "cannot use hand: hand is destroyed", "set_controller_config(JointImpedanceConfig) during destroy");
   check_status(core.run(), 207, "cannot use hand: hand is destroyed", "run() during destroy");
   try {
     (void)core.diagnostics();
@@ -238,7 +275,7 @@ void test_log_lines()
 
 int main()
 {
-  test_link_not_alive();
+  test_faulted_refuses();
   test_fault_during_enable();
   test_stop_not_confirmed();
   test_no_first_frame();

@@ -78,9 +78,9 @@ int main(int argc, char** argv)
       std::printf("\r\033[K[example] left %s cycles %llu  |  right %s cycles %llu"
                   "  |  thumb a0 %d / %d cnt",
                   to_string(left_diagnostics.lifecycle),
-                  static_cast<unsigned long long>(left_diagnostics.control_cycles),
+                  static_cast<unsigned long long>(left_diagnostics.loop_health.cycles),
                   to_string(right_diagnostics.lifecycle),
-                  static_cast<unsigned long long>(right_diagnostics.control_cycles),
+                  static_cast<unsigned long long>(right_diagnostics.loop_health.cycles),
                   left_state.actuators.position_count[0],
                   right_state.actuators.position_count[0]);
       std::fflush(stdout);
@@ -98,7 +98,7 @@ int main(int argc, char** argv)
     std::printf("[example] destroy_all() released both hands\n");
   } catch (const Exception& error) {
     // The message names the interface that failed, which is what tells the two apart here.
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

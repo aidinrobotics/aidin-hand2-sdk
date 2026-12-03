@@ -10,7 +10,7 @@ namespace aidin_hand2::controllers
 namespace
 {
 
-using Config = ControllerConfig::JointImpedanceController;
+using Config = JointImpedanceConfig;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -225,7 +225,7 @@ std::array<double, kActiveJointCount> JointImpedanceController::filtered_target(
 }
 
 void JointImpedanceController::compute(const JointImpedanceCommand& command,
-                                       const ControllerConfig::JointImpedanceController& config,
+                                       const JointImpedanceConfig& config,
                                        const HandState& state,
                                        const std::array<double, kActuatorCount>& max_effort,
                                        canfd::CommandFrames& frames)

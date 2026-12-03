@@ -15,6 +15,56 @@
 namespace aidin_hand2
 {
 
+// ------------------------------ Connection mode -----------------------------
+
+// The frames the SDK uses, hand being the actuator side
+// They decide when connect() succeeds, when the link is lost and what alert reads
+enum class ConnectionMode {
+  HandAndTactile = 0,
+
+  // Tactile frames are ignored, for a hand without tactile sensors or with them off
+  HandOnly = 1,
+
+  // No actuator is controlled, run() and home() are refused with E104
+  TactileOnly = 2,
+};
+
+// ConnectionMode name for launch arguments and settings
+[[nodiscard]] constexpr const char* to_string(ConnectionMode mode) noexcept
+{
+  switch (mode) {
+    case ConnectionMode::HandAndTactile: return "hand_and_tactile";
+    case ConnectionMode::HandOnly: return "hand_only";
+    case ConnectionMode::TactileOnly: return "tactile_only";
+  }
+  return "unknown";
+}
+
+// ------------------------------- Safety policy ------------------------------
+
+// How strictly the SDK treats actuator errors and lost tactile frames
+//   LooseSafe   clears every actuator error and never stops, for development and hardware checks
+//   Safe        clears only UnderVoltage at run() and home(), stops at the 3rd error of a run
+//   StrictSafe  clears none at run() and home(), stops at the 3rd error, UnderVoltage counted
+// An enable lost while running counts as an error
+// For tactile, Safe and StrictSafe stop on lost tactile frames and LooseSafe warns
+enum class SafetyPolicy {
+  LooseSafe  = 0,
+  Safe       = 1,
+  StrictSafe = 2,
+};
+
+// SafetyPolicy name for launch arguments and settings
+[[nodiscard]] constexpr const char* to_string(SafetyPolicy policy) noexcept
+{
+  switch (policy) {
+    case SafetyPolicy::LooseSafe: return "loose_safe";
+    case SafetyPolicy::Safe: return "safe";
+    case SafetyPolicy::StrictSafe: return "strict_safe";
+  }
+  return "unknown";
+}
+
 // ------------------------------- Hand config --------------------------------
 
 struct HandConfig {
@@ -45,43 +95,40 @@ struct HandConfig {
 
   // -1 = unset
   int rt_cpu_affinity{-1};
-  bool auto_reconnect{false};
 
-  // 0 = no limit
-  int auto_reconnect_timeout_ms{0};
-  bool auto_reconnect_home{false};
   std::vector<int> disabled_actuators{};
+
+  ConnectionMode connection_mode{ConnectionMode::HandAndTactile};
+  SafetyPolicy   hand_safety_policy{SafetyPolicy::Safe};
+  SafetyPolicy   tactile_safety_policy{SafetyPolicy::Safe};
 };
 
 // ---------------------------- Controller config -----------------------------
 
-// Runtime settable with set_controller_config()
-struct ControllerConfig {
-  struct JointPositionController {
-    bool filter_enabled{true};
+// Runtime settable with set_controller_config(), each in effect from the next cycle on
 
-    // Hz
-    double cutoff_freq{10.0};
+struct JointPositionConfig {
+  bool filter_enabled{true};
 
-    // rad
-    double deadband{0.000873};
-  };
-  struct JointImpedanceController {
-    // Per active joint, in the order of JointImpedanceCommand::target
-    // 0..1, 1 = the joint's hard stiffness
-    std::array<double, kActiveJointCount> stiffness{
-        0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8,
-        0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8};
+  // Hz
+  double cutoff_freq{10.0};
 
-    // Target low-pass, the joint position controller's without the deadband
-    bool filter_enabled{true};
+  // rad
+  double deadband{0.000873};
+};
 
-    // Hz
-    double cutoff_freq{10.0};
-  };
+struct JointImpedanceConfig {
+  // Per active joint, in the order of JointImpedanceCommand::target
+  // 0..1, 1 = the joint's hard stiffness
+  std::array<double, kActiveJointCount> stiffness{
+      0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8,
+      0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8};
 
-  JointPositionController  joint_position_controller{};
-  JointImpedanceController joint_impedance_controller{};
+  // Target low-pass, the joint position controller's without the deadband
+  bool filter_enabled{true};
+
+  // Hz
+  double cutoff_freq{10.0};
 };
 
 }  // namespace aidin_hand2

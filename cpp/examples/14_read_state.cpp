@@ -47,10 +47,10 @@ int main(int argc, char** argv)
     return 1;
   }
 
-  // The index finger, named once per index space. commanded.controller_input is indexed by
-  // active joint, joints is indexed by joint, and actuators and controller_output are indexed
-  // by actuator. The first two differ because each finger's passive joint takes the last slot
-  // of its group, so active 5 is joint 6; the third is a separate space altogether.
+  // The index finger, named once per index space. commanded.target is indexed by active joint,
+  // joints is indexed by joint, and actuators and commanded.setpoint are indexed by actuator.
+  // The first two differ because each finger's passive joint takes the last slot of its group,
+  // so active 5 is joint 6; the third is a separate space altogether.
   constexpr std::size_t kActive   = 5;
   constexpr std::size_t kJoint    = 6;
   constexpr std::size_t kActuator = 5;
@@ -76,12 +76,12 @@ int main(int argc, char** argv)
     const HandState observing = hand.get_state();
     std::printf("[example] connected: timestamp %lld ns since the epoch\n", static_cast<long long>(observing.timestamp));
 
-    // 3) The command echo is empty in this state. Outside a control session
-    //    controller_output_type is None and controller_output is NaN: not a setpoint of zeros,
-    //    but no setpoint. The type is what separates the two cases.
-    std::printf("[example] controller_output_type = %s, selected_source = %s\n\n",
-                to_string(observing.commanded.controller_output_type),
-                to_string(observing.commanded.selected_source));
+    // 3) The command echo is empty in this state. Outside a control session setpoint_mode is
+    //    None and setpoint is NaN: not a setpoint of zeros, but no setpoint. The mode is what
+    //    separates the two cases.
+    std::printf("[example] setpoint_mode = %s, source = %s\n\n",
+                to_string(observing.commanded.setpoint_mode),
+                to_string(observing.commanded.source));
 
     hand.set_max_effort(600.0);
     hand.run();
@@ -109,25 +109,25 @@ int main(int argc, char** argv)
     const HandState settled = hand.get_state();
 
     // 5) The command echo, now that a command is running. The fields are the stages of one
-    //    cycle: what was asked for, what came out of the controller, and which path actually
-    //    reached the motors. The mode and the type say what unit each array is in.
-    std::printf("[example] controller_input: %s, active %zu target %+.4f rad\n",
-                to_string(settled.commanded.controller_input_mode), kActive,
-                settled.commanded.controller_input[kActive]);
-    if (settled.commanded.controller_output_type == OutputType::ActuatorPosition) {
+    //    cycle: what was asked for, what was sent to each actuator, and which path actually
+    //    reached the motors. command_mode and setpoint_mode say what unit each array is in.
+    std::printf("[example] target: %s, active %zu target %+.4f rad\n",
+                to_string(settled.commanded.command_mode), kActive,
+                settled.commanded.target[kActive]);
+    if (settled.commanded.setpoint_mode == SetpointMode::ActuatorPosition) {
       // Compare like against like: this setpoint is in counts, so its partner is
       // actuators.position_count, and subtracting the rad target from it would mean nothing.
-      const double target = settled.commanded.controller_output[kActuator];
-      std::printf("[example] controller_output: actuator %zu target %8.0f cnt, measured %8d cnt, error %+.0f\n",
-                  kActuator, target, settled.actuators.position_count[kActuator],
-                  target - settled.actuators.position_count[kActuator]);
+      const double setpoint = settled.commanded.setpoint[kActuator];
+      std::printf("[example] setpoint: actuator %zu %8.0f cnt, measured %8d cnt, error %+.0f\n",
+                  kActuator, setpoint, settled.actuators.position_count[kActuator],
+                  setpoint - settled.actuators.position_count[kActuator]);
     }
-    std::printf("[example] selected_source = %s\n\n", to_string(settled.commanded.selected_source));
+    std::printf("[example] source = %s\n\n", to_string(settled.commanded.source));
 
-    // 6) controller_output holds a setpoint only when selected_source is Command. Homing, the
-    //    quick stop and the idle held before homing are Internal and leave it NaN with the type
-    //    None.
-    std::printf("[example] controller_output holds a setpoint only while selected_source is Command\n\n");
+    // 6) setpoint holds a value only when source is Command. Homing, the quick stop, the hold
+    //    after run() and the idle before homing are Internal and leave it NaN with
+    //    setpoint_mode None.
+    std::printf("[example] setpoint holds a value only while source is Command\n\n");
 
     // 7) The two reads are separate. Each returns the latest of its own buffer, so a cycle can
     //    land between them: read each once, then work from those two copies rather than
@@ -136,9 +136,9 @@ int main(int argc, char** argv)
     const Diagnostics    diagnostics = hand.get_diagnostics();
     const std::chrono::steady_clock::time_point read_at = std::chrono::steady_clock::now();
 
-    std::printf("[example] one read of each: %llu cycles, last period %.3f ms, timestamp %lld\n",
-                static_cast<unsigned long long>(diagnostics.control_cycles),
-                diagnostics.last_period_ms, static_cast<long long>(state.timestamp));
+    std::printf("[example] one read of each: %llu cycles, mean period %.3f ms, timestamp %lld\n",
+                static_cast<unsigned long long>(diagnostics.loop_health.cycles),
+                diagnostics.loop_health.period_ms, static_cast<long long>(state.timestamp));
 
     // 8) timestamp is CLOCK_REALTIME, for lining up with a recording. How stale a snapshot is
     //    is the application's to track, with its own monotonic clock, as here: nothing in
@@ -153,7 +153,7 @@ int main(int argc, char** argv)
     hand.stop();
     std::printf("[example] done — the snapshot is a copy, so it stays put while the loop moves on\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

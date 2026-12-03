@@ -5,6 +5,7 @@
 #include <variant>
 
 #include <aidin_hand2/types/command.hpp>
+#include <aidin_hand2/types/config.hpp>
 #include <aidin_hand2/types/description.hpp>
 
 namespace aidin_hand2
@@ -32,6 +33,12 @@ inline CommandMode to_command_mode(const ControllerCommand& command)
 struct HandCommand {
   ControllerCommand controller{Idle{}};
   std::array<double, kActuatorCount> max_effort_pct{};
+};
+
+// One RT buffer slot, so both controller configs reach the loop together
+struct ControllerConfig {
+  JointPositionConfig  joint_position{};
+  JointImpedanceConfig joint_impedance{};
 };
 
 }  // namespace aidin_hand2

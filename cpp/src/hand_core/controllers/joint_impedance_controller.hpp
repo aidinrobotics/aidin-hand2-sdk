@@ -42,7 +42,7 @@ class JointImpedanceController
 
   // Fills mode_of_operation and target_effort in frames
   void compute(const JointImpedanceCommand& command,
-               const ControllerConfig::JointImpedanceController& config, const HandState& state,
+               const JointImpedanceConfig& config, const HandState& state,
                const std::array<double, kActuatorCount>& max_effort, canfd::CommandFrames& frames);
 
   // Next entry starts the target from the measured pose and the stiffness at its setting
@@ -52,7 +52,7 @@ class JointImpedanceController
   // rad, the command target through the low-pass, the velocity limit and the hard stop margin
   std::array<double, kActiveJointCount> filtered_target(
       const std::array<double, kActiveJointCount>& command_target,
-      const ControllerConfig::JointImpedanceController& config,
+      const JointImpedanceConfig& config,
       const std::array<double, kActiveJointCount>& measured);
 
   const kinematics::Solver& solver_;

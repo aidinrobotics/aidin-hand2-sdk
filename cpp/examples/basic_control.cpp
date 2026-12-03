@@ -75,13 +75,13 @@ int main(int argc, char** argv)
 
     // 5) Read the diagnostics, stop the motion, then end the session
     const Diagnostics diag = hand.get_diagnostics();
-    unsigned faulted = 0;
-    for (std::size_t i = 0; i < kActuatorCount; ++i)
-      if (diag.actuator_health.fault[i] != ActuatorFault::None) ++faulted;
-    std::printf("[example] diagnostics: lifecycle=%s faulted=%u cycles=%llu misses=%llu period=%.3fms\n",
-                to_string(diag.lifecycle), faulted,
-                static_cast<unsigned long long>(diag.control_cycles),
-                static_cast<unsigned long long>(diag.deadline_misses), diag.last_period_ms);
+    unsigned actuator_errors = 0;
+    for (const ActuatorHealth& health : diag.actuator_health)
+      if (health.actuator_error_code != ActuatorErrorCode::None) ++actuator_errors;
+    std::printf("[example] diagnostics: alert=%s lifecycle=%s actuator_errors=%u cycles=%llu misses=%llu period=%.3fms\n",
+                to_string(diag.alert), to_string(diag.lifecycle), actuator_errors,
+                static_cast<unsigned long long>(diag.loop_health.cycles),
+                static_cast<unsigned long long>(diag.loop_health.deadline_misses), diag.loop_health.period_ms);
 
     // hand.run() turns control back on
     hand.stop();
@@ -90,7 +90,7 @@ int main(int argc, char** argv)
 
     return 0;
   } catch (const Exception& error) {
-    std::printf("[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("[example] failed: %s\n", error.what());
     flush_log();
     return 1;
   }

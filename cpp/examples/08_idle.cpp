@@ -8,9 +8,9 @@
 // That is what separates it from stop(), which takes the torque away altogether, and the two
 // are printed one after the other here so the difference is a number rather than a claim.
 //
-// Idle is also where the SDK lands on its own. A command only lives while the lifecycle is
-// Running, and the last part of this example walks the two paths back into Running to print
-// which command each one starts from.
+// Idle is also where the SDK puts the stored command when the hand leaves Running. A command
+// only lives while the lifecycle is Running, and the last part of this example walks the two
+// paths back into Running to print which command each one starts from.
 //
 // Run as: 08_idle [right|left] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand. home() drives every finger into its hard stop. Push a finger around
@@ -61,7 +61,7 @@ int main(int argc, char** argv)
       hand.set_command(Idle{});
       std::printf("[example] Idle was accepted in Connected, which the SDK is not supposed to allow\n");
     } catch (const Exception& error) {
-      std::printf("[example] in Connected — %s: %s\n\n", to_string(error.kind()), error.what());
+      std::printf("[example] in Connected: %s\n\n", error.what());
     }
 
     // 2) In Running it goes through even before homing. Every other command needs
@@ -72,16 +72,16 @@ int main(int argc, char** argv)
     std::printf("[example] in Running before homing — accepted, mode = %s\n\n",
                 to_string(hand.get_command_mode()));
 
-    // 3) Idle produces an effort setpoint of 0 rather than no setpoint at all. The distinction
-    //    matters when reading state back: controller_output_type is ActuatorEffort, and
-    //    selected_source stays Command, so the SDK is still commanding the hand.
+    // 3) Idle sends an effort of 0 rather than nothing at all, so the SDK is still commanding
+    //    the hand. The distinction matters when reading state back: source is not None. Before
+    //    homing the SDK counts this Idle as its own, so source reads Internal rather than
+    //    Command, and the setpoint echo stays empty until a homed command is sent.
     std::printf("[example] Idle with the actuators enabled — push a finger and it resists\n");
     for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
-      std::printf("\r\033[K  [example] source %-10s  %s a0 %6.1f  |  measured a0 %6d mA  vel %6d rpm",
-                  to_string(state.commanded.selected_source),
-                  to_string(state.commanded.controller_output_type),
-                  state.commanded.controller_output[0],
+      std::printf("\r\033[K  [example] source %-10s  mode %-6s  |  measured a0 %6d mA  vel %6d rpm",
+                  to_string(state.commanded.source),
+                  to_string(state.commanded.command_mode),
                   state.actuators.current_mA[0], state.actuators.velocity_rpm[0]);
       std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -89,14 +89,14 @@ int main(int argc, char** argv)
     std::printf("\n\n");
 
     // 4) stop() is the other way to get to zero torque, and it is not the same thing. The
-    //    drives go to quick stop, so nothing is being commanded any more: selected_source
-    //    changes and the finger goes slack.
+    //    drives go to quick stop and the hand returns to Connected, so nothing is being
+    //    commanded any more: source changes to None and the finger goes slack.
     hand.stop();
     std::printf("[example] after stop() — push the same finger and it moves freely\n");
     for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
       std::printf("\r\033[K  [example] source %-10s  |  measured a0 %6d mA  vel %6d rpm",
-                  to_string(state.commanded.selected_source),
+                  to_string(state.commanded.source),
                   state.actuators.current_mA[0], state.actuators.velocity_rpm[0]);
       std::fflush(stdout);
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -123,21 +123,23 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     std::printf("[example] sent a joint target, mode = %s\n", to_string(hand.get_command_mode()));
 
-    // 7) stop() then run() is the other path. It holds the pose it resumed at rather than
-    //    reinstating the joint target, so the flexed pose stays but the command behind it does
-    //    not — send the pose you want again after every return to Running.
+    // 7) stop() then run() is the other path. run() holds the measured pose until the first
+    //    set_command() rather than reinstating the joint target, so the flexed pose stays but
+    //    the command behind it does not — send the pose you want again after every return to
+    //    Running.
     hand.stop();
     hand.run();
     std::printf("[example] stopped and ran again, mode = %s — the joint target is gone\n\n",
                 to_string(hand.get_command_mode()));
 
-    // 8) Everything else — a reconnect() out of Faulted, for one — lands on Idle, which is
-    //    zero effort with the drives on rather than a pose to hold.
+    // 8) Those are the only two ways back, so a clear_fault() out of Faulted, which lands in
+    //    Connected, also ends in one of them. Idle is never filled in on the way back; it is
+    //    zero effort with the drives on, sent only when asked for, as here.
     hand.set_command(Idle{});
     hand.stop();
     std::printf("[example] done — Idle keeps the actuators enabled, stop() does not\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    std::printf("\n[example] failed: %s\n", error.what());
     return 1;
   }
 

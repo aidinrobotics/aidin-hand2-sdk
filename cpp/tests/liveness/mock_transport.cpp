@@ -16,6 +16,7 @@
 
 #include <linux/can.h>
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -66,7 +67,63 @@ void fill_status_frame(canfd_frame& frame, std::uint32_t can_id) noexcept
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     const std::uint16_t sw = kAliveStatusWord;
     std::memcpy(frame.data + i * 2, &sw, sizeof(sw));  // status word slot i
-    // error code slot i (bytes 32..) left 0 = ActuatorFault::None
+    // error code slot i (bytes 32..) left 0 = ActuatorErrorCode::None
+  }
+}
+
+// -------------------------------- Drives mode -------------------------------
+
+// CiA402 status words the drive model moves between
+constexpr std::uint16_t kSwitchOnDisabled = 0x0040;
+constexpr std::uint16_t kReadyToSwitchOn  = 0x0021;
+constexpr std::uint16_t kSwitchedOn       = 0x0023;
+constexpr std::uint16_t kOperationEnabled = 0x0027;
+constexpr std::uint16_t kQuickStopActive  = 0x0007;
+
+std::array<std::atomic<std::uint16_t>, kActuatorCount> g_drive_status{};
+std::atomic<bool> g_drives_enable{true};
+
+// The 12 left hand state and tactile ids, one frame each per drain
+constexpr std::array<std::uint32_t, 12> kLeftStateIds = {
+    0x221, 0x222, 0x223, 0x224, 0x231, 0x232, 0x233, 0x234, 0x235, 0x236, 0x237, 0x238};
+std::atomic<std::size_t> g_drives_next_frame{0};
+
+void reset_drives() noexcept
+{
+  for (auto& status : g_drive_status) status.store(kSwitchOnDisabled, std::memory_order_relaxed);
+  g_drives_enable.store(true, std::memory_order_relaxed);
+  g_drives_next_frame.store(0, std::memory_order_relaxed);
+}
+
+// One control word applied to one drive, the transitions the SDK's ladder walks
+std::uint16_t next_drive_status(std::uint16_t status, std::uint16_t control_word) noexcept
+{
+  if (!g_drives_enable.load(std::memory_order_relaxed)) return kSwitchOnDisabled;
+  switch (control_word) {
+    case 0x0002:  // quick stop: one frame in Quick Stop Active, then Switch On Disabled
+      if (status == kOperationEnabled) return kQuickStopActive;
+      return kSwitchOnDisabled;
+    case 0x0006:  // shutdown
+      return kReadyToSwitchOn;
+    case 0x0007:  // switch on, or disable operation from Operation Enabled
+      return (status == kReadyToSwitchOn || status == kOperationEnabled) ? kSwitchedOn : status;
+    case 0x000F:  // enable operation
+    case 0x001F:  // enable operation with the homing start bit, which never completes here
+      return (status == kSwitchedOn || status == kOperationEnabled) ? kOperationEnabled : status;
+    default:
+      return status;
+  }
+}
+
+void fill_drives_frame(canfd_frame& frame, std::uint32_t can_id) noexcept
+{
+  std::memset(&frame, 0, sizeof(frame));
+  frame.can_id = can_id;
+  frame.len = 64;
+  if (can_id != 0x224) return;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    const std::uint16_t sw = g_drive_status[i].load(std::memory_order_relaxed);
+    std::memcpy(frame.data + i * 2, &sw, sizeof(sw));
   }
 }
 }  // namespace
@@ -77,11 +134,17 @@ void set_mode(Mode mode) noexcept
   g_emitted_this_drain.store(false, std::memory_order_relaxed);
   g_drain_counter.store(0, std::memory_order_relaxed);
   g_quick_stop_sent.store(false, std::memory_order_relaxed);
+  reset_drives();
 }
 
 Mode get_mode() noexcept
 {
   return static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
+}
+
+void set_drives_enable(bool enable) noexcept
+{
+  g_drives_enable.store(enable, std::memory_order_relaxed);
 }
 
 bool quick_stop_sent() noexcept
@@ -104,7 +167,7 @@ Transport::~Transport()
 Status Transport::open(const std::string& /*interface*/)
 {
   if (fd_ >= 0) {
-    return {error_code::kInternalState, "mock transport already open"};
+    return {error_code::kInternalError, "mock transport already open"};
   }
   fd_ = 1;  // any non-negative value ⇒ is_open() == true
   last_send_errno_ = 0;
@@ -126,6 +189,16 @@ bool Transport::recv(canfd_frame& frame)
   }
   if (mock::get_mode() == mock::Mode::Silence) {
     return false;
+  }
+  if (mock::get_mode() == mock::Mode::Drives) {
+    const std::size_t next = mock::g_drives_next_frame.load(std::memory_order_relaxed);
+    if (next == mock::kLeftStateIds.size()) {
+      mock::g_drives_next_frame.store(0, std::memory_order_relaxed);  // end this drain
+      return false;
+    }
+    mock::fill_drives_frame(frame, mock::kLeftStateIds[next]);
+    mock::g_drives_next_frame.store(next + 1, std::memory_order_relaxed);
+    return true;
   }
   // FramesNoQuickStop
   if (mock::g_emitted_this_drain.exchange(true, std::memory_order_relaxed)) {
@@ -149,6 +222,15 @@ bool Transport::send(const canfd_frame& frame)
   const bool control_word = frame.can_id == 0x213u || frame.can_id == 0x113u;
   if (control_word && frame.data[0] == 0x02 && frame.data[1] == 0x00) {
     mock::g_quick_stop_sent.store(true, std::memory_order_relaxed);
+  }
+  if (frame.can_id == 0x213u && mock::get_mode() == mock::Mode::Drives) {
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      std::uint16_t word = 0;
+      std::memcpy(&word, frame.data + i * 2, sizeof(word));
+      auto& status = mock::g_drive_status[i];
+      status.store(mock::next_drive_status(status.load(std::memory_order_relaxed), word),
+                   std::memory_order_relaxed);
+    }
   }
   last_send_errno_ = 0;
   return true;

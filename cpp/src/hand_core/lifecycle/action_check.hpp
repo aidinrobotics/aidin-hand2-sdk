@@ -18,10 +18,10 @@ namespace aidin_hand2
 enum class HandAction {
   Connect,
   Disconnect,
+  ClearFault,
   Run,
   Stop,
   Home,
-  Reconnect,
   SetCommand,
   SetTactileBias,
   ResetTactileBias,
@@ -33,9 +33,10 @@ enum class HandAction {
 // Check the action is possible now
 // The table is read against requested, so a requested stop refuses a command before the drives
 // confirm it. observed only carries the fault, which dominates every request
+// fault_code is the cause of an observed Faulted, refused with that number
 [[nodiscard]] Status check_action_allowed(HandAction action, HandLifecycle requested,
                                           HandLifecycle observed, bool destroyed,
-                                          const StopCause& stop_cause, bool homed);
+                                          std::uint16_t fault_code, bool homed);
 
 // ---------------------------- Message rendering -----------------------------
 
@@ -49,10 +50,7 @@ enum class HandAction {
 // Builds "0x" and four uppercase hex digits
 [[nodiscard]] std::string to_hex16(std::uint16_t value);
 
-// The number its realtime log line carries: 404, 405 or 702, 0 for a reason that never stops the hand
-[[nodiscard]] std::uint16_t stop_cause_code(const StopCause& cause);
-
-// Builds "E<code> <event>", the code and the words of its realtime log line, empty for code 0
-[[nodiscard]] std::string stop_cause_phrase(const StopCause& cause);
+// The event of a Faulted cause in the words of its log line, empty for code 0
+[[nodiscard]] std::string fault_phrase(std::uint16_t fault_code);
 
 }  // namespace aidin_hand2

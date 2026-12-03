@@ -20,10 +20,10 @@ struct HandCoreTestPeer {
     core.realtime_report_.running_cpu   = running_cpu;
     core.realtime_report_.memory_locked = memory_locked;
   }
-  static void set_fault(HandCore& core, std::size_t actuator)
+  static void set_error(HandCore& core, std::size_t actuator)
   {
     Diagnostics diagnostics{};
-    diagnostics.actuator_health.fault[actuator] = ActuatorFault::OverCurrentError;
+    diagnostics.actuator_health[actuator].actuator_error_code = ActuatorErrorCode::OverCurrentError;
     core.diagnostics_buffer_.write(diagnostics);
   }
   // Back to Disconnected afterwards, so the destructor has nothing to stop
@@ -63,7 +63,7 @@ HandConfig left_gen2()
 
 // The message the connect log hands to a log callback
 std::string connect_log(const HandConfig& config, int fifo_priority, int running_cpu, bool memory_locked,
-                        int faulted_actuator)
+                        int error_actuator)
 {
   std::string captured;
   set_log_callback([&captured](LogLevel, const std::string& message) {
@@ -72,7 +72,7 @@ std::string connect_log(const HandConfig& config, int fifo_priority, int running
   {
     HandCore core(config);
     test::HandCoreTestPeer::set_realtime(core, fifo_priority, running_cpu, memory_locked);
-    if (faulted_actuator >= 0) test::HandCoreTestPeer::set_fault(core, static_cast<std::size_t>(faulted_actuator));
+    if (error_actuator >= 0) test::HandCoreTestPeer::set_error(core, static_cast<std::size_t>(error_actuator));
     test::HandCoreTestPeer::log_connected(core);
   }
   set_log_callback(nullptr);
@@ -88,6 +88,8 @@ void test_block()
       "model       gen2\n" +
       "interface   can0\n" +
       "rate        500 Hz\n" +
+      "mode        hand_and_tactile\n" +
+      "safety      hand safe, tactile safe\n" +
       "auto_home   on\n" +
       "scheduler   SCHED_FIFO 90\n" +
       "cpu         3\n" +
@@ -95,7 +97,7 @@ void test_block()
       "memory      locked\n" +
       "actuators   16\n" +
       "disabled    0\n" +
-      "faulted     0\n" +
+      "errors      0\n" +
       "sdk         " + kVersionString + "\n" +
       std::string(68, '-');
   const std::string text = connect_log(left_gen2(), 90, 3, true, -1);
@@ -111,15 +113,20 @@ void test_variants()
   config.auto_home          = false;
   config.rt_cpu_affinity    = 2;
   config.disabled_actuators = {3, 7};
+  config.connection_mode       = ConnectionMode::HandOnly;
+  config.hand_safety_policy    = SafetyPolicy::StrictSafe;
+  config.tactile_safety_policy = SafetyPolicy::LooseSafe;
   const std::string text = connect_log(config, 0, 3, false, 5);
   check(has_line(text, "side        right"), "right side");
   check(has_line(text, "model       gen2b"), "Gen2B as gen2b");
+  check(has_line(text, "mode        hand_only"), "HandOnly as hand_only");
+  check(has_line(text, "safety      hand strict_safe, tactile loose_safe"), "each safety policy");
   check(has_line(text, "auto_home   off"), "auto_home off");
   check(has_line(text, "scheduler   SCHED_OTHER"), "no SCHED_FIFO");
   check(has_line(text, "affinity    2"), "an affinity");
   check(has_line(text, "memory      not locked"), "an unlocked loop");
   check(has_line(text, "disabled    2"), "disabled count");
-  check(has_line(text, "faulted     1"), "faulted count");
+  check(has_line(text, "errors      1"), "actuator error count");
 }
 
 }  // namespace
