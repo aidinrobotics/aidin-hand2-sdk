@@ -107,9 +107,8 @@ sudo ldconfig
 
 ### Hardware
 
-- [Specification](docs/en/01_specification.md) — actuator / joint / tactile layout and indices (planned)
-- Mechanical — dimensions, weight, and mounting (planned)
-- Electrical — power, connectors, and CAN wiring (planned)
+- [Specification](docs/en/01_specification.md) — key specifications, joint and actuator order, tactile sensor numbers
+- [Hardware setup](docs/en/02_hardware_setup.md) — mounting and wiring
 
 ### Getting started
 
