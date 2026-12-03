@@ -55,6 +55,9 @@ enum class HandAction {
 // Builds "0x" and four uppercase hex digits
 [[nodiscard]] std::string to_hex16(std::uint16_t value);
 
+// Builds "<name>, <name>" from a frame mask, bit i being canfd::StateFrame i
+[[nodiscard]] std::string frame_list(std::uint16_t mask);
+
 // The event of a Faulted cause in the words of its log line, empty for code 0
 [[nodiscard]] std::string fault_phrase(std::uint16_t fault_code);
 

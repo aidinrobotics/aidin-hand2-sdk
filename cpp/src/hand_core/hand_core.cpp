@@ -45,6 +45,14 @@ constexpr long kStopWaitNanoseconds = 2000000000L;
 // How long clear_fault() gives the fault reset
 constexpr long kErrorClearTimeoutNanoseconds = 1000000000L;
 
+// The master board starts sending about 8 s after power-up, so a connect() right after it still
+// finds the hand, and the wait logs once a second
+constexpr long kFirstFrameTimeoutNanoseconds = 10000000000L;
+constexpr long kWaitReportNanoseconds = 1000000000L;
+
+// Above the RT loop's 1 s settle time, which follows the first frames
+constexpr long kSettleWaitNanoseconds = 2000000000L;
+
 // A wait_observed() epoch that no interrupt() reaches
 constexpr std::uint64_t kNoInterrupt = std::numeric_limits<std::uint64_t>::max();
 
@@ -166,8 +174,10 @@ Status HandCore::clear_fault()
   if (Status allowed = check_allowed(HandAction::ClearFault); !allowed.ok()) {
     return allowed;
   }
+  const std::uint64_t epoch = requested_interrupt_epoch_.load();
   const bool faulted = lifecycle_.load() == HandLifecycle::Faulted;
   const std::uint16_t previous_code = faulted ? fault_cause_.code : 0;
+  clear_recorded_issues();
 
   // Reopen without a stop confirmation: the hand was stopped when it faulted
   // The command staged before the fault is voided, as on disconnect()
@@ -175,12 +185,17 @@ Status HandCore::clear_fault()
     log_info(hand_side_, "clearing fault (was E" + std::to_string(previous_code) + ")");
     reset_command_to_idle();
     close_link();
-    if (Status opened = open_link("clear fault"); !opened.ok()) {
+    Status opened = open_link("clear fault");
+    if (opened.ok()) opened = wait_settled("clear fault", epoch);
+    if (!opened.ok()) {
+      close_link();
       fault_cause_ = {opened.code, 0, 0};
       lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
       log_critical(hand_side_, opened.code, "fault clear failed: " + opened.message);
       return opened;
     }
+  } else if (Status settled = wait_settled("clear fault", epoch); !settled.ok()) {
+    return settled;
   }
 
   if (Status cleared = clear_actuator_errors(); !cleared.ok()) {
@@ -288,7 +303,7 @@ Status HandCore::home()
 Status HandCore::start_homing()
 {
   std::lock_guard<std::mutex> lock(transition_mutex_);
-  return start_homing_locked();
+  return start_homing_locked(requested_interrupt_epoch_.load());
 }
 
 bool HandCore::is_homing() const
@@ -492,9 +507,16 @@ Diagnostics HandCore::diagnostics() const
   diagnostics.homing_state = homing_state_.load();
   diagnostics.rejected_command_count = count_rejected_command_.load(std::memory_order_relaxed);
 
+  // What an event recorded outranks what the RT loop sees this cycle
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    const ActuatorIssue recorded = result_issue_[i].load(std::memory_order_relaxed);
+    if (recorded != ActuatorIssue::None) diagnostics.actuator_health[i].issue = recorded;
+  }
+
   AlertContext context{};
   context.connection_mode = connection_mode_;
   context.disabled = comms_.disabled_actuators();
+  context.settled = check_settled_.load(std::memory_order_acquire);
   diagnostics.alert = compute_alert(diagnostics, context);
   return diagnostics;
 }
@@ -561,6 +583,8 @@ Status HandCore::check_allowed(HandAction action, bool require_homed) const
 
 Status HandCore::open_link(const char* operation)
 {
+  const std::uint64_t epoch = requested_interrupt_epoch_.load();
+
   // The CAN layer names the interface and the failure, so the call goes in front here
   const Status activated = comms_.activate();
   if (!activated.ok()) {
@@ -571,8 +595,10 @@ Status HandCore::open_link(const char* operation)
   interface_name_ = comms_.interface_name();
 
   check_first_frame_.store(false);
-  check_communication_.store(false);
+  check_settled_.store(false);
+  check_frames_seen_.store(0);
   reset_fault_state();
+  clear_recorded_issues();
 
   // A new link may mean a rebooted drive
   homing_state_.store(HomingState::NotRun);
@@ -598,7 +624,7 @@ Status HandCore::open_link(const char* operation)
   }
 
   // Succeed only once observation has started, so state() never returns a blank snapshot
-  if (const Status observed = wait_first_frame(operation); !observed.ok()) {
+  if (const Status observed = wait_first_frame(operation, epoch); !observed.ok()) {
     close_link();
     return observed;
   }
@@ -611,7 +637,7 @@ void HandCore::close_link()
   stop_control_loop();
   comms_.deactivate();
   check_first_frame_.store(false);
-  check_communication_.store(false);
+  check_settled_.store(false);
   stop_pending_.store(false);
   lifecycle_.store(HandLifecycle::Disconnected);
 }
@@ -637,6 +663,10 @@ void HandCore::request_control(bool hold)
 Status HandCore::enable_control()
 {
   const std::uint64_t epoch = requested_interrupt_epoch_.load();
+  clear_recorded_issues();
+  if (Status settled = wait_settled("run hand", epoch); !settled.ok()) {
+    return settled;
+  }
   request_control(true);
   switch (wait_observed(HandLifecycle::Running, kEnableTimeoutNanoseconds, epoch)) {
     case WaitResult::Reached:
@@ -650,6 +680,15 @@ Status HandCore::enable_control()
     case WaitResult::TimedOut:
       break;
   }
+  // An actuator with an error is left to the fault reset, so only the error-free ones timed out
+  const Diagnostics latest = diagnostics();
+  const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    const ActuatorHealth& actuator = latest.actuator_health[i];
+    if (!disabled[i] && !actuator.enabled && actuator.actuator_error_code == ActuatorErrorCode::None) {
+      record_issue(i, ActuatorIssue::EnableTimeout);
+    }
+  }
   return return_to_connected({error_code::kEnableTimeout,
                               "cannot run hand: actuators did not reach operation enabled within " +
                                   std::to_string(kEnableTimeoutNanoseconds / 1000000L) + " ms"});
@@ -658,7 +697,7 @@ Status HandCore::enable_control()
 Status HandCore::home_locked()
 {
   const std::uint64_t epoch = requested_interrupt_epoch_.load();
-  if (Status started = start_homing_locked(); !started.ok()) {
+  if (Status started = start_homing_locked(epoch); !started.ok()) {
     return started;
   }
   bool interrupted = false;
@@ -695,13 +734,18 @@ Status HandCore::home_locked()
       {error_code::kHomingFailed, "cannot home hand: homing failed (actuators " + actuators + ")"});
 }
 
-Status HandCore::start_homing_locked()
+// Right after connect() this waits up to the settle time, the only wait in start_homing()
+Status HandCore::start_homing_locked(std::uint64_t epoch)
 {
   if (Status allowed = check_allowed(HandAction::Home); !allowed.ok()) {
     return allowed;
   }
   if (connection_mode_ == ConnectionMode::TactileOnly) {
     return {error_code::kTactileOnly, "cannot home hand: connection mode is tactile only"};
+  }
+  clear_recorded_issues();
+  if (Status settled = wait_settled("home hand", epoch); !settled.ok()) {
+    return settled;
   }
   homing_state_.store(HomingState::InProgress);
 
@@ -775,6 +819,12 @@ Status HandCore::clear_actuator_errors()
     return {code, "cannot clear fault: hand faulted (" + fault_phrase(code) + ")"};
   }
   if (!remaining.empty()) {
+    const Diagnostics latest = diagnostics();
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (!disabled[i] && latest.actuator_health[i].actuator_error_code != ActuatorErrorCode::None) {
+        record_issue(i, ActuatorIssue::ErrorClearFailed);
+      }
+    }
     return {error_code::kErrorClearFailed, "cannot clear fault: actuator errors not cleared (" + remaining + ")"};
   }
   return {};
@@ -861,20 +911,93 @@ HandCore::WaitResult HandCore::wait_observed(HandLifecycle target, long timeout_
 }
 
 // The drives send state frames without being enabled, so silence means the hand is not responding
-Status HandCore::wait_first_frame(const char* operation)
+Status HandCore::wait_first_frame(const char* operation, std::uint64_t epoch)
 {
-  constexpr long kFirstFrameTimeoutNanoseconds = 300000000L;
-  const long first_frame_deadline = now_nanoseconds() + kFirstFrameTimeoutNanoseconds;
-  while (!check_first_frame_.load() && now_nanoseconds() < first_frame_deadline) {
+  const long start = now_nanoseconds();
+  long next_report = start + kWaitReportNanoseconds;
+  while (!check_first_frame_.load()) {
+    const long now = now_nanoseconds();
+    if (requested_interrupt_epoch_.load() != epoch) {
+      return {error_code::kInterrupted,
+              std::string("cannot ") + operation + ": interrupted by " + requested_interrupt_by_.load()};
+    }
+    if (now - start >= kFirstFrameTimeoutNanoseconds) break;
+    if (now >= next_report) {
+      log_info(hand_side_, "waiting for the hand on " + interface_name_ + " (" +
+                               std::to_string((now - start) / kWaitReportNanoseconds) + " s)");
+      next_report += kWaitReportNanoseconds;
+    }
     timespec poll{0, 1000000L};
     nanosleep(&poll, nullptr);
   }
-  if (!check_first_frame_.load()) {
+  if (check_first_frame_.load()) {
+    return {};
+  }
+  const std::string within = " within " + std::to_string(kFirstFrameTimeoutNanoseconds / 1000000000L) + " s";
+  const std::uint16_t seen = check_frames_seen_.load();
+  if (seen == 0) {
     return {error_code::kNoFirstFrame,
-            std::string("cannot ") + operation + ": no data received from " + interface_name_ +
-                " within 300 ms"};
+            std::string("cannot ") + operation + ": no data received from " + interface_name_ + within};
+  }
+  const std::uint16_t needed =
+      connection_mode_ == ConnectionMode::TactileOnly ? canfd::kTactileFrameMask : required_frames();
+  const auto missing = static_cast<std::uint16_t>(needed & ~seen);
+  return {error_code::kNoFirstFrame, std::string("cannot ") + operation + ": no " + frame_list(missing) +
+                                         " frames from " + interface_name_ + within};
+}
+
+// connect() returns at the first frames, and what is still empty is known only a second later
+Status HandCore::wait_settled(const char* operation, std::uint64_t epoch)
+{
+  const long deadline = now_nanoseconds() + kSettleWaitNanoseconds;
+  while (!check_settled_.load(std::memory_order_acquire)) {
+    if (lifecycle_.load() == HandLifecycle::Faulted) {
+      const std::uint16_t code = fault_cause_.code;
+      return {code, std::string("cannot ") + operation + ": hand faulted (" + fault_phrase(code) + ")"};
+    }
+    if (requested_interrupt_epoch_.load() != epoch) {
+      return {error_code::kInterrupted,
+              std::string("cannot ") + operation + ": interrupted by " + requested_interrupt_by_.load()};
+    }
+    if (now_nanoseconds() >= deadline) {
+      return {error_code::kInternalError, std::string("cannot ") + operation + ": the link did not settle"};
+    }
+    timespec poll{0, 1000000L};
+    nanosleep(&poll, nullptr);
   }
   return {};
+}
+
+std::uint16_t HandCore::required_frames() const noexcept
+{
+  std::uint16_t frames = 0;
+  if (connection_mode_ != ConnectionMode::TactileOnly) frames |= canfd::kHandFrameMask;
+  if (connection_mode_ != ConnectionMode::HandOnly && tactile_safety_policy_ != SafetyPolicy::LooseSafe) {
+    frames |= canfd::kTactileFrameMask;
+  }
+  return frames;
+}
+
+// TactileOnly is for reading what the sensors give, so one tactile frame is proof enough of the hand
+bool HandCore::required_frames_arrived(std::uint16_t seen) const noexcept
+{
+  if (connection_mode_ == ConnectionMode::TactileOnly) {
+    return (seen & canfd::kTactileFrameMask) != 0;
+  }
+  const std::uint16_t required = required_frames();
+  return (seen & required) == required;
+}
+
+void HandCore::record_issue(std::size_t actuator_index, ActuatorIssue issue) noexcept
+{
+  result_issue_[actuator_index].store(issue, std::memory_order_relaxed);
+}
+
+void HandCore::clear_recorded_issues() noexcept
+{
+  for (std::atomic<ActuatorIssue>& issue : result_issue_) {
+    issue.store(ActuatorIssue::None, std::memory_order_relaxed);
+  }
 }
 
 // Requesting Disconnected is the loop's exit signal

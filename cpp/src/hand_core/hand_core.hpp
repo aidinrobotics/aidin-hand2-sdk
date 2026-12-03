@@ -185,9 +185,9 @@ class HandCore {
   // request_control() plus the wait for the drives to confirm the enable, which run() needs
   [[nodiscard]] Status enable_control();
 
-  // home() and start_homing() with transition_mutex_ held
+  // home() and start_homing() with transition_mutex_ held, epoch read when the call began
   [[nodiscard]] Status home_locked();
-  [[nodiscard]] Status start_homing_locked();
+  [[nodiscard]] Status start_homing_locked(std::uint64_t epoch);
 
   // Quick stops and waits for Connected, Faulted on an unconfirmed stop
   [[nodiscard]] Status stop_control(const char* operation);
@@ -210,7 +210,22 @@ class HandCore {
   // when interrupt() is called after epoch was read
   WaitResult wait_observed(HandLifecycle target, long timeout_nanoseconds, std::uint64_t epoch);
 
-  [[nodiscard]] Status wait_first_frame(const char* operation);
+  // Waits for the frames connect() needs, giving up after 10 s or when interrupt() is called after
+  // epoch was read
+  [[nodiscard]] Status wait_first_frame(const char* operation, std::uint64_t epoch);
+
+  // Waits for the link to settle, which happens once, 1 s after the first frames
+  [[nodiscard]] Status wait_settled(const char* operation, std::uint64_t epoch);
+
+  // The frames connect() waits for, all of them except in TactileOnly, where any tactile frame
+  // will do
+  [[nodiscard]] std::uint16_t required_frames() const noexcept;
+  [[nodiscard]] bool required_frames_arrived(std::uint16_t seen) const noexcept;
+
+  // The issues recorded at an event, cleared when connect(), run(), home() or clear_fault() starts
+  void record_issue(std::size_t actuator_index, ActuatorIssue issue) noexcept;
+  void clear_recorded_issues() noexcept;
+
   void stop_control_loop();
 
   // Checks the call and hands the request to the RT loop
@@ -246,13 +261,22 @@ class HandCore {
 
     // Compared against to find what changed since the previous cycle
     std::array<ActuatorErrorCode, kActuatorCount> previous_error_code{};
-    bool          previous_receiving{true};
-    bool          first_frame_reported{false};
     bool          homing_was_active{false};
     HomingPhase   previous_homing_phase{};
 
+    // The cycle the frames connect() waits for had all arrived, and the settle time after it
+    bool          first_frame_reported{false};
+    std::uint64_t first_frame_cycle{0};
+    bool          settled{false};
+
     std::uint64_t deadline_misses{0};
     long          previous_cycle_start{0};
+
+    // loop_health.period_ms over 1 s windows, the first one reported as it fills
+    double        period_window_ms{0.0};
+    long          period_window_cycles{0};
+    double        mean_period_ms{0.0};
+    bool          period_averaged{false};
 
     // Cycles spent waiting on the current stop, 0 while none is pending
     long stop_cycles{0};
@@ -267,8 +291,9 @@ class HandCore {
 
   // The only way into Faulted while the loop runs, with the cause stored first
   // quick_stop false for a lost link, which leaves the loop without sending anything
+  // frames is the event mask of a lost link, bit i being canfd::StateFrame i
   void enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle, std::int32_t detail,
-                     bool quick_stop);
+                     bool quick_stop, std::uint16_t frames = 0);
 
   // FK, updates last_valid_joint_rad_
   void fill_joint_state(HandState& hand_state);
@@ -284,8 +309,12 @@ class HandCore {
   static void fill_commanded(CommandedState& echo, const HandCommand& command,
                              const canfd::CommandFrames& frames, CommandSource source);
 
-  // Returns whether frames are still arriving, and moves to Faulted on a drop
+  // Returns whether the hand frames are still arriving, and moves to Faulted on a drop
   [[nodiscard]] bool watch_link(LoopState& loop, std::uint64_t cycle, long loss_cycles);
+
+  // Marks the link settled settle_cycles after the first frames, and reports what is still empty
+  void watch_settle(LoopState& loop, const ActuatorStatus& actuator_status, std::uint64_t cycle,
+                    long settle_cycles);
 
   void watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                              std::uint64_t cycle);
@@ -432,9 +461,14 @@ class HandCore {
   // Tactile bias, set_tactile_bias() and reset_tactile_bias() request it and the RT loop takes it
   std::atomic<TactileBiasRequest> request_tactile_bias_{TactileBiasRequest::None};
 
-  // Link, check_first_frame_ is consumed by the connect() wait
-  std::atomic<bool> check_communication_{false};
-  std::atomic<bool> check_first_frame_{false};
+  // Link, check_first_frame_ is consumed by the connect() wait and check_settled_ by the wait of
+  // run(), home() and clear_fault(), check_frames_seen_ names the frames a failed connect() missed
+  std::atomic<bool>          check_first_frame_{false};
+  std::atomic<bool>          check_settled_{false};
+  std::atomic<std::uint16_t> check_frames_seen_{0};
+
+  // What an event left on each actuator, overriding the issue the RT loop reports
+  std::array<std::atomic<ActuatorIssue>, kActuatorCount> result_issue_{};
 
   // Rejected commands, the flag keeps the log on the change instead of every cycle
   std::atomic<std::uint64_t> count_rejected_command_{0};

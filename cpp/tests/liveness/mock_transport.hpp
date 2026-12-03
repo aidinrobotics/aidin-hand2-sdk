@@ -14,11 +14,12 @@ namespace aidin_hand2::mock
 {
 
 enum class Mode {
-  // (i) state frames DO arrive (so connect()/run() succeed and observation is
-  //     live), but statusword bit5 (kQuickStopActive, active-LOW) stays HIGH
-  //     forever — the drives never report quick-stop-attained. This forces the
-  //     stop-confirmation window to expire so stop()/close() must unblock on
-  //     their OWN bounded timeout rather than on a confirmation that never comes.
+  // (i) all 12 state and tactile frames of both sides arrive every drain (so
+  //     connect()/run() succeed and observation is live), but statusword bit5
+  //     (kQuickStopActive, active-LOW) stays HIGH forever, so the drives never
+  //     report quick-stop-attained. This forces the stop-confirmation window to
+  //     expire so stop()/close() must unblock on their OWN bounded timeout rather
+  //     than on a confirmation that never comes.
   FramesNoQuickStop,
   // (ii) plain silence — open() succeeds but recv() never yields a frame, so
   //      connect() must give up on its own first-frame timeout (bounded).
@@ -41,5 +42,13 @@ void set_drives_enable(bool enable) noexcept;
 // Whether a control word frame carrying quick stop (0x0002) was sent since the
 // last set_mode().
 bool quick_stop_sent() noexcept;
+
+// Which of the 12 state frames are sent, bit i being canfd::StateFrame i. All of
+// them after set_mode().
+void set_frames(unsigned mask) noexcept;
+
+// Actuators whose status word slot stays 0, which with the other slots left at 0
+// is an actuator that never reported. None after set_mode().
+void set_silent_actuators(unsigned mask) noexcept;
 
 }  // namespace aidin_hand2::mock

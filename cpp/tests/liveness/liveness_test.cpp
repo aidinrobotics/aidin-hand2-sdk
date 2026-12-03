@@ -17,6 +17,14 @@
 //   F. No quick stop is sent once a lost link has faulted the hand
 //   G. The realtime setup shows only on the scheduler and memory rows of Connection Info, with no
 //      separate warning when SCHED_FIFO or the memory lock is not applied
+//   H. With the default tactile policy connect() waits for every tactile frame, and E401 names the
+//      ones that never came
+//   I. A LooseSafe tactile policy connects without them, and link_health, alert and a warning show
+//      what is missing
+//   J. An actuator whose slot stays 0 after the settle time is NoResponse
+//   K. A tactile frame lost while running faults a StrictSafe tactile policy with E403 and only
+//      warns under Safe
+//   L. TactileOnly connects on any tactile frame and never faults on the missing ones
 //
 // Convention: anonymous namespace, check(bool, const char*) with g_failures, main prints PASS and
 // returns g_failures
@@ -111,6 +119,16 @@ using namespace aidin_hand2;
 // true hang.
 constexpr std::chrono::milliseconds kWatchdog{5000};
 
+// Above the 10 s connect() gives the hand to appear
+constexpr std::chrono::milliseconds kConnectWatchdog{15000};
+
+// The 1 s settle time after the first frames, with a margin
+constexpr std::chrono::milliseconds kAfterSettle{1300};
+
+// Frame masks, bit i is canfd::StateFrame i
+constexpr unsigned kHandFrames  = 0x00F;
+constexpr unsigned kThumbFrame  = 0x010;
+
 HandConfig make_config()
 {
   HandConfig config{"mock0", HandSide::Left, HandModel::Gen2};
@@ -172,8 +190,8 @@ void test_silence_connect_bounded()
   Hand hand = manager.create(make_config());
 
   const double connect_ms =
-      run_with_watchdog("connect() [silence]", kWatchdog, [&] { hand.connect(); });
-  check(connect_ms < static_cast<double>(kWatchdog.count()),
+      run_with_watchdog("connect() [silence]", kConnectWatchdog, [&] { hand.connect(); });
+  check(connect_ms < static_cast<double>(kConnectWatchdog.count()),
         "connect() returns within bounded time under silence (first-frame timeout)");
 
   const double destroy_ms =
@@ -316,6 +334,150 @@ void test_realtime_setup_in_connection_info_only()
   }
 }
 
+// Collects the Warn lines while it is alive
+struct WarningLog {
+  std::vector<std::string> lines;
+  WarningLog()
+  {
+    set_log_callback([this](LogLevel level, const std::string& message) {
+      if (level == LogLevel::Warn) lines.push_back(message);
+    });
+  }
+  ~WarningLog() { set_log_callback(nullptr); }
+  bool has(const std::string& text) const
+  {
+    for (const std::string& line : lines) {
+      if (line.find(text) != std::string::npos) return true;
+    }
+    return false;
+  }
+};
+
+// H. Hand frames and the thumb only, with the default Safe tactile policy
+void test_missing_tactile_frames_refuse_connect()
+{
+  mock::set_mode(mock::Mode::FramesNoQuickStop);
+  mock::set_frames(kHandFrames | kThumbFrame);
+  HandManager manager;
+  Hand hand = manager.create(make_config());
+
+  int code = 0;
+  std::string message;
+  run_with_watchdog("connect() [H]", kConnectWatchdog, [&] {
+    try {
+      hand.connect();
+    } catch (const Exception& error) {
+      code = error.code();
+      message = error.what();
+    }
+  });
+  check(code == error_code::kNoFirstFrame, "H: missing tactile frames fail connect() with E401");
+  check(message.find("index") != std::string::npos && message.find("palm2") != std::string::npos,
+        "H: the message names the missing tactile frames");
+  check(message.find("thumb") == std::string::npos, "H: the message leaves out the frame that came");
+  run_with_watchdog("destroy() [H]", kWatchdog, [&] { manager.destroy(hand); });
+}
+
+// I. Hand frames only, with a LooseSafe tactile policy
+void test_loose_tactile_connects_without_tactile()
+{
+  WarningLog warnings;
+  mock::set_mode(mock::Mode::FramesNoQuickStop);
+  mock::set_frames(kHandFrames);
+  HandConfig config = make_config();
+  config.tactile_safety_policy = SafetyPolicy::LooseSafe;
+  HandManager manager;
+  Hand hand = manager.create(config);
+
+  bool threw = false;
+  run_with_watchdog("connect() [I]", kWatchdog, [&] { hand.connect(); }, &threw);
+  check(!threw, "I: connect() succeeds without tactile frames under LooseSafe");
+  std::this_thread::sleep_for(kAfterSettle);
+  const Diagnostics diagnostics = hand.get_diagnostics();
+  check(diagnostics.link_health.position > 1.5F && diagnostics.link_health.position < 3.0F,
+        "I: a hand frame shows its mean interval, about one 2 ms cycle");
+  check(diagnostics.link_health.thumb == 0.0F, "I: a tactile frame that never came shows 0");
+  check(diagnostics.alert == Alert::Warn, "I: missing tactile frames are a warning");
+  run_with_watchdog("destroy() [I]", kWatchdog, [&] { manager.destroy(hand); });
+  check(warnings.has("frames not arriving: thumb"), "I: the settle report names the missing frames");
+}
+
+// J. Actuator 3 never reports
+void test_silent_actuator_is_no_response()
+{
+  WarningLog warnings;
+  mock::set_mode(mock::Mode::FramesNoQuickStop);
+  mock::set_silent_actuators(1u << 3);
+  HandManager manager;
+  Hand hand = manager.create(make_config());
+
+  run_with_watchdog("connect() [J]", kWatchdog, [&] { hand.connect(); });
+  const ActuatorIssue before = hand.get_diagnostics().actuator_health[3].issue;
+  std::this_thread::sleep_for(kAfterSettle);
+  const Diagnostics diagnostics = hand.get_diagnostics();
+  check(before == ActuatorIssue::None, "J: no NoResponse before the settle time");
+  check(diagnostics.actuator_health[3].issue == ActuatorIssue::NoResponse, "J: the silent actuator is NoResponse");
+  check(diagnostics.actuator_health[2].issue == ActuatorIssue::None, "J: the others have no issue");
+  check(diagnostics.alert == Alert::Error, "J: an actuator issue is an error");
+  run_with_watchdog("destroy() [J]", kWatchdog, [&] { manager.destroy(hand); });
+  check(warnings.has("actuators not responding or still booting: 3"), "J: the settle report names it");
+}
+
+// K. All frames, then the tactile ones stop while running
+void tactile_lost_while_running(SafetyPolicy policy, bool expect_fault)
+{
+  mock::set_mode(mock::Mode::Drives);
+  HandConfig config = make_config();
+  config.tactile_safety_policy = policy;
+  HandManager manager;
+  Hand hand = manager.create(config);
+
+  run_with_watchdog("connect() [K]", kWatchdog, [&] { hand.connect(); });
+  run_with_watchdog("run() [K]", kWatchdog, [&] { hand.run(); });
+  check(hand.get_lifecycle() == HandLifecycle::Running, "K: premise, the hand is running");
+  mock::set_frames(kHandFrames);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+  const Diagnostics diagnostics = hand.get_diagnostics();
+  if (expect_fault) {
+    check(diagnostics.lifecycle == HandLifecycle::Faulted, "K: StrictSafe faults on a lost tactile frame");
+    check(diagnostics.error_code == error_code::kReceiveLost, "K: with E403");
+  } else {
+    check(diagnostics.lifecycle == HandLifecycle::Running, "K: Safe keeps running");
+    check(diagnostics.link_health.thumb == -1.0F, "K: the lost tactile frame shows -1");
+    check(diagnostics.alert == Alert::Warn, "K: and is a warning");
+    run_with_watchdog("stop() [K]", kWatchdog, [&] { hand.stop(); });
+  }
+  run_with_watchdog("destroy() [K]", kWatchdog, [&] { manager.destroy(hand); });
+}
+
+void test_tactile_lost_while_running()
+{
+  tactile_lost_while_running(SafetyPolicy::StrictSafe, true);
+  tactile_lost_while_running(SafetyPolicy::Safe, false);
+}
+
+// L. TactileOnly with the thumb frame only
+void test_tactile_only_reads_what_comes()
+{
+  WarningLog warnings;
+  mock::set_mode(mock::Mode::FramesNoQuickStop);
+  mock::set_frames(kThumbFrame);
+  HandConfig config = make_config();
+  config.connection_mode = ConnectionMode::TactileOnly;
+  HandManager manager;
+  Hand hand = manager.create(config);
+
+  bool threw = false;
+  run_with_watchdog("connect() [L]", kWatchdog, [&] { hand.connect(); }, &threw);
+  check(!threw, "L: TactileOnly connects on one tactile frame");
+  mock::set_frames(0);
+  std::this_thread::sleep_for(kAfterSettle);
+  check(hand.get_lifecycle() == HandLifecycle::Connected, "L: a lost tactile frame never faults TactileOnly");
+  run_with_watchdog("destroy() [L]", kWatchdog, [&] { manager.destroy(hand); });
+  check(warnings.has("frames not arriving: index"), "L: the settle report names the missing frames");
+}
+
 }  // namespace
 
 int main()
@@ -327,6 +489,11 @@ int main()
   test_host_allocation_while_running();
   test_no_quick_stop_after_link_loss();
   test_realtime_setup_in_connection_info_only();
+  test_missing_tactile_frames_refuse_connect();
+  test_loose_tactile_connects_without_tactile();
+  test_silent_actuator_is_no_response();
+  test_tactile_lost_while_running();
+  test_tactile_only_reads_what_comes();
   if (g_failures == 0) {
     std::printf("liveness_test: PASS\n");
   }

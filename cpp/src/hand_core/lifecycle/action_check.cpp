@@ -159,6 +159,17 @@ std::string to_hex16(std::uint16_t value)
   return out;
 }
 
+std::string frame_list(std::uint16_t mask)
+{
+  std::string list;
+  for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
+    if (!(mask & (1U << frame_index))) continue;
+    if (!list.empty()) list += ", ";
+    list += canfd::to_string(static_cast<canfd::StateFrame>(frame_index));
+  }
+  return list;
+}
+
 std::string fault_phrase(std::uint16_t fault_code)
 {
   switch (fault_code) {

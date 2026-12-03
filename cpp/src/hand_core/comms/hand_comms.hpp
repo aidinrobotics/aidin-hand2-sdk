@@ -5,6 +5,7 @@
 
 #include <aidin_hand2/types/config.hpp>
 #include <aidin_hand2/types/description.hpp>
+#include <aidin_hand2/types/diagnostics.hpp>
 #include <aidin_hand2/types/state.hpp>
 
 #include "hand_core/comms/canfd/protocol.hpp"
@@ -77,15 +78,22 @@ class HandComms {
   // Whether every enabled actuator reached quick stop, which is what stop() waits on
   [[nodiscard]] bool quick_stop_attained() const noexcept;
 
+  // Whether this actuator still has to confirm the quick stop
+  [[nodiscard]] bool quick_stop_pending(std::size_t actuator_index) const noexcept;
+
   // Whether the enable settled: every fault-free actuator reached Operation Enabled and at least
   // one did. A faulted actuator is left to the fault reset ladder instead of being waited for
   [[nodiscard]] bool drives_enabled() const noexcept;
 
-  // read() calls since the last frame arrived, which is how a lost link is spotted
-  [[nodiscard]] std::uint32_t cycles_since_last_frame() const noexcept { return cycles_since_last_frame_; }
+  // Frames that arrived at least once in this session, bit i is canfd::StateFrame i
+  [[nodiscard]] std::uint16_t frames_seen() const noexcept { return frames_seen_; }
 
-  // Whether this session ever saw a valid frame, so silence is never reported before the first one
-  [[nodiscard]] bool any_frame_received() const noexcept { return any_frame_received_; }
+  // Frames seen before that have now been silent for more than loss_cycles read() calls
+  [[nodiscard]] std::uint16_t frames_lost(std::uint32_t loss_cycles) const noexcept;
+
+  // Per frame, 0 never arrived, -1 lost as frames_lost() counts it, otherwise the mean arrival
+  // interval in ms, cycle_ms being one read() call
+  void fill_link_health(LinkHealth& link, std::uint32_t loss_cycles, float cycle_ms) const noexcept;
 
   // ConflictingCommand once another master's command arrived in this session, otherwise Decoded
   [[nodiscard]] canfd::DecodeResult last_receive_anomaly() const noexcept { return last_receive_anomaly_; }
@@ -120,6 +128,9 @@ class HandComms {
   // config_.interface_name to it, failing with InterfaceUnavailable when none does
   [[nodiscard]] Status discover_interface();
 
+  // Resets the frame's age and folds the arrival into its mean interval
+  void record_arrival(canfd::StateFrame frame) noexcept;
+
   // ------------------------------- Variables --------------------------------
 
   // Always set in the constructor init list, since HandConfig has no default constructor
@@ -145,10 +156,19 @@ class HandComms {
 
   HomingSequence homing_;
 
-  // Reset to 0 by a frame, otherwise incremented up to saturation
-  std::uint32_t cycles_since_last_frame_{0};
+  // Per state frame: read() calls since it last arrived, reset to 0 by an arrival
+  std::array<std::uint32_t, canfd::kStateFrameCount> cycles_since_frame_{};
 
-  bool any_frame_received_{false};
+  // Per state frame: a window opens at the first arrival and closes after kLinkWindowCycles,
+  // its cycles over its arrivals being the mean interval
+  std::array<std::uint32_t, canfd::kStateFrameCount> window_cycles_{};
+  std::array<std::uint32_t, canfd::kStateFrameCount> window_arrivals_{};
+  std::array<float, canfd::kStateFrameCount>         mean_interval_cycles_{};
+
+  // Bit i is canfd::StateFrame i, frames_averaged_ once a frame's first window has closed
+  std::uint16_t frames_seen_{0};
+  std::uint16_t frames_averaged_{0};
+
   canfd::DecodeResult last_receive_anomaly_{canfd::DecodeResult::Decoded};
   int last_transmit_errno_{0};
 };

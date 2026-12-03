@@ -12,6 +12,9 @@ namespace aidin_hand2
 struct ActuatorStatus {
   std::array<bool, kActuatorCount> enabled{};
   std::array<ActuatorErrorCode, kActuatorCount> error_code{};
+
+  // Every value of its slot is 0, as the hand's buffer holds it until the actuator first reports
+  std::array<bool, kActuatorCount> silent{};
 };
 
 }  // namespace aidin_hand2

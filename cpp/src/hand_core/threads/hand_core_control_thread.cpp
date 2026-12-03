@@ -30,6 +30,12 @@ constexpr long kCommunicationLossTimeoutMs = 100;
 // A stop the drives have not confirmed by then faults the hand
 constexpr long kStopTimeoutMs = 1000;
 
+// After the first frames, what the hand's buffer still holds empty then is missing, not late
+constexpr long kSettleMs = 1000;
+
+// The window loop_health.period_ms is the mean over
+constexpr long kPeriodWindowMs = 1000;
+
 // Quick stop frames sent after a fault that left the link up, before the loop ends
 constexpr int kFaultQuickStopCycles = 30;
 
@@ -57,6 +63,9 @@ void HandCore::run_control_loop()
   const long communication_loss_cycles =
       std::max<long>(1, kCommunicationLossTimeoutMs * 1000000L / kPeriodNanoseconds);
   const long stop_timeout_cycles = std::max<long>(1, kStopTimeoutMs * 1000000L / kPeriodNanoseconds);
+  const long settle_cycles = std::max<long>(1, kSettleMs * 1000000L / kPeriodNanoseconds);
+  const long period_window_cycles = std::max<long>(1, kPeriodWindowMs * 1000000L / kPeriodNanoseconds);
+  constexpr float kCycleMs = static_cast<float>(kPeriodNanoseconds) / 1000000.0F;
 
   long next_wakeup = now_nanoseconds();
 
@@ -80,9 +89,20 @@ void HandCore::run_control_loop()
 
     const long cycle_start = now_nanoseconds();
 
-    // Actual gap between cycle starts, 0 on the first cycle
-    const double last_period_ms =
-        loop.previous_cycle_start == 0 ? 0.0 : static_cast<double>(cycle_start - loop.previous_cycle_start) / 1000000.0;
+    // Actual gap between cycle starts, none on the first cycle
+    if (loop.previous_cycle_start != 0) {
+      loop.period_window_ms += static_cast<double>(cycle_start - loop.previous_cycle_start) / 1000000.0;
+      ++loop.period_window_cycles;
+      const bool closed = loop.period_window_cycles >= period_window_cycles;
+      if (closed || !loop.period_averaged) {
+        loop.mean_period_ms = loop.period_window_ms / static_cast<double>(loop.period_window_cycles);
+      }
+      if (closed) {
+        loop.period_averaged      = true;
+        loop.period_window_ms     = 0.0;
+        loop.period_window_cycles = 0;
+      }
+    }
     loop.previous_cycle_start = cycle_start;
 
     // 1) Take the input
@@ -114,6 +134,7 @@ void HandCore::run_control_loop()
 
     // 3) Watch the link and the drives
     const bool receiving = watch_link(loop, cycle_count, communication_loss_cycles);
+    watch_settle(loop, actuator_status, cycle_count, settle_cycles);
     watch_actuator_errors(loop, actuator_status, cycle_count);
     observed = lifecycle_.load(std::memory_order_relaxed);
 
@@ -159,9 +180,6 @@ void HandCore::run_control_loop()
     }
 
     // 5) Judge the stop and the homing
-    // Link liveness, which unlike a latch returns to true on recovery
-    check_communication_.store(control_session ? (receiving && write_ok) : receiving,
-                               std::memory_order_relaxed);
     watch_drive_state(loop, receiving, write_ok, cycle_count, stop_timeout_cycles);
     watch_homing(loop, cycle_count);
 
@@ -184,11 +202,20 @@ void HandCore::run_control_loop()
     Diagnostics diagnostics{};
     diagnostics.loop_health.cycles          = cycle_count;
     diagnostics.loop_health.deadline_misses = loop.deadline_misses;
-    diagnostics.loop_health.period_ms       = last_period_ms;
+    diagnostics.loop_health.period_ms       = loop.mean_period_ms;
     diagnostics.loop_health.compute_ms      = compute_ms;
+    comms_.fill_link_health(diagnostics.link_health, static_cast<std::uint32_t>(communication_loss_cycles),
+                            kCycleMs);
+
+    // A slot still all 0 after the settle time is an actuator that never reported
+    const bool judge_silence = loop.settled && connection_mode_ != ConnectionMode::TactileOnly;
+    const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       diagnostics.actuator_health[i].enabled             = actuator_status.enabled[i];
       diagnostics.actuator_health[i].actuator_error_code = actuator_status.error_code[i];
+      if (judge_silence && actuator_status.silent[i] && !disabled[i]) {
+        diagnostics.actuator_health[i].issue = ActuatorIssue::NoResponse;
+      }
     }
     diagnostics_buffer_.write(diagnostics);
 
@@ -208,27 +235,65 @@ void HandCore::run_control_loop()
 
 // ------------------------------ Loop internals ------------------------------
 
-// Silence makes the state stale, so it faults from any lifecycle and only clear_fault() recovers
+// A lost hand frame makes the state stale, so it faults from any lifecycle and only clear_fault()
+// recovers. A lost tactile frame faults only a running hand under a StrictSafe tactile policy, and
+// the rest show it in link_health
 bool HandCore::watch_link(LoopState& loop, std::uint64_t cycle, long loss_cycles)
 {
-  // Mirror the first frame for the connect() wait
-  if (!loop.first_frame_reported && comms_.any_frame_received()) {
-    check_first_frame_.store(true, std::memory_order_relaxed);
+  // Mirror the frames for the connect() wait
+  const std::uint16_t seen = comms_.frames_seen();
+  check_frames_seen_.store(seen, std::memory_order_relaxed);
+  if (!loop.first_frame_reported && required_frames_arrived(seen)) {
     loop.first_frame_reported = true;
+    loop.first_frame_cycle    = cycle;
+    check_first_frame_.store(true, std::memory_order_relaxed);
   }
-  if (!comms_.any_frame_received()) {
+  if (!loop.first_frame_reported) {
     return false;
   }
 
-  // The loop does not run on after a lost link, so this edge is the only report of the silence
-  const bool receiving = comms_.cycles_since_last_frame() <= loss_cycles;
-  if (loop.previous_receiving && !receiving &&
-      lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
+  const bool reads_hand = connection_mode_ != ConnectionMode::TactileOnly;
+  const std::uint16_t lost = comms_.frames_lost(static_cast<std::uint32_t>(loss_cycles));
+  const std::uint16_t hand_lost = reads_hand ? (lost & canfd::kHandFrameMask) : 0;
+  const bool watches_tactile = connection_mode_ == ConnectionMode::HandAndTactile &&
+                               tactile_safety_policy_ == SafetyPolicy::StrictSafe &&
+                               lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running;
+  const std::uint16_t tactile_lost = watches_tactile ? (lost & canfd::kTactileFrameMask) : 0;
+
+  // The loop does not run on after a lost link, so this is the only report of the silence
+  // With the hand frames still arriving the drives can still take the quick stop
+  if ((hand_lost | tactile_lost) != 0 && lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
     const auto anomaly = static_cast<std::int32_t>(comms_.last_receive_anomaly());
-    enter_faulted(loop, error_code::kReceiveLost, cycle, anomaly, false);
+    enter_faulted(loop, error_code::kReceiveLost, cycle, anomaly, hand_lost == 0,
+                  static_cast<std::uint16_t>(hand_lost | tactile_lost));
   }
-  loop.previous_receiving = receiving;
-  return receiving;
+  return hand_lost == 0;
+}
+
+void HandCore::watch_settle(LoopState& loop, const ActuatorStatus& actuator_status, std::uint64_t cycle,
+                            long settle_cycles)
+{
+  if (loop.settled || !loop.first_frame_reported) return;
+  if (cycle - loop.first_frame_cycle < static_cast<std::uint64_t>(settle_cycles)) return;
+  loop.settled = true;
+  check_settled_.store(true, std::memory_order_release);
+
+  // What the mode reads but did not get, which connect() does not wait for in every mode
+  std::uint16_t reads = 0;
+  if (connection_mode_ != ConnectionMode::TactileOnly) reads |= canfd::kHandFrameMask;
+  if (connection_mode_ != ConnectionMode::HandOnly) reads |= canfd::kTactileFrameMask;
+  const std::uint16_t missing = reads & static_cast<std::uint16_t>(~comms_.frames_seen());
+
+  std::int32_t silent = 0;
+  if (connection_mode_ != ConnectionMode::TactileOnly) {
+    const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (actuator_status.silent[i] && !disabled[i]) silent |= (1 << i);
+    }
+  }
+  if (missing != 0 || silent != 0) {
+    (void)event_ring_.push({RealtimeEventKind::LinkSettled, cycle, -1, missing, silent});
+  }
 }
 
 void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
@@ -253,8 +318,8 @@ void HandCore::watch_drive_state(LoopState& loop, bool receiving, bool write_ok,
   const HandLifecycle observed  = lifecycle_.load(std::memory_order_relaxed);
   if (observed == HandLifecycle::Faulted) return;
 
-  // A decoded frame proves the link, whatever the drives are doing
-  if (observed == HandLifecycle::Disconnected && comms_.any_frame_received()) {
+  // The frames connect() waits for prove the link, whatever the drives are doing
+  if (observed == HandLifecycle::Disconnected && loop.first_frame_reported) {
     lifecycle_.store(HandLifecycle::Connected, std::memory_order_release);
   }
 
@@ -268,6 +333,9 @@ void HandCore::watch_drive_state(LoopState& loop, bool receiving, bool write_ok,
     } else if (loop.stop_cycles > stop_timeout_cycles) {
       const std::uint16_t code =
           receiving && write_ok ? error_code::kQuickStopTimeout : error_code::kQuickStopUnconfirmed;
+      for (std::size_t i = 0; i < kActuatorCount; ++i) {
+        if (comms_.quick_stop_pending(i)) record_issue(i, ActuatorIssue::StopUnconfirmed);
+      }
       enter_faulted(loop, code, cycle, 0, true);
       loop.stop_cycles = 0;
     }
@@ -355,7 +423,7 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
 }
 
 void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle,
-                             std::int32_t detail, bool quick_stop)
+                             std::int32_t detail, bool quick_stop, std::uint16_t frames)
 {
   fault_cause_ = {code, cycle, detail};
 
@@ -367,7 +435,7 @@ void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t 
   RealtimeEventKind kind = RealtimeEventKind::FaultEntered;
   if (code == error_code::kReceiveLost) kind = RealtimeEventKind::ReceiveSilence;
   if (code == error_code::kTransmitFailed) kind = RealtimeEventKind::TransmitFailure;
-  (void)event_ring_.push({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail});
+  (void)event_ring_.push({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, frames});
 }
 
 // Before homing the encoders mean no pose yet, so FK returns NaN

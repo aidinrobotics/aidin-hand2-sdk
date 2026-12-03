@@ -3,8 +3,10 @@
 //      (velocity INT32, current INT16, tactile finger, palm upper, lower and palm2)
 //   2) frames_to_hand_state(): the five finger tactile mapping and the index arithmetic that
 //      flattens the three palm pads into 58 cells
-//   3) frames_to_actuator_status(): the status word enabled mask, error_code to ActuatorErrorCode
+//   3) frames_to_actuator_status(): the status word enabled mask, error_code to ActuatorErrorCode,
+//      and silent only for a slot that is 0 throughout
 //   4) HandSide::Right: a left ID is Unknown and a right ID Decoded, the IDs chosen per side
+//   5) decode() names the state frame it decoded, in the order of the frame masks
 // The LE encode and decode round trip of byte_order_test (position, status word, effort) is not
 // repeated
 
@@ -294,6 +296,15 @@ void test_frames_to_actuator_status()
         "status.error_code[3]: 0xFF24 -> SerialEncoderChannelAError");
   check(status.error_code[4] == static_cast<ActuatorErrorCode>(0x1234),
         "status.error_code[4]: unnamed 0x1234 -> raw cast (no drop)");
+
+  // silent: the status words above already set slots 0 to 5
+  sf.actual_position[7] = 1;
+  ActuatorStatus silent_status{};
+  protocol.frames_to_actuator_status(sf, silent_status);
+  check(!silent_status.silent[0], "status.silent[0]: a status word -> not silent");
+  check(!silent_status.silent[2], "status.silent[2]: status word 0 with an error code -> not silent");
+  check(!silent_status.silent[7], "status.silent[7]: a position alone -> not silent");
+  check(silent_status.silent[8], "status.silent[8]: every value 0 -> silent");
 }
 
 // 4) HandSide::Right: the CAN IDs chosen per side
@@ -336,6 +347,24 @@ void test_right_side_ids()
   }
 }
 
+// 5) decode() names the state frame, bit i of a frame mask being StateFrame i
+void test_decode_names_the_frame()
+{
+  Protocol protocol(HandSide::Left);
+  constexpr std::uint32_t kLeftStateIds[kStateFrameCount] = {
+      0x221, 0x222, 0x223, 0x224, 0x231, 0x232, 0x233, 0x234, 0x235, 0x236, 0x237, 0x238};
+  bool named = true;
+  for (std::size_t i = 0; i < kStateFrameCount; ++i) {
+    StateFrames sf{};
+    StateFrame frame{};
+    auto rx = make_frame(kLeftStateIds[i], 64);
+    named &= protocol.decode(rx, sf, frame) == DecodeResult::Decoded && frame == static_cast<StateFrame>(i);
+  }
+  check(named, "decode(): each of the 12 left state ids names its StateFrame in mask order");
+  check((kHandFrameMask | kTactileFrameMask) == 0x0FFF && (kHandFrameMask & kTactileFrameMask) == 0,
+        "the hand and tactile masks split the 12 frames");
+}
+
 }  // namespace
 
 int main()
@@ -344,6 +373,7 @@ int main()
   test_frames_to_hand_state();
   test_frames_to_actuator_status();
   test_right_side_ids();
+  test_decode_names_the_frame();
 
   if (g_failures == 0) {
     std::printf("protocol_test: PASS\n");

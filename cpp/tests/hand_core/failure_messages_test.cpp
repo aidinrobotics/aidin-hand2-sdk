@@ -54,7 +54,10 @@ struct HandCoreTestPeer {
     });
   }
   static Status enable_control(HandCore& core) { return core.enable_control(); }
-  static Status wait_first_frame(HandCore& core) { return core.wait_first_frame("connect hand"); }
+  static Status wait_first_frame(HandCore& core)
+  {
+    return core.wait_first_frame("connect hand", core.requested_interrupt_epoch_.load());
+  }
   // What destroy() raises first, so a call from another thread meets a destroy in progress
   static void set_destroying(HandCore& core) { core.request_destroy_.store(true); }
   // Back to Disconnected, so the destructor has nothing to stop
@@ -173,7 +176,7 @@ void test_no_first_frame()
 {
   HandCore core(config_without_auto_home());
   check_status(Peer::wait_first_frame(core), 401,
-               "cannot connect hand: no data received from aidin_no_if within 300 ms",
+               "cannot connect hand: no data received from aidin_no_if within 10 s",
                "no frame within the connect wait");
 }
 

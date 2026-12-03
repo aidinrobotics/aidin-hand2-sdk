@@ -27,6 +27,9 @@ namespace
 // 0x2xx for the left hand and 0x1xx for the right
 constexpr char kAutoInterface[] = "auto";
 
+// read() calls a mean interval window spans, 1 s of the 2 ms loop
+constexpr std::uint32_t kLinkWindowCycles = 500;
+
 // Lists the "can*" interfaces in whatever order the kernel gives them
 std::vector<std::string> list_can_interfaces()
 {
@@ -152,8 +155,12 @@ Status HandComms::activate()
   rx_frames_ = {};
   quick_stop_seen_high_ = {};
   last_control_word_ = {};
-  cycles_since_last_frame_ = 0;
-  any_frame_received_ = false;
+  cycles_since_frame_ = {};
+  window_cycles_ = {};
+  window_arrivals_ = {};
+  mean_interval_cycles_ = {};
+  frames_seen_ = 0;
+  frames_averaged_ = 0;
   last_receive_anomaly_ = canfd::DecodeResult::Decoded;
   last_transmit_errno_ = 0;
   homing_.cancel();
@@ -186,17 +193,22 @@ bool HandComms::start_homing()
 bool HandComms::quick_stop_attained() const noexcept
 {
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
-    // A disabled actuator is held at Shutdown and never receives a quick stop, so counting it
-    // would leave the stop unconfirmed forever
-    if (actuator_disabled_[actuator_index]) continue;
-    // Never seen operating, so it was never enabled and cannot hold torque
-    if (!quick_stop_seen_high_[actuator_index]) continue;
-    // A faulted drive holds no torque, and its bit5 is undefined
-    if (rx_frames_.status_word[actuator_index] & status_word::kFault) continue;
-    // bit5 is active low, so 1 means the quick stop has not happened yet
-    if (rx_frames_.status_word[actuator_index] & status_word::kQuickStopActive) return false;
+    if (quick_stop_pending(actuator_index)) return false;
   }
   return true;
+}
+
+bool HandComms::quick_stop_pending(std::size_t actuator_index) const noexcept
+{
+  // A disabled actuator is held at Shutdown and never receives a quick stop, so counting it
+  // would leave the stop unconfirmed forever
+  if (actuator_disabled_[actuator_index]) return false;
+  // Never seen operating, so it was never enabled and cannot hold torque
+  if (!quick_stop_seen_high_[actuator_index]) return false;
+  // A faulted drive holds no torque, and its bit5 is undefined
+  if (rx_frames_.status_word[actuator_index] & status_word::kFault) return false;
+  // bit5 is active low, so 1 means the quick stop has not happened yet
+  return (rx_frames_.status_word[actuator_index] & status_word::kQuickStopActive) != 0;
 }
 
 bool HandComms::drives_enabled() const noexcept
@@ -210,24 +222,25 @@ bool HandComms::read(HandState& hand_state, ActuatorStatus& actuator_status)
   if (!is_active()) {
     return false;
   }
+  // Every frame seen so far ages by one call, and an arrival below resets it
+  for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
+    if (!(frames_seen_ & (1U << frame_index))) continue;
+    if (cycles_since_frame_[frame_index] < UINT32_MAX) ++cycles_since_frame_[frame_index];
+    ++window_cycles_[frame_index];
+  }
+
   // Drains the RX queue, keeping the latest frame per id
-  // Anything other than Decoded leaves received_any false, so the comm-loss timeout still fires,
-  // and another master's command is kept for the event detail
+  // Only Decoded counts as an arrival, so the loss timeout still fires on anything else, and
+  // another master's command is kept for the event detail
   canfd_frame received_frame{};
-  bool received_any = false;
   while (transport_.recv(received_frame)) {
-    const canfd::DecodeResult decode_result = protocol_.decode(received_frame, rx_frames_);
+    canfd::StateFrame frame{};
+    const canfd::DecodeResult decode_result = protocol_.decode(received_frame, rx_frames_, frame);
     if (decode_result == canfd::DecodeResult::Decoded) {
-      received_any = true;
+      record_arrival(frame);
     } else if (decode_result == canfd::DecodeResult::ConflictingCommand) {
       last_receive_anomaly_ = decode_result;
     }
-  }
-  if (received_any) {
-    cycles_since_last_frame_ = 0;
-    any_frame_received_ = true;
-  } else if (cycles_since_last_frame_ < UINT32_MAX) {
-    ++cycles_since_last_frame_;
   }
   // Records which actuators have been seen with bit5 high
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
@@ -242,6 +255,65 @@ bool HandComms::read(HandState& hand_state, ActuatorStatus& actuator_status)
     actuator_status.enabled[actuator_index]    = false;
   }
   return true;
+}
+
+std::uint16_t HandComms::frames_lost(std::uint32_t loss_cycles) const noexcept
+{
+  std::uint16_t lost = 0;
+  for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
+    const auto bit = static_cast<std::uint16_t>(1U << frame_index);
+    if ((frames_seen_ & bit) && cycles_since_frame_[frame_index] > loss_cycles) lost |= bit;
+  }
+  return lost;
+}
+
+void HandComms::fill_link_health(LinkHealth& link, std::uint32_t loss_cycles, float cycle_ms) const noexcept
+{
+  // canfd::StateFrame order
+  float* const fields[canfd::kStateFrameCount] = {
+      &link.position, &link.velocity, &link.current, &link.status_word,
+      &link.thumb, &link.index, &link.middle, &link.ring, &link.baby,
+      &link.palm1_upper, &link.palm1_lower, &link.palm2};
+  const std::uint16_t lost = frames_lost(loss_cycles);
+  for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
+    const auto bit = static_cast<std::uint16_t>(1U << frame_index);
+    if (!(frames_seen_ & bit)) {
+      *fields[frame_index] = 0.0F;
+    } else if (lost & bit) {
+      *fields[frame_index] = -1.0F;
+    } else if (mean_interval_cycles_[frame_index] > 0.0F) {
+      *fields[frame_index] = mean_interval_cycles_[frame_index] * cycle_ms;
+    } else {
+      // One arrival so far, so the gap since it is all there is to show
+      *fields[frame_index] = static_cast<float>(cycles_since_frame_[frame_index] + 1) * cycle_ms;
+    }
+  }
+}
+
+void HandComms::record_arrival(canfd::StateFrame frame) noexcept
+{
+  const auto frame_index = static_cast<std::size_t>(frame);
+  const auto bit = static_cast<std::uint16_t>(1U << frame_index);
+  cycles_since_frame_[frame_index] = 0;
+  if (!(frames_seen_ & bit)) {
+    frames_seen_ |= bit;
+    window_cycles_[frame_index]   = 0;
+    window_arrivals_[frame_index] = 0;
+    return;
+  }
+  ++window_arrivals_[frame_index];
+
+  // The first window reports as it fills, the later ones once they close
+  const bool closed = window_cycles_[frame_index] >= kLinkWindowCycles;
+  if (window_cycles_[frame_index] > 0 && (closed || !(frames_averaged_ & bit))) {
+    mean_interval_cycles_[frame_index] =
+        static_cast<float>(window_cycles_[frame_index]) / static_cast<float>(window_arrivals_[frame_index]);
+  }
+  if (closed) {
+    frames_averaged_ |= bit;
+    window_cycles_[frame_index]   = 0;
+    window_arrivals_[frame_index] = 0;
+  }
 }
 
 bool HandComms::write(const canfd::CommandFrames& command_frames, TransmitMode mode)

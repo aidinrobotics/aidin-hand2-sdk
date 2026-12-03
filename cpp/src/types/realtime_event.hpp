@@ -26,6 +26,9 @@ enum class RealtimeEventKind : std::int32_t {
   // The cycle a tactile bias request took effect
   TactileBiasSet,
   TactileBiasReset,
+
+  // The cycle the link settled with a frame still missing or an actuator still silent
+  LinkSettled,
 };
 
 // Fixed size POD with no strings, rendered into text by the event logging thread
@@ -36,11 +39,12 @@ struct RealtimeEvent {
   // -1 for a whole-hand event
   std::int32_t actuator_index{-1};
 
-  // Per kind: DecodeResult, errno, error code number, drive error code or HomingPhase
+  // Per kind: DecodeResult, errno, error code number, drive error code or HomingPhase, and for
+  // LinkSettled the missing frames, bit i being canfd::StateFrame i
   std::int32_t detail{};
 
-  // HomingFailed only, bit i is actuator i
-  std::int32_t actuator_mask{};
+  // HomingFailed and LinkSettled: bit i is actuator i, ReceiveSilence: bit i is canfd::StateFrame i
+  std::int32_t mask{};
 };
 
 // Written before Faulted is stored, so read it only after lifecycle reads Faulted

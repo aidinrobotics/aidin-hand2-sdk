@@ -29,7 +29,8 @@ class AIDIN_HAND2_EXPORT Hand {
 
   // ------------------------------- Connection -------------------------------
 
-  // Open the CAN socket and start observing, nothing is sent (blocking)
+  // Open the CAN socket and wait up to 10 s for the hand's frames, nothing is sent (blocking)
+  // run(), home() and clear_fault() within 1 s of it wait out the rest of that second
   void connect();
 
   // Stop the actuators if needed and close the CAN socket (blocking)

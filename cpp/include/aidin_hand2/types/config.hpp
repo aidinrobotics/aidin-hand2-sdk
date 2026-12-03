@@ -47,7 +47,11 @@ enum class ConnectionMode {
 //   Safe        clears only UnderVoltage at run() and home(), stops at the 3rd error of a run
 //   StrictSafe  clears none at run() and home(), stops at the 3rd error, UnderVoltage counted
 // An enable lost while running counts as an error
-// For tactile, Safe and StrictSafe stop on lost tactile frames and LooseSafe warns
+// For the tactile frames
+//   LooseSafe   connect() does not wait for them, and a missing one is a warning
+//   Safe        connect() waits for every one, and one lost later is a warning
+//   StrictSafe  as Safe, but one lost while running stops the hand
+// TactileOnly reads whatever tactile frames arrive, whatever the policy
 enum class SafetyPolicy {
   LooseSafe  = 0,
   Safe       = 1,

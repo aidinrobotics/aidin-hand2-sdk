@@ -92,6 +92,48 @@ enum class DecodeResult : int {
   LengthError        = -2,
 };
 
+// The 12 frames the hand sends, also the bit order of a frame mask
+enum class StateFrame : std::uint8_t {
+  Position,
+  Velocity,
+  Current,
+  StatusWord,
+  Thumb,
+  Index,
+  Middle,
+  Ring,
+  Baby,
+  Palm1Upper,
+  Palm1Lower,
+  Palm2,
+};
+
+constexpr std::size_t kStateFrameCount = 12;
+
+// Frame masks, bit i is StateFrame i
+constexpr std::uint16_t kHandFrameMask    = 0x000F;
+constexpr std::uint16_t kTactileFrameMask = 0x0FF0;
+
+// StateFrame name, the same as its LinkHealth field
+[[nodiscard]] constexpr const char* to_string(StateFrame frame) noexcept
+{
+  switch (frame) {
+    case StateFrame::Position: return "position";
+    case StateFrame::Velocity: return "velocity";
+    case StateFrame::Current: return "current";
+    case StateFrame::StatusWord: return "status_word";
+    case StateFrame::Thumb: return "thumb";
+    case StateFrame::Index: return "index";
+    case StateFrame::Middle: return "middle";
+    case StateFrame::Ring: return "ring";
+    case StateFrame::Baby: return "baby";
+    case StateFrame::Palm1Upper: return "palm1_upper";
+    case StateFrame::Palm1Lower: return "palm1_lower";
+    case StateFrame::Palm2: return "palm2";
+  }
+  return "unknown";
+}
+
 // Computed once per side in the Protocol constructor
 struct HandCanIds {
   std::uint32_t state_position;
@@ -120,7 +162,8 @@ class Protocol {
   // Sets the five TX frame headers, once after open
   void init_tx(TxFrames& tx) const;
 
-  // Frame to signal
+  // Frame to signal, and which state frame it was when Decoded
+  DecodeResult decode(const canfd_frame& rx, StateFrames& frames, StateFrame& frame) const;
   DecodeResult decode(const canfd_frame& rx, StateFrames& frames) const;
 
   // Signal to frame payload

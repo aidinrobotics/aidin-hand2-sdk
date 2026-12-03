@@ -83,7 +83,8 @@ void HandCore::log_pending_events()
         break;
       case RealtimeEventKind::ReceiveSilence:
         log_critical(hand_side_, error_code::kReceiveLost,
-                     "communication lost (no RX" + receive_anomaly_suffix(event.detail) + ")");
+                     "communication lost (no " + frame_list(static_cast<std::uint16_t>(event.mask)) +
+                         receive_anomaly_suffix(event.detail) + ")");
         break;
       case RealtimeEventKind::TransmitFailure:
         log_critical(hand_side_, error_code::kTransmitFailed,
@@ -115,7 +116,7 @@ void HandCore::log_pending_events()
                     to_hex16(static_cast<std::uint16_t>(event.detail)));
         } else {
           const auto outcome = static_cast<HomingOutcome>(event.detail);
-          const std::string actuators = actuator_mask_text(event.actuator_mask);
+          const std::string actuators = actuator_mask_text(event.mask);
           log_warn(hand_side_, error_code::kHomingFailed,
                    std::string("homing failed at ") + homing_phase_text(homing_failure_phase(outcome)) +
                        ": " + homing_failure_reason(outcome) +
@@ -127,6 +128,15 @@ void HandCore::log_pending_events()
         break;
       case RealtimeEventKind::TactileBiasReset:
         log_info(hand_side_, "tactile bias reset, tactile values are raw again");
+        break;
+      case RealtimeEventKind::LinkSettled:
+        // A status word of 0 is also what a drive still booting reports
+        if (event.detail != 0) {
+          log_warn(hand_side_, "frames not arriving: " + frame_list(static_cast<std::uint16_t>(event.detail)));
+        }
+        if (event.mask != 0) {
+          log_warn(hand_side_, "actuators not responding or still booting: " + actuator_mask_text(event.mask));
+        }
         break;
     }
   }

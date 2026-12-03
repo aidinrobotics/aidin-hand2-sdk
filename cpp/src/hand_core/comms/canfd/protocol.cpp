@@ -152,6 +152,12 @@ void Protocol::init_tx(TxFrames& tx) const
 
 DecodeResult Protocol::decode(const canfd_frame& rx, StateFrames& frames) const
 {
+  StateFrame frame{};
+  return decode(rx, frames, frame);
+}
+
+DecodeResult Protocol::decode(const canfd_frame& rx, StateFrames& frames, StateFrame& frame) const
+{
   if (rx.can_id & CAN_ERR_FLAG) {
     return DecodeResult::Error;
   }
@@ -161,41 +167,53 @@ DecodeResult Protocol::decode(const canfd_frame& rx, StateFrames& frames) const
   if (id == ids_.state_position) {
     if (rx.len < kLenPosition) return DecodeResult::LengthError;
     read_int32_array(frames.actual_position, rx.data);
+    frame = StateFrame::Position;
   } else if (id == ids_.state_velocity) {
     if (rx.len < kLenVelocity) return DecodeResult::LengthError;
     read_int32_array(frames.actual_velocity, rx.data);
+    frame = StateFrame::Velocity;
   } else if (id == ids_.state_current) {
     if (rx.len < kLenCurrent) return DecodeResult::LengthError;
     read_int16_array(frames.actual_current, rx.data);
+    frame = StateFrame::Current;
   } else if (id == ids_.state_status_word) {
     // statusword frame: status(0~31B) + error(32~63B).
     if (rx.len < kLenStatus) return DecodeResult::LengthError;
     read_uint16_array(frames.status_word, rx.data);
     read_uint16_array(frames.error_code,  rx.data + 32);
+    frame = StateFrame::StatusWord;
   } else if (id == ids_.tactile_finger[0]) {
     if (rx.len < kLenFinger) return DecodeResult::LengthError;
     read_uint16_array(frames.tactile_thumb, rx.data);
+    frame = StateFrame::Thumb;
   } else if (id == ids_.tactile_finger[1]) {
     if (rx.len < kLenFinger) return DecodeResult::LengthError;
     read_uint16_array(frames.tactile_index, rx.data);
+    frame = StateFrame::Index;
   } else if (id == ids_.tactile_finger[2]) {
     if (rx.len < kLenFinger) return DecodeResult::LengthError;
     read_uint16_array(frames.tactile_middle, rx.data);
+    frame = StateFrame::Middle;
   } else if (id == ids_.tactile_finger[3]) {
     if (rx.len < kLenFinger) return DecodeResult::LengthError;
     read_uint16_array(frames.tactile_ring, rx.data);
+    frame = StateFrame::Ring;
   } else if (id == ids_.tactile_finger[4]) {
     if (rx.len < kLenFinger) return DecodeResult::LengthError;
     read_uint16_array(frames.tactile_baby, rx.data);
+    frame = StateFrame::Baby;
   } else if (id == ids_.tactile_palm1_upper) {
     if (rx.len < kLenPalmUp) return DecodeResult::LengthError;
     read_uint16_array(frames.palm1_upper, rx.data);
+    frame = StateFrame::Palm1Upper;
   } else if (id == ids_.tactile_palm1_lower) {
     if (rx.len < kLenPalmLow) return DecodeResult::LengthError;
     read_uint16_array(frames.palm1_lower, rx.data);
+    frame = StateFrame::Palm1Lower;
   } else if (id == ids_.tactile_palm2) {
     if (rx.len < kLenPalm2) return DecodeResult::LengthError;
     read_uint16_array(frames.palm2, rx.data);
+    frame = StateFrame::Palm2;
   } else if (id == ids_.cmd_target_position || id == ids_.cmd_target_effort ||
              id == ids_.cmd_control_word || id == ids_.cmd_mode_of_operation ||
              id == ids_.cmd_homing_method) {
@@ -250,6 +268,9 @@ void Protocol::frames_to_actuator_status(const StateFrames& frames, ActuatorStat
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     status.enabled[i]    = status_word::is_operation_enabled(frames.status_word[i]);
     status.error_code[i] = static_cast<ActuatorErrorCode>(frames.error_code[i]);
+    status.silent[i]     = frames.actual_position[i] == 0 && frames.actual_velocity[i] == 0 &&
+                           frames.actual_current[i] == 0 && frames.status_word[i] == 0 &&
+                           frames.error_code[i] == 0;
   }
 }
 
