@@ -172,6 +172,7 @@ std::string fault_phrase(std::uint16_t fault_code)
     case error_code::kTransmitFailed:        return "CAN TX failed";
     case error_code::kQuickStopTimeout:      return "quick stop timed out";
     case error_code::kErrorLimitReached:     return "actuator error limit reached";
+    case error_code::kErrorClearFailed:      return "actuator errors not cleared";
     case error_code::kControlLoopTerminated: return "control loop terminated";
     default:                                 break;
   }

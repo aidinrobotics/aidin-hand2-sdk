@@ -77,6 +77,8 @@ constexpr std::uint16_t kErrorReported               = 502;
 constexpr std::uint16_t kEnableTimeout               = 503;
 constexpr std::uint16_t kHomingFailed                = 504;
 constexpr std::uint16_t kQuickStopTimeout            = 505;
+
+// An actuator error not cleared, in its recovery time while running or by clear_fault()
 constexpr std::uint16_t kErrorClearFailed            = 506;
 
 // Actuator errors or enable losses while running reached the safety policy limit

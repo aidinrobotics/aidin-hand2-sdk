@@ -164,7 +164,7 @@ void test_cause_phrases()
   check(fault_phrase(error_code::kNoFirstFrame) == "fault clear failed", "phrase: clear_fault() reopen failed");
   check(fault_phrase(error_code::kInterfaceDown) == "fault clear failed", "phrase: clear_fault() interface failed");
   check(fault_phrase(error_code::kNoResponse) == "fault clear failed", "phrase: clear_fault() no response");
-  check(fault_phrase(error_code::kErrorClearFailed) == "fault clear failed", "phrase: clear_fault() error not cleared");
+  check(fault_phrase(error_code::kErrorClearFailed) == "actuator errors not cleared", "phrase: E506");
   check(fault_phrase(0).empty(), "phrase: 0 is empty");
 
   // transmit_errno_suffix, empty for 0 or less, the errno otherwise

@@ -34,7 +34,8 @@
 //   N. In a run, the third counted actuator error or enable loss faults the hand with E507 and
 //      marks the actuators in error, UnderVoltage is not counted under Safe and nothing under
 //      LooseSafe, and errors in the same cycle all count. Uncounted errors repeating within a
-//      second are written once and counted after that
+//      second are written once and counted after that. An error still there after 100 ms, or
+//      after 1 s for an UnderVoltage under Safe, faults the hand with E506 whatever the count
 //   O. A homing whose drives never enable fails home() with E504 naming the phase, marks each
 //      actuator HomingEnableTimeout and returns to Connected
 //
@@ -643,6 +644,25 @@ void test_error_limit()
   diagnostics = after_errors(SafetyPolicy::Safe, [] { mock::set_drives_enable(false); });
   check(diagnostics.error_code == error_code::kErrorLimitReached, "N: enable losses without an error code count too");
   check(diagnostics.actuator_health[5].issue == ActuatorIssue::ErrorLimitReached, "N: and are marked");
+
+  // The mock keeps the code up, as a drive whose reset does not take
+  const auto stays = [](unsigned code, int ms) {
+    return [code, ms] {
+      mock::set_error_code(1u << 2, code);
+      std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    };
+  };
+  refusal.clear();
+  diagnostics = after_errors(SafetyPolicy::Safe, stays(kOverCurrent, 200), &refusal);
+  check(diagnostics.error_code == error_code::kErrorClearFailed, "N: an error not cleared in 100 ms faults the hand, E506");
+  check(diagnostics.actuator_health[2].issue == ActuatorIssue::ErrorClearFailed, "N: and marks the actuator");
+  check(refusal.find("actuator errors not cleared: 2 OverCurrentError") != std::string::npos, "N: a refused call names it");
+  diagnostics = after_errors(SafetyPolicy::Safe, stays(kUnderVoltage, 500));
+  check(diagnostics.lifecycle == HandLifecycle::Running, "N: Safe gives an UnderVoltage 1 s");
+  diagnostics = after_errors(SafetyPolicy::Safe, stays(kUnderVoltage, 1200));
+  check(diagnostics.error_code == error_code::kErrorClearFailed, "N: and faults on one that lasts longer");
+  diagnostics = after_errors(SafetyPolicy::LooseSafe, stays(kOverCurrent, 200));
+  check(diagnostics.lifecycle == HandLifecycle::Running, "N: LooseSafe has no recovery time");
 }
 
 // O. The drives never leave Switch On Disabled, so homing runs out its 4 s enable window

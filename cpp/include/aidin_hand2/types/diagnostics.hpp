@@ -117,7 +117,8 @@ enum class ActuatorIssue : std::uint8_t {
   // Homing step 6 SetHome did not finish in time
   HomingSetHomeTimeout = 9,
 
-  // clear_fault() could not clear its error (E506)
+  // Its error or enable loss was not cleared, in its recovery time while running or by
+  // clear_fault() (E506)
   ErrorClearFailed = 10,
 };
 

@@ -308,6 +308,9 @@ class HandCore {
     bool                             counting{false};
     std::array<bool, kActuatorCount> previous_enabled{};
 
+    // Per actuator, the cycle by which an error or enable loss has to be gone, 0 = none pending
+    std::array<std::uint64_t, kActuatorCount> recovery_deadline{};
+
     // Cycles spent waiting on the current stop, 0 while none is pending
     long stop_cycles{0};
 
@@ -347,7 +350,7 @@ class HandCore {
                     long settle_cycles);
 
   // Logs each actuator error, and in a run counts them with the enable losses against the hand
-  // policy, faulting the hand at kErrorLimit
+  // policy, faulting the hand at kErrorLimit or on one not recovered in time
   void watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                              std::uint64_t cycle);
 
@@ -456,9 +459,10 @@ class HandCore {
   // [logging]
   std::uint64_t count_reported_dropped_{0};
 
-  // [logging] the E507 block, written once its last actuator line has arrived
-  std::string last_limit_text_;
-  int         count_limit_lines_{0};
+  // [logging] the E507 or E506 block, written once its last actuator line has arrived
+  std::uint16_t fault_block_code_{0};
+  std::string   fault_block_text_;
+  int           count_fault_block_lines_{0};
 
   // [logging] one second of an actuator's uncounted errors, opened by the error line it follows
   struct RepeatWindow {

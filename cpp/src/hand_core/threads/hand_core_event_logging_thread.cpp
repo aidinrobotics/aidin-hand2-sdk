@@ -94,24 +94,32 @@ void HandCore::log_pending_events()
         write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " EnableLost" +
                                      count_text(event.mask, kErrorLimit));
         break;
-      case RealtimeEventKind::ErrorLimitReached: {
+      case RealtimeEventKind::ErrorLimitReached:
+      case RealtimeEventKind::ErrorNotCleared: {
         // The actuator lines follow, and the block is written with the last of them
-        count_limit_lines_ = 0;
+        count_fault_block_lines_ = 0;
         for (std::size_t i = 0; i < kActuatorCount; ++i) {
-          if (event.mask & (1 << i)) ++count_limit_lines_;
+          if (event.mask & (1 << i)) ++count_fault_block_lines_;
         }
-        const std::string limit = std::to_string(kErrorLimit);
-        last_limit_text_ = "actuator error limit reached (" + limit + " of " + limit + "), " +
-                           std::to_string(count_limit_lines_) +
-                           (count_limit_lines_ == 1 ? " actuator in error:" : " actuators in error:");
-        if (count_limit_lines_ == 0) write(LogLevel::Critical, error_code::kErrorLimitReached, last_limit_text_);
+        const std::string actuators =
+            std::to_string(count_fault_block_lines_) + (count_fault_block_lines_ == 1 ? " actuator" : " actuators");
+        if (event.kind == RealtimeEventKind::ErrorLimitReached) {
+          const std::string limit = std::to_string(kErrorLimit);
+          fault_block_code_ = error_code::kErrorLimitReached;
+          fault_block_text_ = "actuator error limit reached (" + limit + " of " + limit + "), " + actuators + " in error:";
+        } else {
+          fault_block_code_ = error_code::kErrorClearFailed;
+          fault_block_text_ = "actuator errors not cleared in time, " + actuators + ":";
+        }
+        if (count_fault_block_lines_ == 0) write(LogLevel::Critical, fault_block_code_, fault_block_text_);
         break;
       }
-      case RealtimeEventKind::ErrorLimitActuator:
-        last_limit_text_ += "\nactuator " + std::to_string(event.actuator_index) + " " +
-                            (event.detail == 0 ? std::string("EnableLost")
-                                               : actuator_error_text(static_cast<ActuatorErrorCode>(event.detail)));
-        if (--count_limit_lines_ == 0) write(LogLevel::Critical, error_code::kErrorLimitReached, last_limit_text_);
+      case RealtimeEventKind::FaultActuator:
+        fault_block_text_ += "\nactuator " + std::to_string(event.actuator_index) + " " +
+                             (event.detail == 0 ? std::string("EnableLost")
+                                                : actuator_error_text(static_cast<ActuatorErrorCode>(event.detail))) +
+                             (event.mask > 0 ? " for " + std::to_string(event.mask) + " ms" : "");
+        if (--count_fault_block_lines_ == 0) write(LogLevel::Critical, fault_block_code_, fault_block_text_);
         break;
       case RealtimeEventKind::ActuatorErrorCleared:
         write(LogLevel::Info, 0, "actuator " + std::to_string(event.actuator_index) + " error cleared");

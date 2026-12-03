@@ -39,6 +39,11 @@ constexpr long kPeriodWindowMs = 1000;
 // Quick stop frames sent after a fault that left the link up, before the loop ends
 constexpr int kFaultQuickStopCycles = 30;
 
+// How long a running actuator has to be back in Operation Enabled without an error, and the
+// longer time Safe gives an UnderVoltage, which a sagging supply can hold for a while
+constexpr long kRecoveryMs             = 100;
+constexpr long kUnderVoltageRecoveryMs = 1000;
+
 // Joint index of an active joint: thumb j0..j3, then j1..j3 of each long finger, skipping each j4
 std::size_t joint_of_active(std::size_t active);
 
@@ -318,22 +323,40 @@ void HandCore::watch_settle(LoopState& loop, const ActuatorStatus& actuator_stat
 
 // A run counts from 0, homing and a pending stop being outside it. Each actuator counts once for a
 // new error or for leaving Operation Enabled without one, LooseSafe counts nothing and Safe leaves
-// out UnderVoltage. The control word ladder resets and re-enables the actuator either way
+// out UnderVoltage. The control word ladder resets and re-enables the actuator either way, and
+// outside LooseSafe one not back within its recovery time faults the hand, counted or not
 void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                                      std::uint64_t cycle)
 {
   const bool counting = lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running &&
                         !comms_.is_homing() && !stop_pending_.load(std::memory_order_relaxed);
+  const bool timed = hand_safety_policy_ != SafetyPolicy::LooseSafe;
+  const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+  const auto recovery_ms = [this](ActuatorErrorCode code) {
+    return hand_safety_policy_ == SafetyPolicy::Safe && code == ActuatorErrorCode::UnderVoltageError
+               ? kUnderVoltageRecoveryMs
+               : kRecoveryMs;
+  };
+  const auto recovery_end = [&](ActuatorErrorCode code) {
+    return cycle + static_cast<std::uint64_t>(recovery_ms(code) * 1000000L / kPeriodNanoseconds);
+  };
+
   if (counting && !loop.counting) {
     loop.error_count      = 0;
     loop.previous_enabled = actuator_status.enabled;
+
+    // An actuator still in error when the run begins gets its recovery time from here, uncounted
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      const bool down = actuator_status.error_code[i] != ActuatorErrorCode::None || !actuator_status.enabled[i];
+      loop.recovery_deadline[i] = timed && !disabled[i] && down ? recovery_end(actuator_status.error_code[i]) : 0;
+    }
   }
   loop.counting = counting;
 
-  const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
   std::array<bool, kActuatorCount> error_set{};
   std::array<bool, kActuatorCount> enable_lost{};
   std::array<int, kActuatorCount>  ordinal{};
+  std::int32_t not_recovered = 0;
   int count = loop.error_count;
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     const ActuatorErrorCode code = actuator_status.error_code[i];
@@ -356,6 +379,19 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
                         (error_set[i] && hand_safety_policy_ == SafetyPolicy::Safe &&
                          code == ActuatorErrorCode::UnderVoltageError);
     if (counting && !disabled[i] && (error_set[i] || enable_lost[i]) && !waived) ordinal[i] = ++count;
+
+    // The time runs from the first of a row of errors, and a later one may only shorten it
+    if (counting && timed && !disabled[i]) {
+      std::uint64_t& deadline = loop.recovery_deadline[i];
+      if (code == ActuatorErrorCode::None && actuator_status.enabled[i]) {
+        deadline = 0;
+      } else {
+        if (error_set[i] || enable_lost[i]) {
+          deadline = deadline == 0 ? recovery_end(code) : std::min(deadline, recovery_end(code));
+        }
+        if (deadline != 0 && cycle >= deadline) not_recovered |= (1 << i);
+      }
+    }
   }
 
   // The cycle that reaches the limit lists every actuator in error then, instead of counting past it
@@ -371,7 +407,7 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
     enter_faulted(loop, error_code::kErrorLimitReached, cycle, 0, true, in_error);
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       if (!(in_error & (1 << i))) continue;
-      push_event({RealtimeEventKind::ErrorLimitActuator, cycle, static_cast<std::int32_t>(i),
+      push_event({RealtimeEventKind::FaultActuator, cycle, static_cast<std::int32_t>(i),
                   static_cast<std::int32_t>(actuator_status.error_code[i])});
     }
     return;
@@ -385,6 +421,19 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
     }
     if (enable_lost[i]) {
       push_event({RealtimeEventKind::ActuatorEnableLost, cycle, static_cast<std::int32_t>(i), 0, ordinal[i]});
+    }
+  }
+
+  if (not_recovered != 0 && lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (not_recovered & (1 << i)) record_issue(i, ActuatorIssue::ErrorClearFailed);
+    }
+    enter_faulted(loop, error_code::kErrorClearFailed, cycle, 0, true, not_recovered);
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (!(not_recovered & (1 << i))) continue;
+      const ActuatorErrorCode code = actuator_status.error_code[i];
+      push_event({RealtimeEventKind::FaultActuator, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(code), static_cast<std::int32_t>(recovery_ms(code))});
     }
   }
 }
@@ -506,6 +555,9 @@ void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t 
   if (code == error_code::kReceiveLost) kind = RealtimeEventKind::ReceiveSilence;
   if (code == error_code::kTransmitFailed) kind = RealtimeEventKind::TransmitFailure;
   if (code == error_code::kErrorLimitReached) kind = RealtimeEventKind::ErrorLimitReached;
+
+  // The loop's own recovery time names actuators, a clear_fault() that left errors behind does not
+  if (code == error_code::kErrorClearFailed && mask != 0) kind = RealtimeEventKind::ErrorNotCleared;
   push_event({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, mask});
 }
 

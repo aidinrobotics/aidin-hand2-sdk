@@ -20,9 +20,10 @@ enum class RealtimeEventKind : std::int32_t {
   ActuatorErrorCleared,
   ActuatorEnableLost,
 
-  // The E507 fault, then one ErrorLimitActuator per actuator in error that cycle
+  // The E507 and E506 faults of a run, each followed by one FaultActuator per actuator it names
   ErrorLimitReached,
-  ErrorLimitActuator,
+  ErrorNotCleared,
+  FaultActuator,
   HomingPhaseEntered,
   HomingCompleted,
   HomingFailed,
@@ -56,9 +57,9 @@ struct RealtimeEvent {
   // LoopPeriodNormal the mean period in us
   std::int32_t detail{};
 
-  // HomingFailed, LinkSettled and ErrorLimitReached: bit i is actuator i, ReceiveSilence: bit i is
-  // canfd::StateFrame i, ActuatorErrorSet and ActuatorEnableLost: the count in this run, 0 = not
-  // counted
+  // HomingFailed, LinkSettled, ErrorLimitReached and ErrorNotCleared: bit i is actuator i,
+  // ReceiveSilence: bit i is canfd::StateFrame i, ActuatorErrorSet and ActuatorEnableLost: the count
+  // in this run, 0 = not counted, FaultActuator: the recovery time in ms it ran out, 0 = none
   std::int32_t mask{};
 
   // CLOCK_REALTIME ns of the cycle it happened in, which its log line is written at

@@ -607,13 +607,16 @@ Status HandCore::check_allowed(HandAction action, bool require_homed) const
   const std::uint16_t fault_code = observed == HandLifecycle::Faulted ? fault_cause_.code : 0;
   Status allowed = check_action_allowed(action, requested, observed, request_destroy_.load(), fault_code, homed);
 
-  // The limit's refusal names the actuators that reached it, as its log does
-  if (allowed.code == error_code::kErrorLimitReached && !allowed.message.empty() && allowed.message.back() == ')') {
+  // The refusal of a fault actuators caused names them, as its log does
+  const ActuatorIssue marked = allowed.code == error_code::kErrorLimitReached ? ActuatorIssue::ErrorLimitReached
+                               : allowed.code == error_code::kErrorClearFailed ? ActuatorIssue::ErrorClearFailed
+                                                                               : ActuatorIssue::None;
+  if (marked != ActuatorIssue::None && !allowed.message.empty() && allowed.message.back() == ')') {
     const Diagnostics latest = read_diagnostics();
     std::string list;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       const ActuatorHealth& actuator = latest.actuator_health[i];
-      if (actuator.issue != ActuatorIssue::ErrorLimitReached) continue;
+      if (actuator.issue != marked) continue;
       if (!list.empty()) list += ", ";
       list += std::to_string(i) + " " +
               (actuator.actuator_error_code == ActuatorErrorCode::None ? "EnableLost" : to_string(actuator.actuator_error_code));
