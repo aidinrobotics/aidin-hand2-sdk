@@ -9,7 +9,7 @@
 //
 // home() blocks until it finishes, so the encoder counts are printed on either side of it
 // rather than during. What they show is the reference being built: nothing meaningful before,
-// the hard stop at -1000 straight after, and 0 once the fingers back off it.
+// the hard stop at 0 straight after, and 1000 once the fingers back off it.
 //
 // Run as: 04_homing [right|left] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand. home() drives every finger into its hard stop, so clear the space around
@@ -134,21 +134,22 @@ int main(int argc, char** argv)
     std::printf("[example] home() returned, homing_state = %s\n\n", to_string(hand.get_diagnostics().homing_state));
 
     // 6) The counts after homing. They are now measured from the hard stops, which is what
-    //    makes a joint target mean the same thing on every run. Every one of them reads -1000
-    //    rather than 0: the SDK zero sits a fixed 1000 counts off the hard stop, and the fingers
-    //    are still pressed into that stop at this instant. Step 8 is where they back off it.
+    //    makes a joint target mean the same thing on every run. Every one of them reads about 0:
+    //    count 0 is the hard stop itself, and the fingers are still pressed into it at this
+    //    instant. The SDK then holds them 1000 counts off it.
     const HandState after = hand.get_state();
-    print_section("counts after homing — the hard stop itself, so every one reads -1000");
+    print_section("counts after homing, the hard stop itself, so every one reads about 0");
     print_count_table(after);
 
     // 7) The same command as step 2, unchanged. Homing is the only thing that happened in
-    //    between, and homing also left a command holding the zero pose, so this replaces it.
+    //    between, and homing also left a command holding 1000 counts, so this replaces it.
+    //    Its 0 rad targets are count 0, the hard stop, so the SDK sends each one at 1000.
     hand.set_command(zero_pose);
     std::printf("[example] after homing — the same command was accepted\n\n");
 
     // 8) Give the fingers 2 s to leave the hard stop, then print the counts once. This is the
-    //    half of the reference the table in step 6 cannot show on its own: -1000 was the stop
-    //    itself, and this is the SDK zero the joint target was resolved against.
+    //    half of the reference the table in step 6 cannot show on its own: 0 was the stop
+    //    itself, and 1000 is the least target the SDK sends.
     //
     //    The wait prints nothing. Redrawing a table in place would need the cursor moved back
     //    over it, and the RT logging thread writes to stderr at times of its own — one log line
@@ -156,7 +157,7 @@ int main(int argc, char** argv)
     for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    print_section("settled off the hard stop — the counts have reached the SDK zero");
+    print_section("settled off the hard stop, every count reads about 1000");
     print_count_table(hand.get_state());
 
     // 9) A failed homing is E504, whose message names the actuators, and a fault later on costs

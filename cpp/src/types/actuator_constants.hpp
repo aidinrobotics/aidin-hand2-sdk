@@ -18,4 +18,7 @@ struct ActuatorConstants {
   double motor_inertia_kg_m2;
 };
 
+// count, the least position target a command gets, keeping each actuator off its hard stop at 0
+constexpr int kMinTargetCount = 1000;
+
 }  // namespace aidin_hand2

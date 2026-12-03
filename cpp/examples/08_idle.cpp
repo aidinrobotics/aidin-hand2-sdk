@@ -107,8 +107,8 @@ int main(int argc, char** argv)
     //    ends it, because Running is the only state that accepts one. Coming back, the SDK
     //    fills in a first command rather than leaving the drives uncommanded.
     //
-    //    Homing is one such path, and it lands on an ActuatorPositionCommand of all zeros —
-    //    the pose it just finished defining.
+    //    Homing is one such path, and it lands on an ActuatorPositionCommand of 1000 on every
+    //    actuator, which holds the fingers just off the hard stops it found.
     hand.home();
     std::printf("[example] back in Running by homing, mode = %s\n",
                 to_string(hand.get_command_mode()));

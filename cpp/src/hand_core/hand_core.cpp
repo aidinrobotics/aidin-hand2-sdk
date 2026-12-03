@@ -32,9 +32,6 @@ namespace
 constexpr double kDefaultMaxEffort = 1000.0;
 constexpr double kMaxEffortLimit   = 2000.0;
 
-// count, where every actuator holds after homing, off the hard stop at 0
-constexpr double kHomeHoldCount = 1000.0;
-
 // Characters, the rules and the key column of the Connection Info block
 constexpr std::size_t kInfoRuleWidth = 68;
 constexpr std::size_t kInfoKeyWidth  = 12;
@@ -369,8 +366,13 @@ Status HandCore::set_command(const ActuatorPositionCommand& command)
     return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
   last_command_was_rejected_.store(false, std::memory_order_relaxed);
+  // Only a caller's target is raised: the SDK's own hold before homing has no hard stop to keep off
+  ActuatorPositionCommand raised_command = command;
+  for (double& target : raised_command.target) {
+    target = std::max(target, static_cast<double>(kMinTargetCount));
+  }
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = command;
+  staging_command_.controller = raised_command;
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -936,11 +938,11 @@ void HandCore::reset_command_to_idle()
   command_buffer_.write(staging_command_);
 }
 
-// The hand backs out of the push pose to kHomeHoldCount and holds there, off the stop at count 0
+// The hand backs out of the push pose to kMinTargetCount and holds there, off the stop at count 0
 void HandCore::set_command_to_home_hold()
 {
   ActuatorPositionCommand hold{};
-  hold.target.fill(kHomeHoldCount);
+  hold.target.fill(kMinTargetCount);
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = hold;
   command_buffer_.write(staging_command_);

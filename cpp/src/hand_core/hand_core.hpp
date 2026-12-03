@@ -228,7 +228,7 @@ class HandCore {
   void republish_staged();
   void reset_command_to_idle();
 
-  // Hold actuator position 0 right after homing
+  // Hold every actuator at kMinTargetCount right after homing
   void set_command_to_home_hold();
 
   // Hold the measured pose when run() enables the drives

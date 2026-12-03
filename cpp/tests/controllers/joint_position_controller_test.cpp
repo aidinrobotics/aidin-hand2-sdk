@@ -7,7 +7,8 @@
 //      target with no steady offset
 //   3) Re-entry after reset(): starts from the measured pose, not a stale target
 //   4) filter_enabled false: both stages are bypassed and the target passes as is
-// IK/FK agreement itself is command_to_frames_test, this file covers the filter state only
+//   5) Floor: a count below kMinTargetCount is sent at kMinTargetCount, off the hard stop at 0
+// IK/FK agreement itself is command_to_frames_test, this file covers the filter state and the floor
 
 #include <array>
 #include <cmath>
@@ -22,6 +23,7 @@
 #include "hand_core/comms/canfd/protocol.hpp"  // CommandFrames, mode_of_operation::kCSP
 #include "hand_core/controllers/joint_position_controller.hpp"
 #include "hand_core/kinematics/gen2/kinematics.hpp"
+#include "types/actuator_constants.hpp"            // kMinTargetCount
 
 using namespace aidin_hand2;
 
@@ -224,6 +226,24 @@ void test_filter_disabled()
   check(same_positions(f2, frames_of(B)), "with the filter back on it stays on the target it reached");
 }
 
+// Test 5: the hard stop pose, IK count about 0, is sent at kMinTargetCount on every actuator
+void test_floor_off_hard_stop()
+{
+  const auto A = active_from_uniform_encoder(0.0);
+  const HandState at_a = state_from_uniform_encoder(0.0);
+
+  JointPositionConfig off{};
+  off.filter_enabled = false;
+
+  controllers::JointPositionController controller(kPeriodNs, kGen2);
+  const canfd::CommandFrames f = drive(controller, A, at_a, 1, off);
+  bool all_raised = true;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    if (f.target_position[i] != kMinTargetCount) all_raised = false;
+  }
+  check(all_raised, "a target on the hard stop is sent at kMinTargetCount");
+}
+
 }  // namespace
 
 int main()
@@ -232,6 +252,7 @@ int main()
   test_deadband();
   test_reset_seeds_from_measured();
   test_filter_disabled();
+  test_floor_off_hard_stop();
 
   if (g_failures == 0) std::printf("joint_position_controller_test: PASS\n");
   return g_failures;

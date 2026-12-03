@@ -30,9 +30,6 @@ constexpr double kStiffnessTimeConstant = 0.2;
 // rad/s, the most a target moves
 constexpr double kMaxTargetVelocity = 250.0 * kPi / 180.0;
 
-// count, the least a target keeps each actuator off its hard stop at 0
-constexpr int kMinTargetCount = 1000;
-
 // count, over which the effort toward the hard stop tapers to 0
 constexpr double kStopZoneCount = 1000.0;
 

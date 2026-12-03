@@ -1,7 +1,10 @@
 #include "hand_core/controllers/joint_position_controller.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+
+#include "types/actuator_constants.hpp"
 
 namespace aidin_hand2::controllers
 {
@@ -99,10 +102,10 @@ void JointPositionController::compute(const JointPositionCommand& command,
   std::array<int, kActuatorCount> actuator_cnt{};
   solver_.ik_joint_to_actuator(filtered, actuator_cnt);
 
-  // 4) CSP command.
+  // 4) CSP command, every target raised to kMinTargetCount off the hard stop.
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     frames.mode_of_operation[i] = canfd::mode_of_operation::kCSP;
-    frames.target_position[i]   = static_cast<std::int32_t>(actuator_cnt[i]);
+    frames.target_position[i]   = static_cast<std::int32_t>(std::max(actuator_cnt[i], kMinTargetCount));
   }
 }
 
