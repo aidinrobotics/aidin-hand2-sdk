@@ -6,6 +6,8 @@
 #include <aidin_hand2/types/error.hpp>
 #include <aidin_hand2/types/error_codes.hpp>
 
+#include "logging/log.hpp"
+
 namespace aidin_hand2
 {
 
@@ -21,7 +23,7 @@ struct Status {
   }
 };
 
-// The caller reports a thrown failure, so nothing here logs it
+// Throwing does not log, HandCore writes the Debug record of a failure from 3xx up
 // A failure about one hand reads "[left] [E<code>] <message>"
 [[noreturn]] inline void throw_error(HandSide side, std::uint16_t code, const std::string& message)
 {
@@ -47,7 +49,8 @@ inline std::string unexpected_failure(const char* action, const char* detail)
   return std::string("cannot ") + action + ": unexpected failure (" + detail + ")";
 }
 
-// Rethrows an Exception as is and wraps anything else as E901
+// Rethrows an Exception as is and wraps anything else as E901, written at Debug as HandCore never
+// saw it
 // action is the "<action>" of a "cannot <action>: " message, as in "connect hand"
 template <class Callable>
 auto guard_boundary(HandSide side, const char* action, Callable&& callable) -> decltype(callable())
@@ -57,9 +60,13 @@ auto guard_boundary(HandSide side, const char* action, Callable&& callable) -> d
   } catch (const Exception&) {
     throw;
   } catch (const std::exception& unexpected) {
-    throw_error(side, error_code::kUnexpectedException, unexpected_failure(action, unexpected.what()));
+    const std::string message = unexpected_failure(action, unexpected.what());
+    log_debug(side, error_code::kUnexpectedException, message);
+    throw_error(side, error_code::kUnexpectedException, message);
   } catch (...) {
-    throw_error(side, error_code::kUnexpectedException, unexpected_failure(action, "unknown exception"));
+    const std::string message = unexpected_failure(action, "unknown exception");
+    log_debug(side, error_code::kUnexpectedException, message);
+    throw_error(side, error_code::kUnexpectedException, message);
   }
 }
 

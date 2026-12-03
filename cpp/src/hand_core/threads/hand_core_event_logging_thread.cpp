@@ -10,8 +10,10 @@
 // flush_log
 #include <aidin_hand2/logging/logging.hpp>
 
-// receive_anomaly_suffix, transmit_errno_suffix, to_hex16
+// receive_anomaly_suffix, transmit_errno_suffix, frame_list, fault_phrase, actuator_error_text,
+// diagnostics_text
 #include "hand_core/lifecycle/action_check.hpp"
+#include "hand_core/util/monotonic_clock.hpp"
 #include "logging/log.hpp"
 
 namespace aidin_hand2
@@ -26,14 +28,17 @@ constexpr long kEventLoggingPeriodNanoseconds = 2000000L;
 // One flush per second, since a warning and above are flushed as they are written
 constexpr int kLoggingCyclesPerFlush = 500;
 
-// Builds "<name> (0x<code>)", the name for people and the hex for the drive manual
-std::string error_description(std::int32_t error_code);
+// How long a repeat window counts instead of writing
+constexpr std::int64_t kRepeatWindowNanoseconds = 1000000000LL;
 
 // Builds "<index>, <index>" from the bitmask, empty when no bit is set
 std::string actuator_mask_text(std::int32_t mask);
 
 // Builds ", <count> of <limit>", empty for an error the policy does not count
 std::string count_text(std::int32_t count, int limit);
+
+// Builds "<ms> ms" from us, with two decimals
+std::string period_text(std::int32_t period_us);
 
 }  // namespace
 
@@ -52,6 +57,7 @@ void HandCore::run_event_logging_loop()
     // A failed pass is reported and the next one goes on, so later RT events still reach the log
     try {
       log_pending_events();
+      flush_repeats(!running);
       if (--cycles_until_flush <= 0 || !running) {
         flush_log();
         cycles_until_flush = kLoggingCyclesPerFlush;
@@ -76,11 +82,13 @@ void HandCore::log_pending_events()
     log_at(level, event.time, hand_side_, code, text);
   };
   while (event_ring_.pop(event)) {
+    if (fold_repeat(event)) continue;
     switch (event.kind) {
       case RealtimeEventKind::ActuatorErrorSet:
         // The error mask keeps the other actuators running, so this is a warning
         write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " " +
-                                     error_description(event.detail) + count_text(event.mask, kErrorLimit));
+                                     actuator_error_text(static_cast<ActuatorErrorCode>(event.detail)) +
+                                     count_text(event.mask, kErrorLimit));
         break;
       case RealtimeEventKind::ActuatorEnableLost:
         write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " EnableLost" +
@@ -101,7 +109,8 @@ void HandCore::log_pending_events()
       }
       case RealtimeEventKind::ErrorLimitActuator:
         last_limit_text_ += "\nactuator " + std::to_string(event.actuator_index) + " " +
-                            (event.detail == 0 ? std::string("EnableLost") : error_description(event.detail));
+                            (event.detail == 0 ? std::string("EnableLost")
+                                               : actuator_error_text(static_cast<ActuatorErrorCode>(event.detail)));
         if (--count_limit_lines_ == 0) write(LogLevel::Critical, error_code::kErrorLimitReached, last_limit_text_);
         break;
       case RealtimeEventKind::ActuatorErrorCleared:
@@ -132,19 +141,14 @@ void HandCore::log_pending_events()
       case RealtimeEventKind::HomingInterrupted:
         write(LogLevel::Info, 0, "homing interrupted, no home position");
         break;
-      case RealtimeEventKind::HomingFailed:
-        // Index -1 is the whole hand, index 0 and up is one actuator's status word
-        if (event.actuator_index >= 0) {
-          write(LogLevel::Debug, 0, "homing failed: actuator " + std::to_string(event.actuator_index) +
-                                        " status " + to_hex16(static_cast<std::uint16_t>(event.detail)));
-        } else {
-          const auto outcome = static_cast<HomingOutcome>(event.detail);
-          const std::string actuators = actuator_mask_text(event.mask);
-          write(LogLevel::Warn, error_code::kHomingFailed,
-                std::string("homing failed at ") + homing_phase_label(homing_failure_phase(outcome)) + ": " +
-                    homing_failure_reason(outcome) + (actuators.empty() ? "" : " (actuators " + actuators + ")"));
-        }
+      case RealtimeEventKind::HomingFailed: {
+        const auto outcome = static_cast<HomingOutcome>(event.detail);
+        const std::string actuators = actuator_mask_text(event.mask);
+        write(LogLevel::Warn, error_code::kHomingFailed,
+              std::string("homing failed at ") + homing_phase_label(homing_failure_phase(outcome)) + ": " +
+                  homing_failure_reason(outcome) + (actuators.empty() ? "" : " (actuators " + actuators + ")"));
         break;
+      }
       case RealtimeEventKind::TactileBiasSet:
         write(LogLevel::Info, 0, "tactile bias set, current tactile values read as zero");
         break;
@@ -160,6 +164,24 @@ void HandCore::log_pending_events()
           write(LogLevel::Warn, 0, "actuators not responding or still booting: " + actuator_mask_text(event.mask));
         }
         break;
+      case RealtimeEventKind::LoopPeriodSlow:
+        write(LogLevel::Warn, 0, "control loop slow: mean period " + period_text(event.detail) +
+                                     " over the last second, " + std::to_string(kPeriodNanoseconds / 1000000L) +
+                                     " ms expected");
+        break;
+      case RealtimeEventKind::LoopPeriodNormal:
+        write(LogLevel::Info, 0, "control loop back on time: mean period " + period_text(event.detail));
+        break;
+      case RealtimeEventKind::FaultRecorded: {
+        // The buffer holds the latest fault, which is this one unless another followed it
+        Diagnostics recorded{};
+        if (fault_diagnostics_buffer_.read(recorded)) {
+          const auto code = static_cast<std::uint16_t>(event.detail);
+          write(LogLevel::Debug, code, "diagnostics at the fault (" + fault_phrase(code) + ")" +
+                                           diagnostics_text(recorded, comms_.disabled_actuators()));
+        }
+        break;
+      }
     }
   }
   const std::uint64_t dropped = event_ring_.count_dropped();
@@ -170,22 +192,73 @@ void HandCore::log_pending_events()
   }
 }
 
+// An error the policy counts is always written, since the limit ends its repeats. One it does not
+// count can come back every few cycles under LooseSafe, as the reset ladder clears it each time
+bool HandCore::fold_repeat(const RealtimeEvent& event)
+{
+  const bool uncounted_error = (event.kind == RealtimeEventKind::ActuatorErrorSet ||
+                                event.kind == RealtimeEventKind::ActuatorEnableLost) &&
+                               event.mask == 0;
+  const bool clear = event.kind == RealtimeEventKind::ActuatorErrorCleared;
+  if ((!uncounted_error && !clear) || event.actuator_index < 0) return false;
+
+  RepeatWindow& window = repeat_windows_[static_cast<std::size_t>(event.actuator_index)];
+  const bool open = window.start != 0 && event.time - window.start < kRepeatWindowNanoseconds;
+  if (uncounted_error) {
+    if (open) {
+      ++window.errors;
+      window.last_error = event.detail;
+      return true;
+    }
+    // The line of this event opens the next window, after the count of the last one, which is a
+    // second old by now
+    flush_repeats(false);
+    window = {event.time, 0, 0, event.detail};
+    return false;
+  }
+
+  // The clear of the line that opened the window is written, the later ones are counted
+  if (open && window.errors > 0) {
+    ++window.clears;
+    return true;
+  }
+  return false;
+}
+
+void HandCore::flush_repeats(bool all)
+{
+  const std::int64_t now = system_nanoseconds();
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    RepeatWindow& window = repeat_windows_[i];
+    if (window.start == 0 || (!all && now - window.start < kRepeatWindowNanoseconds)) continue;
+    if (window.errors > 0) {
+      log_warn(hand_side_, "actuator " + std::to_string(i) + " repeated within 1 s: errors " +
+                               std::to_string(window.errors) + ", clears " + std::to_string(window.clears) +
+                               ", last " +
+                               (window.last_error == 0
+                                    ? std::string("EnableLost")
+                                    : actuator_error_text(static_cast<ActuatorErrorCode>(window.last_error))));
+    }
+    window = {};
+  }
+}
+
 // --------------------------------- Helpers ----------------------------------
 
 namespace
 {
 
-std::string error_description(std::int32_t error_code)
-{
-  char hex_text[8];
-  std::snprintf(hex_text, sizeof(hex_text), "0x%04X", static_cast<unsigned>(error_code) & 0xFFFFu);
-  return std::string(to_string(static_cast<ActuatorErrorCode>(error_code))) + " (" + hex_text + ")";
-}
-
 std::string count_text(std::int32_t count, int limit)
 {
   if (count <= 0) return "";
   return ", " + std::to_string(count) + " of " + std::to_string(limit);
+}
+
+std::string period_text(std::int32_t period_us)
+{
+  char text[32];
+  std::snprintf(text, sizeof(text), "%.2f ms", static_cast<double>(period_us) / 1000.0);
+  return text;
 }
 
 std::string actuator_mask_text(std::int32_t mask)

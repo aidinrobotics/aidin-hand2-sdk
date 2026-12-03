@@ -133,18 +133,6 @@ class HomingSequence {
   // Phase the sequence failed in, or the first phase when it did not fail
   [[nodiscard]] HomingPhase failed_phase() const noexcept { return failed_phase_; }
 
-  // Status words seen at that moment
-  [[nodiscard]] const std::array<std::uint16_t, kActuatorCount>& failed_status_snapshot() const noexcept
-  {
-    return failed_status_snapshot_;
-  }
-
-  // Positions seen at that moment, for analysing a failure to reach the hard stop
-  [[nodiscard]] const std::array<std::int32_t, kActuatorCount>& failed_position_snapshot() const noexcept
-  {
-    return failed_position_snapshot_;
-  }
-
  private:
   // Moves to the next phase and resets the cycle counter
   void enter_phase(HomingPhase next_phase);
@@ -178,8 +166,6 @@ class HomingSequence {
 
   // Recorded when the sequence fails
   HomingPhase                              failed_phase_{HomingPhase::Enable};
-  std::array<std::uint16_t, kActuatorCount> failed_status_snapshot_{};
-  std::array<std::int32_t, kActuatorCount>  failed_position_snapshot_{};
 };
 
 }  // namespace aidin_hand2

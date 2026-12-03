@@ -34,6 +34,13 @@ enum class RealtimeEventKind : std::int32_t {
 
   // The cycle the link settled with a frame still missing or an actuator still silent
   LinkSettled,
+
+  // A 1 s mean loop period that reached the slow limit, and the first one back under it
+  LoopPeriodSlow,
+  LoopPeriodNormal,
+
+  // The loop ended in Faulted, its last diagnostics waiting in a buffer of their own
+  FaultRecorded,
 };
 
 // Fixed size POD with no strings, rendered into text by the event logging thread
@@ -44,8 +51,9 @@ struct RealtimeEvent {
   // -1 for a whole-hand event
   std::int32_t actuator_index{-1};
 
-  // Per kind: DecodeResult, errno, error code number, drive error code or HomingPhase, and for
-  // LinkSettled the missing frames, bit i being canfd::StateFrame i
+  // Per kind: DecodeResult, errno, error code number, drive error code or HomingPhase, for
+  // LinkSettled the missing frames, bit i being canfd::StateFrame i, and for LoopPeriodSlow and
+  // LoopPeriodNormal the mean period in us
   std::int32_t detail{};
 
   // HomingFailed, LinkSettled and ErrorLimitReached: bit i is actuator i, ReceiveSilence: bit i is

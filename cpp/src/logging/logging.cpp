@@ -106,6 +106,11 @@ void log_debug(HandSide side, const std::string& message)
   log_at(LogLevel::Debug, 0, side, 0, message);
 }
 
+void log_debug(HandSide side, std::uint16_t code, const std::string& message)
+{
+  log_at(LogLevel::Debug, 0, side, code, message);
+}
+
 void log_info(HandSide side, const std::string& message)
 {
   log_at(LogLevel::Info, 0, side, 0, message);
@@ -257,7 +262,11 @@ void dispatch(LogLevel level, std::chrono::system_clock::time_point time, const 
   if (state.file_sink->should_log(line.level)) state.file_sink->log(line);
   if (level >= LogLevel::Debug) {
     std::lock_guard<std::mutex> lock(state.callback_mutex);
-    if (state.callback) state.callback(LogRecord{level, time, logger, code, message});
+    // A throwing callback must not fail the call or the thread that logged
+    try {
+      if (state.callback) state.callback(LogRecord{level, time, logger, code, message});
+    } catch (...) {
+    }
   }
 
   // A warning reaches the disk at once, since a crash right after it would lose it otherwise

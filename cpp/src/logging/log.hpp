@@ -16,6 +16,7 @@ namespace aidin_hand2
 // The HandSide argument prefixes the message with "[left] " or "[right] "
 // The code overloads put "[E<code>] " after it, as in "[left] [E404] communication lost"
 void log_debug(HandSide side, const std::string& message);
+void log_debug(HandSide side, std::uint16_t code, const std::string& message);
 
 void log_info(HandSide side, const std::string& message);
 

@@ -3,7 +3,7 @@
 //   2) start(disabled): an explicitly disabled actuator takes no part in any phase
 //   3) cancel(): cancelling mid way leaves the documented end state, InProgress kept and neither
 //      active nor succeeded
-//   4) The diagnostic accessors after a failure (current_phase, failed_phase, failed_*_snapshot)
+//   4) The diagnostic accessors after a failure (current_phase, failed_phase)
 // Method: the control word mode step() returns tells which phase is running, and the next rx
 //   (status word, velocity) is fed as a hand would send it, the make_rx and mode adaptive rx
 //   pattern of homing_sequence_test
@@ -104,8 +104,6 @@ int main()
     check(seq.failed_phase() == HomingPhase::Disable, "accessors: failed_phase is Disable");
     check(std::strcmp(aidin_hand2::homing_phase_label(seq.failed_phase()), "(2/6) Disable") == 0,
           "accessors: the label of the failed phase");
-    check((seq.failed_status_snapshot()[0] & aidin_hand2::status_word::kOperationEnabled) != 0,
-          "accessors: failed_status_snapshot keeps the Operation Enabled it saw");
   }
 
   // (2) An explicit disabled mask on 2 and 5: those two report kEnabled throughout, yet take no

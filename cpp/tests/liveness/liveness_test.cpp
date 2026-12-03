@@ -9,9 +9,11 @@
 // Scenarios:
 //   A. The whole lifecycle with frames but no stop confirmation, stop() returning by an exception
 //   B. destroy() while Running, close() giving up on its own stop window
-//   C. Silence, connect() returning on its own first frame timeout
+//   C. Silence, connect() returning on its own first frame timeout, with a Debug record of the
+//      message alone
 //   D. An unconfirmed stop() leaves the hand Faulted with E505, and stop() again is refused at once
-//      with the same number
+//      with the same number. The fault record holds the diagnostics, and the failed stop() has no
+//      record of its own
 //   E. An app allocation while the loop runs succeeds beyond the memlock limit, the SDK locking
 //      only its own memory
 //   F. No quick stop is sent once a lost link has faulted the hand
@@ -27,10 +29,12 @@
 //   L. TactileOnly connects on any tactile frame and never faults on the missing ones
 //   M. run() refuses to start, staying Connected, on a lost tactile frame (E403), a silent
 //      actuator (E501) or an actuator error the hand policy does not clear (E502), and
-//      clear_fault() leaves only the errors the policy clears on the way
+//      clear_fault() leaves only the errors the policy clears on the way. The E501 has a Debug
+//      record showing the actuator
 //   N. In a run, the third counted actuator error or enable loss faults the hand with E507 and
 //      marks the actuators in error, UnderVoltage is not counted under Safe and nothing under
-//      LooseSafe, and errors in the same cycle all count
+//      LooseSafe, and errors in the same cycle all count. Uncounted errors repeating within a
+//      second are written once and counted after that
 //   O. A homing whose drives never enable fails home() with E504 naming the phase, marks each
 //      actuator HomingEnableTimeout and returns to Connected
 //
@@ -144,6 +148,29 @@ HandConfig make_config()
   return config;
 }
 
+// Collects the records of one level while it is alive
+struct LogLines {
+  LogLevel level;
+  std::vector<std::string> lines;
+  explicit LogLines(LogLevel captured) : level(captured)
+  {
+    set_log_callback([this](const LogRecord& record) {
+      if (record.level == level) lines.push_back(record.message);
+    });
+  }
+  ~LogLines() { set_log_callback(nullptr); }
+
+  // The first record containing text, empty when none does
+  std::string find(const std::string& text) const
+  {
+    for (const std::string& line : lines) {
+      if (line.find(text) != std::string::npos) return line;
+    }
+    return "";
+  }
+  bool has(const std::string& text) const { return !find(text).empty(); }
+};
+
 // A. Full lifecycle. Every blocking call is watchdog-wrapped; the whole point is
 //    stop() and destroy() unblock even though quick stop is never attained.
 void test_full_lifecycle_bounded()
@@ -193,6 +220,7 @@ void test_destroy_while_running_bounded()
 //    destroy() of the never-connected hand is also bounded.
 void test_silence_connect_bounded()
 {
+  LogLines debug(LogLevel::Debug);
   mock::set_mode(mock::Mode::Silence);
   HandManager manager;
   Hand hand = manager.create(make_config());
@@ -206,12 +234,17 @@ void test_silence_connect_bounded()
       run_with_watchdog("destroy() [silence]", kWatchdog, [&] { manager.destroy(hand); });
   check(destroy_ms < static_cast<double>(kWatchdog.count()),
         "destroy() after failed connect returns within bounded time");
+
+  const std::string record = debug.find("cannot connect hand: no data received");
+  check(!record.empty(), "C: the failure is written at Debug");
+  check(record.find('\n') == std::string::npos, "C: with no frame there is only its message");
 }
 
 // D. With the link alive and no quick stop confirmed within 1 s, stop() faults the hand with E505
 //    and stop() again is refused at once with the same number
 void test_unconfirmed_stop_faults()
 {
+  LogLines debug(LogLevel::Debug);
   mock::set_mode(mock::Mode::FramesNoQuickStop);
   HandManager manager;
   Hand hand = manager.create(make_config());
@@ -238,6 +271,10 @@ void test_unconfirmed_stop_faults()
   check(retry_ms < 100.0, "the refusal does not wait");
 
   run_with_watchdog("destroy() [D]", kWatchdog, [&] { manager.destroy(hand); });
+  const std::string record = debug.find("diagnostics at the fault (quick stop timed out)");
+  check(record.find("\nactuator 15  ") != std::string::npos, "D: the fault record lists each actuator");
+  check(record.find("\nloop  cycles ") != std::string::npos, "D: and the loop");
+  check(!debug.has("cannot stop hand"), "D: a failure that faulted the hand has no record of its own");
 }
 
 // A sanitizer replaces mlock() with one that locks nothing, so VmLck stays 0 in that build
@@ -342,25 +379,6 @@ void test_realtime_setup_in_connection_info_only()
   }
 }
 
-// Collects the Warn lines while it is alive
-struct WarningLog {
-  std::vector<std::string> lines;
-  WarningLog()
-  {
-    set_log_callback([this](const LogRecord& record) {
-      if (record.level == LogLevel::Warn) lines.push_back(record.message);
-    });
-  }
-  ~WarningLog() { set_log_callback(nullptr); }
-  bool has(const std::string& text) const
-  {
-    for (const std::string& line : lines) {
-      if (line.find(text) != std::string::npos) return true;
-    }
-    return false;
-  }
-};
-
 // H. Hand frames and the thumb only, with the default Safe tactile policy
 void test_missing_tactile_frames_refuse_connect()
 {
@@ -389,7 +407,7 @@ void test_missing_tactile_frames_refuse_connect()
 // I. Hand frames only, with a LooseSafe tactile policy
 void test_loose_tactile_connects_without_tactile()
 {
-  WarningLog warnings;
+  LogLines warnings(LogLevel::Warn);
   mock::set_mode(mock::Mode::FramesNoQuickStop);
   mock::set_frames(kHandFrames);
   HandConfig config = make_config();
@@ -413,7 +431,7 @@ void test_loose_tactile_connects_without_tactile()
 // J. Actuator 3 never reports
 void test_silent_actuator_is_no_response()
 {
-  WarningLog warnings;
+  LogLines warnings(LogLevel::Warn);
   mock::set_mode(mock::Mode::FramesNoQuickStop);
   mock::set_silent_actuators(1u << 3);
   HandManager manager;
@@ -468,7 +486,7 @@ void test_tactile_lost_while_running()
 // L. TactileOnly with the thumb frame only
 void test_tactile_only_reads_what_comes()
 {
-  WarningLog warnings;
+  LogLines warnings(LogLevel::Warn);
   mock::set_mode(mock::Mode::FramesNoQuickStop);
   mock::set_frames(kThumbFrame);
   HandConfig config = make_config();
@@ -532,8 +550,14 @@ void test_start_checks()
   check(code_after(strict, under_voltage, run, after) == error_code::kErrorReported, "M: StrictSafe refuses an UnderVoltage");
   check(code_after(loose, over_current, run, after) == 0, "M: LooseSafe runs over any error");
 
-  check(code_after(safe, [] { mock::set_silent_actuators(1u << 4); }, run, after) == error_code::kNoResponse,
-        "M: a silent actuator refuses run(), E501");
+  {
+    LogLines debug(LogLevel::Debug);
+    check(code_after(safe, [] { mock::set_silent_actuators(1u << 4); }, run, after) == error_code::kNoResponse,
+          "M: a silent actuator refuses run(), E501");
+    const std::string record = debug.find("cannot run hand: actuators not responding (4)");
+    check(record.find("\nactuator 4  not enabled, issue NoResponse, error None") != std::string::npos,
+          "M: the failure is written at Debug with the actuator behind it");
+  }
   check(code_after(safe, [] { mock::set_frames(kHandFrames); }, run, after) == error_code::kReceiveLost,
         "M: a lost tactile frame refuses run() under Safe, E403");
   check(after == HandLifecycle::Connected, "M: and stays Connected");
@@ -590,7 +614,7 @@ void test_error_limit()
 {
   constexpr unsigned kUnderVoltage = 0x3220;
   constexpr unsigned kOverCurrent  = 0x2310;
-  WarningLog warnings;
+  LogLines warnings(LogLevel::Warn);
 
   std::string refusal;
   Diagnostics diagnostics =
@@ -607,6 +631,8 @@ void test_error_limit()
   check(diagnostics.lifecycle == HandLifecycle::Faulted, "N: StrictSafe counts UnderVoltage");
   diagnostics = after_errors(SafetyPolicy::LooseSafe, [] { repeat_error(1u << 2, kOverCurrent, 3); });
   check(diagnostics.lifecycle == HandLifecycle::Running, "N: LooseSafe counts nothing");
+  check(warnings.has("actuator 2 repeated within 1 s: errors 2, clears 2, last OverCurrentError (0x2310)"),
+        "N: errors repeating within a second are counted after the first one");
 
   diagnostics = after_errors(SafetyPolicy::Safe, [] { mock::set_error_code(0x7u, kOverCurrent); });
   check(diagnostics.lifecycle == HandLifecycle::Faulted, "N: three actuators in one cycle reach the limit at once");

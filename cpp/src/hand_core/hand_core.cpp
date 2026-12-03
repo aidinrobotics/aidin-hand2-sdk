@@ -56,8 +56,9 @@ constexpr long kSettleWaitNanoseconds = 2000000000L;
 // A wait_observed() epoch that no interrupt() reaches
 constexpr std::uint64_t kNoInterrupt = std::numeric_limits<std::uint64_t>::max();
 
-// ms, a mean loop period at or above it warns
-constexpr double kSlowLoopPeriodMs = 3.0;
+// From 3xx up a call fails on the CAN side, the hand or the SDK itself, below that on the caller's
+// arguments or call order
+constexpr std::uint16_t kFirstDeviceErrorCode = 300;
 
 // Off only under AIDIN_HAND2_WORKSPACE_CLAMP=0, for measuring the reachable limits
 bool workspace_clamp_enabled(HandSide side);
@@ -141,7 +142,7 @@ Status HandCore::connect()
     return {};
   }
   if (Status opened = open_link("connect hand"); !opened.ok()) {
-    return opened;
+    return log_failure(opened);
   }
   transition_to(HandLifecycle::Connected);
   return {};
@@ -172,7 +173,7 @@ Status HandCore::disconnect()
   }
   close_link();
   if (!stopped.ok()) {
-    return stopped;
+    return log_failure(stopped);
   }
   log_info(hand_side_, "disconnect() succeeded");
   return {};
@@ -199,13 +200,15 @@ Status HandCore::clear_fault()
     if (opened.ok()) opened = wait_settled("clear fault", epoch);
     if (!opened.ok()) {
       close_link();
+      // Recorded before Faulted, since no loop is left to write the fault record
+      (void)log_failure(opened);
       fault_cause_ = {opened.code, 0, 0};
       lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
       log_critical(hand_side_, opened.code, "fault clear failed: " + opened.message);
       return opened;
     }
   } else if (Status settled = wait_settled("clear fault", epoch); !settled.ok()) {
-    return settled;
+    return log_failure(settled);
   }
 
   if (Status cleared = clear_actuator_errors(); !cleared.ok()) {
@@ -215,7 +218,7 @@ Status HandCore::clear_fault()
       (void)wait_observed(HandLifecycle::Faulted, kStopWaitNanoseconds, kNoInterrupt);
     }
     if (faulted) log_critical(hand_side_, cleared.code, "fault clear failed: " + cleared.message);
-    return cleared;
+    return log_failure(cleared);
   }
   log_info(hand_side_, faulted ? "fault cleared (was E" + std::to_string(previous_code) + ")"
                                : std::string("clear_fault() succeeded, no actuator error"));
@@ -269,14 +272,14 @@ Status HandCore::run()
   // auto_home makes run() home first, and home() completes enable, homing and Running on its own
   // Without it the hand runs unhomed, and set_command stays refused until home() succeeds
   if (auto_home_ && homing_state_.load() != HomingState::Succeeded) {
-    return home_locked();
+    return log_failure(home_locked());
   }
   if (requested_lifecycle_.load() == HandLifecycle::Running &&
       lifecycle_.load() == HandLifecycle::Running) {
     log_info(hand_side_, "run() ignored, already running");
     return {};
   }
-  return enable_control();
+  return log_failure(enable_control());
 }
 
 Status HandCore::stop()
@@ -298,7 +301,7 @@ Status HandCore::stop()
   }
   reset_command_to_idle();
   if (Status stopped = stop_control("stop hand"); !stopped.ok()) {
-    return stopped;
+    return log_failure(stopped);
   }
   log_info(hand_side_, "stop() succeeded, control stopped");
   return {};
@@ -307,13 +310,13 @@ Status HandCore::stop()
 Status HandCore::home()
 {
   std::lock_guard<std::mutex> lock(transition_mutex_);
-  return home_locked();
+  return log_failure(home_locked());
 }
 
 Status HandCore::start_homing()
 {
   std::lock_guard<std::mutex> lock(transition_mutex_);
-  return start_homing_locked(requested_interrupt_epoch_.load());
+  return log_failure(start_homing_locked(requested_interrupt_epoch_.load()));
 }
 
 bool HandCore::is_homing() const
@@ -510,31 +513,7 @@ Diagnostics HandCore::diagnostics() const
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
-  Diagnostics diagnostics{};
-  {
-    std::lock_guard<std::mutex> lock(observation_mutex_);
-    Diagnostics latest{};
-    if (diagnostics_buffer_.read(latest)) last_diagnostics_ = latest;
-    diagnostics = last_diagnostics_;
-  }
-  // Loaded first, so fault_cause_ is read only after Faulted has been seen
-  diagnostics.lifecycle = lifecycle_.load();
-  diagnostics.error_code = diagnostics.lifecycle == HandLifecycle::Faulted ? fault_cause_.code : 0;
-  diagnostics.homing_state = homing_state_.load();
-  diagnostics.rejected_command_count = count_rejected_command_.load(std::memory_order_relaxed);
-
-  // What an event recorded outranks what the RT loop sees this cycle
-  for (std::size_t i = 0; i < kActuatorCount; ++i) {
-    const ActuatorIssue recorded = result_issue_[i].load(std::memory_order_relaxed);
-    if (recorded != ActuatorIssue::None) diagnostics.actuator_health[i].issue = recorded;
-  }
-
-  AlertContext context{};
-  context.connection_mode = connection_mode_;
-  context.disabled = comms_.disabled_actuators();
-  context.settled = check_settled_.load(std::memory_order_acquire);
-  diagnostics.alert = compute_alert(diagnostics, context);
-  return diagnostics;
+  return read_diagnostics();
 }
 
 HandInfo HandCore::hand_info() const
@@ -550,6 +529,38 @@ CommandMode HandCore::command_mode() const
 {
   std::lock_guard<std::mutex> lock(staging_mutex_);
   return to_command_mode(staging_command_.controller);
+}
+
+Diagnostics HandCore::read_diagnostics() const
+{
+  Diagnostics diagnostics{};
+  {
+    std::lock_guard<std::mutex> lock(observation_mutex_);
+    Diagnostics latest{};
+    if (diagnostics_buffer_.read(latest)) last_diagnostics_ = latest;
+    diagnostics = last_diagnostics_;
+  }
+  // Loaded first, so fault_cause_ is read only after Faulted has been seen
+  diagnostics.lifecycle = lifecycle_.load();
+  diagnostics.error_code = diagnostics.lifecycle == HandLifecycle::Faulted ? fault_cause_.code : 0;
+  add_recorded_values(diagnostics);
+
+  AlertContext context{};
+  context.connection_mode = connection_mode_;
+  context.disabled = comms_.disabled_actuators();
+  context.settled = check_settled_.load(std::memory_order_acquire);
+  diagnostics.alert = compute_alert(diagnostics, context);
+  return diagnostics;
+}
+
+void HandCore::add_recorded_values(Diagnostics& diagnostics) const noexcept
+{
+  diagnostics.homing_state = homing_state_.load();
+  diagnostics.rejected_command_count = count_rejected_command_.load(std::memory_order_relaxed);
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    const ActuatorIssue recorded = result_issue_[i].load(std::memory_order_relaxed);
+    if (recorded != ActuatorIssue::None) diagnostics.actuator_health[i].issue = recorded;
+  }
 }
 
 Alert HandCore::compute_alert(const Diagnostics& diagnostics, const AlertContext& context)
@@ -598,7 +609,7 @@ Status HandCore::check_allowed(HandAction action, bool require_homed) const
 
   // The limit's refusal names the actuators that reached it, as its log does
   if (allowed.code == error_code::kErrorLimitReached && !allowed.message.empty() && allowed.message.back() == ')') {
-    const Diagnostics latest = diagnostics();
+    const Diagnostics latest = read_diagnostics();
     std::string list;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       const ActuatorHealth& actuator = latest.actuator_health[i];
@@ -616,6 +627,9 @@ Status HandCore::open_link(const char* operation)
 {
   const std::uint64_t epoch = requested_interrupt_epoch_.load();
 
+  // Cleared first, so a failure to open shows no frames from an earlier link
+  check_frames_seen_.store(0);
+
   // The CAN layer names the interface and the failure, so the call goes in front here
   const Status activated = comms_.activate();
   if (!activated.ok()) {
@@ -627,7 +641,6 @@ Status HandCore::open_link(const char* operation)
 
   check_first_frame_.store(false);
   check_settled_.store(false);
-  check_frames_seen_.store(0);
   reset_fault_state();
   clear_recorded_issues();
 
@@ -715,7 +728,7 @@ Status HandCore::enable_control()
       break;
   }
   // An actuator with an error is left to the fault reset, so only the error-free ones timed out
-  const Diagnostics latest = diagnostics();
+  const Diagnostics latest = read_diagnostics();
   const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     const ActuatorHealth& actuator = latest.actuator_health[i];
@@ -758,11 +771,8 @@ Status HandCore::home_locked()
     return check_allowed(HandAction::Home);
   }
 
-  // CiA402 wording stays in the debug log, and the reason in the RT log of the failure
+  // The reason is in the RT log of the failure
   const char* phase = homing_phase_label(comms_.last_homing_failure_phase());
-  log_debug(hand_side_, homing_debug_detail(phase, comms_.last_homing_failed_actuators(),
-                                            comms_.last_homing_status_snapshot(),
-                                            comms_.last_homing_position_snapshot()));
   const std::string actuators = actuator_list(comms_.last_homing_failed_actuators());
   return return_to_connected({error_code::kHomingFailed, std::string("cannot home hand: homing failed at ") +
                                                              phase + " (actuators " + actuators + ")"});
@@ -836,11 +846,11 @@ Status HandCore::return_to_connected(Status failure)
 Status HandCore::clear_actuator_errors()
 {
   const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
-  const std::array<bool, kActuatorCount> silent = silent_actuators(diagnostics());
+  const std::array<bool, kActuatorCount> silent = silent_actuators(read_diagnostics());
   if (std::find(silent.begin(), silent.end(), true) != silent.end()) {
     return {error_code::kNoResponse, "cannot clear fault: actuators not responding (" + actuator_list(silent) + ")"};
   }
-  if (actuator_error_list(diagnostics(), disabled).empty()) {
+  if (actuator_error_list(read_diagnostics(), disabled).empty()) {
     return {};
   }
   request_error_clear_.store(true);
@@ -850,7 +860,7 @@ Status HandCore::clear_actuator_errors()
     timespec poll{0, 1000000L};
     nanosleep(&poll, nullptr);
     if (lifecycle_.load() == HandLifecycle::Faulted) break;
-    remaining = actuator_error_list(diagnostics(), disabled);
+    remaining = actuator_error_list(read_diagnostics(), disabled);
     if (remaining.empty() || now_nanoseconds() >= deadline) break;
   }
   request_error_clear_.store(false);
@@ -864,7 +874,7 @@ Status HandCore::clear_actuator_errors()
   }
 
   // What the hand policy lets run() and home() clear on the way may stay, with a warning
-  const Diagnostics latest = diagnostics();
+  const Diagnostics latest = read_diagnostics();
   std::array<bool, kActuatorCount> skipped = disabled;
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     if (tolerated_error(hand_safety_policy_, latest.actuator_health[i].actuator_error_code)) skipped[i] = true;
@@ -919,7 +929,7 @@ std::string HandCore::connection_info_text() const
   const std::string title  = " Connection Info ";
   const std::size_t dashes = kInfoRuleWidth - title.size();
   std::size_t errors = 0;
-  for (const ActuatorHealth& actuator : diagnostics().actuator_health) {
+  for (const ActuatorHealth& actuator : read_diagnostics().actuator_health) {
     if (actuator.actuator_error_code != ActuatorErrorCode::None) ++errors;
   }
   const RealtimeReport& realtime = realtime_report_;
@@ -1022,7 +1032,7 @@ Status HandCore::wait_settled(const char* operation, std::uint64_t epoch)
 
 Status HandCore::check_start(const char* operation)
 {
-  const Diagnostics latest = diagnostics();
+  const Diagnostics latest = read_diagnostics();
 
   if (connection_mode_ == ConnectionMode::HandAndTactile && tactile_safety_policy_ != SafetyPolicy::LooseSafe) {
     if (const std::uint16_t lost = lost_tactile_frames(latest.link_health); lost != 0) {
@@ -1077,6 +1087,20 @@ void HandCore::clear_recorded_issues() noexcept
   for (std::atomic<ActuatorIssue>& issue : result_issue_) {
     issue.store(ActuatorIssue::None, std::memory_order_relaxed);
   }
+}
+
+// The first line is the message the exception carries, so the file holds what the caller was told
+Status HandCore::log_failure(Status failure)
+{
+  if (failure.code < kFirstDeviceErrorCode || lifecycle_.load() == HandLifecycle::Faulted) {
+    return failure;
+  }
+  std::string record = failure.message;
+  if (check_frames_seen_.load() != 0) {
+    record += diagnostics_text(read_diagnostics(), comms_.disabled_actuators());
+  }
+  log_debug(hand_side_, failure.code, record);
+  return failure;
 }
 
 // Requesting Disconnected is the loop's exit signal

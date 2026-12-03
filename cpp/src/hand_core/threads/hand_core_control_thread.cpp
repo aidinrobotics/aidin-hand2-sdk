@@ -105,6 +105,13 @@ void HandCore::run_control_loop()
         loop.period_averaged      = true;
         loop.period_window_ms     = 0.0;
         loop.period_window_cycles = 0;
+
+        // Logged on the change, as a slow loop would otherwise log every second
+        if (const bool slow = loop.mean_period_ms >= kSlowLoopPeriodMs; slow != loop.period_slow) {
+          loop.period_slow = slow;
+          push_event({slow ? RealtimeEventKind::LoopPeriodSlow : RealtimeEventKind::LoopPeriodNormal, cycle_count,
+                      -1, static_cast<std::int32_t>(loop.mean_period_ms * 1000.0)});
+        }
       }
     }
     loop.previous_cycle_start = cycle_start;
@@ -222,10 +229,19 @@ void HandCore::run_control_loop()
       }
     }
     diagnostics_buffer_.write(diagnostics);
+    loop.last_diagnostics = diagnostics;
 
     // An overrun proceeds immediately instead of skipping the cycle
     next_wakeup += kPeriodNanoseconds;
     sleep_until_nanoseconds(next_wakeup);
+  }
+
+  // The values the loop ended in Faulted with, as diagnostics() shows them, for the fault record
+  if (lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Faulted) {
+    Diagnostics recorded = loop.last_diagnostics;
+    add_recorded_values(recorded);
+    fault_diagnostics_buffer_.write(recorded);
+    push_event({RealtimeEventKind::FaultRecorded, cycle_count, -1, fault_cause_.code});
   }
   } catch (const std::exception& loop_exception) {
     // The loop returns values instead of throwing, so reaching here is an SDK bug
@@ -474,17 +490,6 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
   }
   push_event({homing_ok ? RealtimeEventKind::HomingCompleted : RealtimeEventKind::HomingFailed, cycle, -1,
               static_cast<std::int32_t>(comms_.last_homing_outcome()), failed_mask});
-
-  // Per actuator status words for the debug log
-  if (!homing_ok) {
-    const auto& failed = comms_.last_homing_failed_actuators();
-    const auto& status = comms_.last_homing_status_snapshot();
-    for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      if (!failed[i]) continue;
-      push_event({RealtimeEventKind::HomingFailed, cycle, static_cast<std::int32_t>(i),
-                  static_cast<std::int32_t>(status[i])});
-    }
-  }
 }
 
 void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle,

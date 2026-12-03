@@ -69,6 +69,7 @@ AIDIN_HAND2_EXPORT void flush_log();
 
 // Every line from Debug up, independent of the console and the file, on the thread that logs it
 // One callback at a time, nullptr clears it, and it must not log through the SDK itself
+// An exception it throws is dropped
 using LogCallback = std::function<void(const LogRecord&)>;
 AIDIN_HAND2_EXPORT void set_log_callback(LogCallback callback);
 

@@ -1,5 +1,6 @@
 #include "hand_core/lifecycle/action_check.hpp"
 
+#include <cstdio>
 #include <system_error>
 
 #include "hand_core/comms/canfd/protocol.hpp"
@@ -151,14 +152,6 @@ std::string transmit_errno_suffix(std::int32_t transmit_errno)
          std::generic_category().message(transmit_errno) + ")";
 }
 
-std::string to_hex16(std::uint16_t value)
-{
-  static const char digits[] = "0123456789ABCDEF";
-  std::string out = "0x0000";
-  for (int nibble = 0; nibble < 4; ++nibble) out[5 - nibble] = digits[(value >> (nibble * 4)) & 0xF];
-  return out;
-}
-
 std::string frame_list(std::uint16_t mask)
 {
   std::string list;
@@ -208,20 +201,6 @@ std::string actuator_list(const std::array<bool, kActuatorCount>& marked)
   return list.empty() ? "none" : list;
 }
 
-std::string homing_debug_detail(const char* phase,
-                                const std::array<bool, kActuatorCount>& failed,
-                                const std::array<std::uint16_t, kActuatorCount>& status,
-                                const std::array<std::int32_t, kActuatorCount>& position)
-{
-  std::string detail = std::string("homing failed at ") + phase + ":";
-  for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
-    if (!failed[actuator_index]) continue;
-    detail += " " + std::to_string(actuator_index) + "={status " + to_hex16(status[actuator_index]) +
-              ", pos " + std::to_string(position[actuator_index]) + "}";
-  }
-  return detail;
-}
-
 std::string actuator_error_list(const Diagnostics& diagnostics,
                                 const std::array<bool, kActuatorCount>& disabled)
 {
@@ -233,6 +212,57 @@ std::string actuator_error_list(const Diagnostics& diagnostics,
     list += std::to_string(i) + " " + to_string(code);
   }
   return list;
+}
+
+std::string actuator_error_text(ActuatorErrorCode code)
+{
+  if (code == ActuatorErrorCode::None) return "None";
+  char hex_text[8];
+  std::snprintf(hex_text, sizeof(hex_text), "0x%04X", static_cast<unsigned>(code));
+  return std::string(to_string(code)) + " (" + hex_text + ")";
+}
+
+std::string diagnostics_text(const Diagnostics& diagnostics, const std::array<bool, kActuatorCount>& disabled)
+{
+  const auto number = [](double value, const char* format) {
+    char text[32];
+    std::snprintf(text, sizeof(text), format, value);
+    return std::string(text);
+  };
+
+  std::string text = std::string("\nhand  homing ") + to_string(diagnostics.homing_state) +
+                     ", rejected commands " + std::to_string(diagnostics.rejected_command_count);
+
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    text += "\nactuator " + std::to_string(i) + "  ";
+    if (disabled[i]) {
+      text += "disabled";
+      continue;
+    }
+    const ActuatorHealth& actuator = diagnostics.actuator_health[i];
+    text += std::string(actuator.enabled ? "enabled" : "not enabled") + ", issue " + to_string(actuator.issue) +
+            ", error " + actuator_error_text(actuator.actuator_error_code);
+  }
+
+  // canfd::StateFrame order, 0 never arrived and -1 lost
+  const LinkHealth& link = diagnostics.link_health;
+  const float interval_ms[canfd::kStateFrameCount] = {
+      link.position, link.velocity, link.current, link.status_word,
+      link.thumb, link.index, link.middle, link.ring, link.baby,
+      link.palm1_upper, link.palm1_lower, link.palm2};
+  text += "\nlink ms  ";
+  for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
+    if (frame_index > 0) text += ", ";
+    const float value = interval_ms[frame_index];
+    text += std::string(canfd::to_string(static_cast<canfd::StateFrame>(frame_index))) + " " +
+            (value == 0.0F || value == -1.0F ? std::to_string(static_cast<int>(value)) : number(value, "%.1f"));
+  }
+
+  const LoopHealth& loop = diagnostics.loop_health;
+  text += "\nloop  cycles " + std::to_string(loop.cycles) + ", deadline misses " +
+          std::to_string(loop.deadline_misses) + ", period " + number(loop.period_ms, "%.2f") +
+          " ms, compute " + number(loop.compute_ms, "%.2f") + " ms";
+  return text;
 }
 
 }  // namespace aidin_hand2

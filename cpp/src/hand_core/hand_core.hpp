@@ -50,6 +50,7 @@ struct ModelComposition;
 //                         <- lifecycle_ <----------------
 //   state/diagnostics     <- state_buffer_ <-------------
 //                                          event_ring_ -------------> log text
+//                                          fault_diagnostics_buffer_ -> fault record
 //
 // The RT loop lives from connect until disconnect, clear_fault, destroy or Faulted, and comms_
 // belongs to the RT thread while it runs
@@ -231,6 +232,11 @@ class HandCore {
   void record_issue(std::size_t actuator_index, ActuatorIssue issue) noexcept;
   void clear_recorded_issues() noexcept;
 
+  // Writes a call's failure from 3xx up as a Debug record, its message then the diagnostics, and
+  // returns it. Only the message when no frame arrived. Left out in Faulted, the fault record
+  // holds those values
+  [[nodiscard]] Status log_failure(Status failure);
+
   void stop_control_loop();
 
   // Checks the call and hands the request to the RT loop
@@ -251,6 +257,13 @@ class HandCore {
   void set_command_to_position_hold(const HandState& hand_state);
 
   // ------------------------------ Observation -------------------------------
+
+  // diagnostics() without the destroy check, for the SDK's own reads
+  [[nodiscard]] Diagnostics read_diagnostics() const;
+
+  // The values the RT loop does not publish: the homing state, the rejected commands and the
+  // recorded issues, which outrank what the loop sees
+  void add_recorded_values(Diagnostics& diagnostics) const noexcept;
 
   // Diagnostics::alert from the rest of Diagnostics, ignoring its alert field
   // The side the connection mode leaves out is not read
@@ -282,6 +295,12 @@ class HandCore {
     long          period_window_cycles{0};
     double        mean_period_ms{0.0};
     bool          period_averaged{false};
+
+    // A closed window's mean at kSlowLoopPeriodMs or above, logged only when it changes
+    bool          period_slow{false};
+
+    // What the last cycle published, which the fault record shows once the loop ends in Faulted
+    Diagnostics   last_diagnostics{};
 
     // Actuator errors and enable losses counted in this run against kErrorLimit, and what an
     // enable loss is judged against
@@ -348,6 +367,13 @@ class HandCore {
   void run_event_logging_loop();
   void log_pending_events();
 
+  // Within a second of an uncounted error line of the same actuator, further uncounted errors and
+  // their clears are only counted, returning true for an event counted this way
+  [[nodiscard]] bool fold_repeat(const RealtimeEvent& event);
+
+  // Writes the count of each window a second old, or of every window when all is true
+  void flush_repeats(bool all);
+
   // =============================== Variables ================================
 
   // -------------------- Config [all threads, read only] ---------------------
@@ -361,6 +387,9 @@ class HandCore {
 
   // Counted actuator errors and enable losses that fault a run, under Safe and StrictSafe
   static constexpr int kErrorLimit = 3;
+
+  // ms, a mean loop period at or above it warns
+  static constexpr double kSlowLoopPeriodMs = 3.0;
 
   // -1 = unset
   int  rt_cpu_affinity_;
@@ -431,6 +460,20 @@ class HandCore {
   std::string last_limit_text_;
   int         count_limit_lines_{0};
 
+  // [logging] one second of an actuator's uncounted errors, opened by the error line it follows
+  struct RepeatWindow {
+    // Event time of that line, 0 = closed
+    std::int64_t start{0};
+
+    // Errors and enable losses counted instead of written, and the clears between them
+    int errors{0};
+    int clears{0};
+
+    // The last of them, a drive error code or 0 for an enable loss
+    std::int32_t last_error{0};
+  };
+  std::array<RepeatWindow, kActuatorCount> repeat_windows_{};
+
   // ------------- Cross thread: buffer [user <-> RT -> logging] --------------
 
   // [user -> RT]
@@ -444,6 +487,7 @@ class HandCore {
 
   // [RT -> logging]
   RealtimeEventRing event_ring_;
+  RealtimeBuffer<Diagnostics> fault_diagnostics_buffer_;
 
   // ------------- Cross thread: atomic [RT <-> user <-> logging] -------------
 

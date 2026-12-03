@@ -52,9 +52,6 @@ enum class HandAction {
 // Builds " (errno <number>: <system message>)" from the errno of the failed CAN send
 [[nodiscard]] std::string transmit_errno_suffix(std::int32_t transmit_errno);
 
-// Builds "0x" and four uppercase hex digits
-[[nodiscard]] std::string to_hex16(std::uint16_t value);
-
 // Builds "<name>, <name>" from a frame mask, bit i being canfd::StateFrame i
 [[nodiscard]] std::string frame_list(std::uint16_t mask);
 
@@ -67,14 +64,16 @@ enum class HandAction {
 // Builds "<index>,<index>" from the marked actuators, or "none"
 [[nodiscard]] std::string actuator_list(const std::array<bool, kActuatorCount>& marked);
 
-// Builds "homing failed at <phase>:" plus " <index>={status <hex>, pos <count>}" per actuator
-[[nodiscard]] std::string homing_debug_detail(const char* phase,
-                                              const std::array<bool, kActuatorCount>& failed,
-                                              const std::array<std::uint16_t, kActuatorCount>& status,
-                                              const std::array<std::int32_t, kActuatorCount>& position);
-
 // Builds "<index> <name>, <index> <name>" from the actuators reporting an error, empty when none
 [[nodiscard]] std::string actuator_error_list(const Diagnostics& diagnostics,
                                               const std::array<bool, kActuatorCount>& disabled);
+
+// Builds "<name> (0x<code>)", the name for people and the hex for the drive manual, "None" for 0
+[[nodiscard]] std::string actuator_error_text(ActuatorErrorCode code);
+
+// The lines a Debug record carries under its first line: the hand, each actuator, the link and
+// the loop, each starting with a newline
+[[nodiscard]] std::string diagnostics_text(const Diagnostics& diagnostics,
+                                           const std::array<bool, kActuatorCount>& disabled);
 
 }  // namespace aidin_hand2

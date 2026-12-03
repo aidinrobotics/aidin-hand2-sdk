@@ -196,13 +196,9 @@ ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::Comman
       }
       break;
   }
-  // Snapshot the phase and the observed values when this cycle ends in a failure
+  // The phase this cycle ended in, when it ends in a failure
   if (was_active && !active_ && outcome_ != HomingOutcome::Succeeded) {
     failed_phase_ = entry_phase;
-    for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      failed_status_snapshot_[i]   = rx.status_word[i];
-      failed_position_snapshot_[i] = rx.actual_position[i];
-    }
   }
   return control_word_mode;
 }

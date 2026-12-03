@@ -388,15 +388,5 @@ HomingPhase HandComms::last_homing_failure_phase() const noexcept
   return homing_.failed_phase();
 }
 
-const std::array<std::uint16_t, kActuatorCount>& HandComms::last_homing_status_snapshot() const noexcept
-{
-  return homing_.failed_status_snapshot();
-}
-
-const std::array<std::int32_t, kActuatorCount>& HandComms::last_homing_position_snapshot() const noexcept
-{
-  return homing_.failed_position_snapshot();
-}
-
 
 }  // namespace aidin_hand2
