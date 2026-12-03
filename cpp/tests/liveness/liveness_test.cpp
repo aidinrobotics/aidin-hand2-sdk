@@ -149,14 +149,14 @@ HandConfig make_config()
   return config;
 }
 
-// Collects the records of one level while it is alive
+// Collects the records from one level up while it is alive
 struct LogLines {
   LogLevel level;
   std::vector<std::string> lines;
-  explicit LogLines(LogLevel captured) : level(captured)
+  explicit LogLines(LogLevel lowest) : level(lowest)
   {
     set_log_callback([this](const LogRecord& record) {
-      if (record.level == level) lines.push_back(record.message);
+      if (record.level >= level) lines.push_back(record.message);
     });
   }
   ~LogLines() { set_log_callback(nullptr); }
@@ -272,9 +272,12 @@ void test_unconfirmed_stop_faults()
   check(retry_ms < 100.0, "the refusal does not wait");
 
   run_with_watchdog("destroy() [D]", kWatchdog, [&] { manager.destroy(hand); });
-  const std::string record = debug.find("diagnostics at the fault (quick stop timed out)");
-  check(record.find("\nactuator 15  ") != std::string::npos, "D: the fault record lists each actuator");
-  check(record.find("\nloop  cycles ") != std::string::npos, "D: and the loop");
+  const std::string record = debug.find("hand faulted (quick stop timed out)");
+  check(record.find(" Diagnostics ---") != std::string::npos && record.find("\nalert       Error\n") != std::string::npos,
+        "D: the fault record carries the Diagnostics block");
+  check(record.find("\n15          ") != std::string::npos, "D: with each actuator");
+  check(record.find("\nloop        ") != std::string::npos, "D: and the loop");
+  check(record.find("\ncounted") == std::string::npos, "D: with no counted row when nothing was counted");
   check(!debug.has("cannot stop hand"), "D: a failure that faulted the hand has no record of its own");
 }
 
@@ -556,7 +559,7 @@ void test_start_checks()
     check(code_after(safe, [] { mock::set_silent_actuators(1u << 4); }, run, after) == error_code::kNoResponse,
           "M: a silent actuator refuses run(), E501");
     const std::string record = debug.find("cannot run hand: actuators not responding (4)");
-    check(record.find("\nactuator 4  not enabled, issue NoResponse, error None") != std::string::npos,
+    check(record.find("\n4           no        NoResponse              None\n") != std::string::npos,
           "M: the failure is written at Debug with the actuator behind it");
   }
   check(code_after(safe, [] { mock::set_frames(kHandFrames); }, run, after) == error_code::kReceiveLost,
@@ -625,6 +628,9 @@ void test_error_limit()
   check(diagnostics.actuator_health[2].issue == ActuatorIssue::ErrorLimitReached, "N: the actuator in error is marked");
   check(refusal.find("actuator error limit reached: 2 ") != std::string::npos, "N: a refused call names it");
   check(warnings.has("actuator 2 OverCurrentError (0x2310), 2 of 3"), "N: the errors before the limit are counted");
+  check(warnings.has("\ncounted     2 OverCurrentError (0x2310), 2 OverCurrentError (0x2310),\n"
+                     "            2 OverCurrentError (0x2310)\n"),
+        "N: the fault record lists them with the one that reached the limit");
 
   diagnostics = after_errors(SafetyPolicy::Safe, [] { repeat_error(1u << 2, kUnderVoltage, 3); });
   check(diagnostics.lifecycle == HandLifecycle::Running, "N: Safe does not count UnderVoltage");
@@ -644,6 +650,8 @@ void test_error_limit()
   diagnostics = after_errors(SafetyPolicy::Safe, [] { mock::set_drives_enable(false); });
   check(diagnostics.error_code == error_code::kErrorLimitReached, "N: enable losses without an error code count too");
   check(diagnostics.actuator_health[5].issue == ActuatorIssue::ErrorLimitReached, "N: and are marked");
+  check(warnings.has("\ncounted     0 EnableLost, 1 EnableLost, 2 EnableLost, 3 EnableLost,\n"),
+        "N: the fault record lists all sixteen, wrapped");
 
   // The mock keeps the code up, as a drive whose reset does not take
   const auto stays = [](unsigned code, int ms) {

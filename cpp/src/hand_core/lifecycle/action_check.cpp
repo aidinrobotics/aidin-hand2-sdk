@@ -1,5 +1,6 @@
 #include "hand_core/lifecycle/action_check.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <system_error>
 
@@ -87,6 +88,43 @@ Status reject(HandAction action, std::uint16_t code, const std::string& reason)
 Status reject(HandAction action, const Reason& reason)
 {
   return reject(action, reason.code, reason.text);
+}
+
+// ------------------------------- Block layout -------------------------------
+
+// Characters: a block's rules, its key column, and the table columns after it
+constexpr std::size_t kBlockWidth        = 68;
+constexpr std::size_t kBlockKeyWidth     = 12;
+constexpr std::size_t kNarrowColumnWidth = 10;
+constexpr std::size_t kIssueColumnWidth  = 24;
+
+// A row of items wraps before this column, its next line starting at the value column
+constexpr std::size_t kWrapWidth = 80;
+
+// Pads text with spaces to width, or adds one space when it is already as wide
+std::string padded(std::string text, std::size_t width)
+{
+  text.resize(std::max(width, text.size() + 1), ' ');
+  return text;
+}
+
+// A block row of items joined by ", ", wrapped at kWrapWidth
+std::string wrapped_row(std::string key, const std::vector<std::string>& items)
+{
+  std::string text;
+  std::string line = padded(std::move(key), kBlockKeyWidth);
+  bool line_has_item = false;
+  for (std::size_t i = 0; i < items.size(); ++i) {
+    const std::string item = items[i] + (i + 1 < items.size() ? "," : "");
+    if (line_has_item && line.size() + 1 + item.size() > kWrapWidth) {
+      text += line + "\n";
+      line = std::string(kBlockKeyWidth, ' ');
+      line_has_item = false;
+    }
+    line += (line_has_item ? " " : "") + item;
+    line_has_item = true;
+  }
+  return text + line + "\n";
 }
 
 }  // namespace
@@ -223,26 +261,62 @@ std::string actuator_error_text(ActuatorErrorCode code)
   return std::string(to_string(code)) + " (" + hex_text + ")";
 }
 
-std::string diagnostics_text(const Diagnostics& diagnostics, const std::array<bool, kActuatorCount>& disabled)
+// --------------------------------- Log blocks -------------------------------
+
+std::string block_title(const char* title)
+{
+  const std::string text = std::string(" ") + title + " ";
+  const std::size_t dashes = kBlockWidth - text.size();
+  return std::string(dashes - dashes / 2, '-') + text + std::string(dashes / 2, '-') + "\n";
+}
+
+std::string block_end()
+{
+  return std::string(kBlockWidth, '-');
+}
+
+std::string block_row(std::string key, const std::string& value)
+{
+  return padded(std::move(key), kBlockKeyWidth) + value + "\n";
+}
+
+// Rows for the hand, then a table of the actuators and one of the frames
+std::string diagnostics_text(const Diagnostics& diagnostics, const std::array<bool, kActuatorCount>& disabled,
+                             const std::vector<std::string>& counted)
 {
   const auto number = [](double value, const char* format) {
     char text[32];
     std::snprintf(text, sizeof(text), format, value);
     return std::string(text);
   };
+  const auto trimmed = [](std::string line) {
+    while (!line.empty() && line.back() == ' ') line.pop_back();
+    return line + "\n";
+  };
 
-  std::string text = std::string("\nhand  homing ") + to_string(diagnostics.homing_state) +
-                     ", rejected commands " + std::to_string(diagnostics.rejected_command_count);
+  const LoopHealth& loop = diagnostics.loop_health;
+  std::string text = block_title("Diagnostics");
+  text += block_row("alert", to_string(diagnostics.alert));
+  text += block_row("lifecycle", to_string(diagnostics.lifecycle));
+  text += block_row("homing", to_string(diagnostics.homing_state));
+  text += block_row("rejected", std::to_string(diagnostics.rejected_command_count));
+  if (!counted.empty()) text += wrapped_row("counted", counted);
+  text += block_row("loop", std::to_string(loop.cycles) + " cycles, " + std::to_string(loop.deadline_misses) +
+                                " deadline misses, period " + number(loop.period_ms, "%.2f") + " ms, compute " +
+                                number(loop.compute_ms, "%.2f") + " ms");
 
+  text += "\n" + padded("actuator", kBlockKeyWidth) + padded("enabled", kNarrowColumnWidth) +
+          padded("issue", kIssueColumnWidth) + "error\n";
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
-    text += "\nactuator " + std::to_string(i) + "  ";
+    std::string row = padded(std::to_string(i), kBlockKeyWidth);
     if (disabled[i]) {
-      text += "disabled";
+      text += row + "disabled\n";
       continue;
     }
     const ActuatorHealth& actuator = diagnostics.actuator_health[i];
-    text += std::string(actuator.enabled ? "enabled" : "not enabled") + ", issue " + to_string(actuator.issue) +
-            ", error " + actuator_error_text(actuator.actuator_error_code);
+    row += padded(actuator.enabled ? "yes" : "no", kNarrowColumnWidth) +
+           padded(to_string(actuator.issue), kIssueColumnWidth) + actuator_error_text(actuator.actuator_error_code);
+    text += row + "\n";
   }
 
   // canfd::StateFrame order, 0 never arrived and -1 lost
@@ -251,19 +325,23 @@ std::string diagnostics_text(const Diagnostics& diagnostics, const std::array<bo
       link.position, link.velocity, link.current, link.status_word,
       link.thumb, link.index, link.middle, link.ring, link.baby,
       link.palm1_upper, link.palm1_lower, link.palm2};
-  text += "\nlink ms  ";
-  for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
-    if (frame_index > 0) text += ", ";
+  const auto cell = [&](std::size_t frame_index) {
     const float value = interval_ms[frame_index];
-    text += std::string(canfd::to_string(static_cast<canfd::StateFrame>(frame_index))) + " " +
-            (value == 0.0F || value == -1.0F ? std::to_string(static_cast<int>(value)) : number(value, "%.1f"));
-  }
+    const std::string ms =
+        value == 0.0F || value == -1.0F ? std::to_string(static_cast<int>(value)) : number(value, "%.1f");
+    return padded(canfd::to_string(static_cast<canfd::StateFrame>(frame_index)), kBlockKeyWidth) +
+           padded(ms, kNarrowColumnWidth);
+  };
 
-  const LoopHealth& loop = diagnostics.loop_health;
-  text += "\nloop  cycles " + std::to_string(loop.cycles) + ", deadline misses " +
-          std::to_string(loop.deadline_misses) + ", period " + number(loop.period_ms, "%.2f") +
-          " ms, compute " + number(loop.compute_ms, "%.2f") + " ms";
-  return text;
+  // The hand frames on the left and the tactile frames on the right
+  const std::size_t first_tactile = static_cast<std::size_t>(canfd::StateFrame::Thumb);
+  text += "\n" + trimmed(padded("frame", kBlockKeyWidth) + padded("ms", kNarrowColumnWidth) +
+                         padded("frame", kBlockKeyWidth) + "ms");
+  for (std::size_t row = 0; first_tactile + row < canfd::kStateFrameCount; ++row) {
+    const std::string left = row < first_tactile ? cell(row) : std::string(kBlockKeyWidth + kNarrowColumnWidth, ' ');
+    text += trimmed(left + cell(first_tactile + row));
+  }
+  return text + block_end();
 }
 
 }  // namespace aidin_hand2

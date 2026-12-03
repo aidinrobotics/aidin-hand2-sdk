@@ -2,6 +2,7 @@
 
 #include <time.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -58,6 +59,7 @@ void HandCore::run_event_logging_loop()
     try {
       log_pending_events();
       flush_repeats(!running);
+      if (!running) write_fault("");
       if (--cycles_until_flush <= 0 || !running) {
         flush_log();
         cycles_until_flush = kLoggingCyclesPerFlush;
@@ -81,63 +83,81 @@ void HandCore::log_pending_events()
   const auto write = [this, &event](LogLevel level, std::uint16_t code, const std::string& text) {
     log_at(level, event.time, hand_side_, code, text);
   };
+
+  // A fault's lines wait for the diagnostics the loop ends with, to make one record with them
+  const auto hold_fault = [this, &event](std::uint16_t code, std::string text) {
+    fault_code_ = code;
+    fault_time_ = event.time;
+    fault_text_ = std::move(text);
+  };
+
+  // Count 1 starts a run, which drops the list of the one before
+  const auto note_counted = [this, &event](const std::string& error) {
+    if (event.mask <= 0) return;
+    counted_errors_.resize(std::min(counted_errors_.size(), static_cast<std::size_t>(event.mask - 1)));
+    counted_errors_.push_back(std::to_string(event.actuator_index) + " " + error);
+  };
+
   while (event_ring_.pop(event)) {
     if (fold_repeat(event)) continue;
     switch (event.kind) {
-      case RealtimeEventKind::ActuatorErrorSet:
+      case RealtimeEventKind::ActuatorErrorSet: {
         // The error mask keeps the other actuators running, so this is a warning
-        write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " " +
-                                     actuator_error_text(static_cast<ActuatorErrorCode>(event.detail)) +
+        const std::string error = actuator_error_text(static_cast<ActuatorErrorCode>(event.detail));
+        note_counted(error);
+        write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " " + error +
                                      count_text(event.mask, kErrorLimit));
         break;
+      }
       case RealtimeEventKind::ActuatorEnableLost:
+        note_counted("EnableLost");
         write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " EnableLost" +
                                      count_text(event.mask, kErrorLimit));
         break;
       case RealtimeEventKind::ErrorLimitReached:
       case RealtimeEventKind::ErrorNotCleared: {
-        // The actuator lines follow, and the block is written with the last of them
-        count_fault_block_lines_ = 0;
+        // The actuator lines follow as FaultActuator events
+        int named = 0;
         for (std::size_t i = 0; i < kActuatorCount; ++i) {
-          if (event.mask & (1 << i)) ++count_fault_block_lines_;
+          if (event.mask & (1 << i)) ++named;
         }
-        const std::string actuators =
-            std::to_string(count_fault_block_lines_) + (count_fault_block_lines_ == 1 ? " actuator" : " actuators");
+        const std::string actuators = std::to_string(named) + (named == 1 ? " actuator" : " actuators");
         if (event.kind == RealtimeEventKind::ErrorLimitReached) {
           const std::string limit = std::to_string(kErrorLimit);
-          fault_block_code_ = error_code::kErrorLimitReached;
-          fault_block_text_ = "actuator error limit reached (" + limit + " of " + limit + "), " + actuators + " in error:";
+          hold_fault(error_code::kErrorLimitReached,
+                     "actuator error limit reached (" + limit + " of " + limit + "), " + actuators + " in error:");
         } else {
-          fault_block_code_ = error_code::kErrorClearFailed;
-          fault_block_text_ = "actuator errors not cleared in time, " + actuators + ":";
+          hold_fault(error_code::kErrorClearFailed, "actuator errors not cleared in time, " + actuators + ":");
         }
-        if (count_fault_block_lines_ == 0) write(LogLevel::Critical, fault_block_code_, fault_block_text_);
         break;
       }
-      case RealtimeEventKind::FaultActuator:
-        fault_block_text_ += "\nactuator " + std::to_string(event.actuator_index) + " " +
-                             (event.detail == 0 ? std::string("EnableLost")
-                                                : actuator_error_text(static_cast<ActuatorErrorCode>(event.detail))) +
-                             (event.mask > 0 ? " for " + std::to_string(event.mask) + " ms" : "");
-        if (--count_fault_block_lines_ == 0) write(LogLevel::Critical, fault_block_code_, fault_block_text_);
+      case RealtimeEventKind::FaultActuator: {
+        const std::string error = event.detail == 0
+                                      ? std::string("EnableLost")
+                                      : actuator_error_text(static_cast<ActuatorErrorCode>(event.detail));
+        const bool limit = fault_code_ == error_code::kErrorLimitReached;
+        if (limit) note_counted(error);
+        fault_text_ += "\nactuator " + std::to_string(event.actuator_index) + " " + error +
+                       (!limit && event.mask > 0 ? " for " + std::to_string(event.mask) + " ms" : "");
         break;
+      }
       case RealtimeEventKind::ActuatorErrorCleared:
         write(LogLevel::Info, 0, "actuator " + std::to_string(event.actuator_index) + " error cleared");
         break;
       case RealtimeEventKind::ReceiveSilence:
-        write(LogLevel::Critical, error_code::kReceiveLost,
-              "communication lost (no " + frame_list(static_cast<std::uint16_t>(event.mask)) +
-                  receive_anomaly_suffix(event.detail) + ")");
+        hold_fault(error_code::kReceiveLost, "communication lost (no " +
+                                                 frame_list(static_cast<std::uint16_t>(event.mask)) +
+                                                 receive_anomaly_suffix(event.detail) + ")");
         break;
       case RealtimeEventKind::TransmitFailure:
-        write(LogLevel::Critical, error_code::kTransmitFailed, "CAN TX failed" + transmit_errno_suffix(event.detail));
+        hold_fault(error_code::kTransmitFailed, "CAN TX failed" + transmit_errno_suffix(event.detail));
         break;
       case RealtimeEventKind::ControlLoopFailure:
         // The exception text cannot travel as POD, so the dying thread logs it itself
         break;
       case RealtimeEventKind::FaultEntered: {
         const auto code = static_cast<std::uint16_t>(event.detail);
-        write(LogLevel::Critical, code, "hand faulted (" + fault_phrase(code) + ")");
+        hold_fault(code, "hand faulted (" + fault_phrase(code) + ")");
         break;
       }
       case RealtimeEventKind::HomingPhaseEntered:
@@ -181,13 +201,18 @@ void HandCore::log_pending_events()
         write(LogLevel::Info, 0, "control loop back on time: mean period " + period_text(event.detail));
         break;
       case RealtimeEventKind::FaultRecorded: {
+        if (fault_code_ == 0) {
+          const auto code = static_cast<std::uint16_t>(event.detail);
+          hold_fault(code, "hand faulted (" + fault_phrase(code) + ")");
+        }
+        const auto listed = std::min(counted_errors_.size(), static_cast<std::size_t>(std::max(event.mask, 0)));
+        const std::vector<std::string> counted(counted_errors_.begin(), counted_errors_.begin() + listed);
+
         // The buffer holds the latest fault, which is this one unless another followed it
         Diagnostics recorded{};
-        if (fault_diagnostics_buffer_.read(recorded)) {
-          const auto code = static_cast<std::uint16_t>(event.detail);
-          write(LogLevel::Debug, code, "diagnostics at the fault (" + fault_phrase(code) + ")" +
-                                           diagnostics_text(recorded, comms_.disabled_actuators()));
-        }
+        write_fault(fault_diagnostics_buffer_.read(recorded)
+                        ? "\n" + diagnostics_text(recorded, comms_.disabled_actuators(), counted)
+                        : std::string());
         break;
       }
     }
@@ -231,6 +256,15 @@ bool HandCore::fold_repeat(const RealtimeEvent& event)
     return true;
   }
   return false;
+}
+
+// At the time of the cycle the hand faulted in
+void HandCore::write_fault(const std::string& diagnostics)
+{
+  if (fault_code_ == 0) return;
+  log_at(LogLevel::Critical, fault_time_, hand_side_, fault_code_, fault_text_ + diagnostics);
+  fault_code_ = 0;
+  fault_text_.clear();
 }
 
 void HandCore::flush_repeats(bool all)

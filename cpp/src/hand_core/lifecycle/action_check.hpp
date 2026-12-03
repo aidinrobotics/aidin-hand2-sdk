@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <aidin_hand2/types/description.hpp>
 #include <aidin_hand2/types/diagnostics.hpp>
@@ -12,7 +13,7 @@
 #include "types/realtime_event.hpp"
 #include "types/status.hpp"
 
-// Whether a call is accepted now, and the words of its refusal or failure
+// Whether a call is accepted now, the words of its refusal or failure, and the log blocks
 
 namespace aidin_hand2
 {
@@ -71,9 +72,19 @@ enum class HandAction {
 // Builds "<name> (0x<code>)", the name for people and the hex for the drive manual, "None" for 0
 [[nodiscard]] std::string actuator_error_text(ActuatorErrorCode code);
 
-// The lines a Debug record carries under its first line: the hand, each actuator, the link and
-// the loop, each starting with a newline
+// -------------------------------- Log blocks --------------------------------
+
+// The rule opening a block with its title centred in dashes, and the rule closing it
+[[nodiscard]] std::string block_title(const char* title);
+[[nodiscard]] std::string block_end();
+
+// One row of a block, the key padded to the value column
+[[nodiscard]] std::string block_row(std::string key, const std::string& value);
+
+// The Diagnostics block of a fault record and of a failed call's Debug record
+// counted holds this run's counted errors in count order, its row left out when empty
 [[nodiscard]] std::string diagnostics_text(const Diagnostics& diagnostics,
-                                           const std::array<bool, kActuatorCount>& disabled);
+                                           const std::array<bool, kActuatorCount>& disabled,
+                                           const std::vector<std::string>& counted);
 
 }  // namespace aidin_hand2

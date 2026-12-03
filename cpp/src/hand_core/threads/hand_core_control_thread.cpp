@@ -245,8 +245,11 @@ void HandCore::run_control_loop()
   if (lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Faulted) {
     Diagnostics recorded = loop.last_diagnostics;
     add_recorded_values(recorded);
+    recorded.alert      = Alert::Error;
+    recorded.lifecycle  = HandLifecycle::Faulted;
+    recorded.error_code = fault_cause_.code;
     fault_diagnostics_buffer_.write(recorded);
-    push_event({RealtimeEventKind::FaultRecorded, cycle_count, -1, fault_cause_.code});
+    push_event({RealtimeEventKind::FaultRecorded, cycle_count, -1, fault_cause_.code, loop.fault_counted});
   }
   } catch (const std::exception& loop_exception) {
     // The loop returns values instead of throwing, so reaching here is an SDK bug
@@ -408,7 +411,7 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       if (!(in_error & (1 << i))) continue;
       push_event({RealtimeEventKind::FaultActuator, cycle, static_cast<std::int32_t>(i),
-                  static_cast<std::int32_t>(actuator_status.error_code[i])});
+                  static_cast<std::int32_t>(actuator_status.error_code[i]), ordinal[i]});
     }
     return;
   }
@@ -545,6 +548,7 @@ void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t 
                              std::int32_t detail, bool quick_stop, std::int32_t mask)
 {
   fault_cause_ = {code, cycle, detail};
+  loop.fault_counted = loop.counting ? loop.error_count : 0;
 
   // Releases a blocking call that is still waiting, and a pending stop is settled by the fault
   lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);

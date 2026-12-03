@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/types/command.hpp>
 #include <aidin_hand2/types/config.hpp>
@@ -311,6 +312,9 @@ class HandCore {
     // Per actuator, the cycle by which an error or enable loss has to be gone, 0 = none pending
     std::array<std::uint64_t, kActuatorCount> recovery_deadline{};
 
+    // error_count when the hand faulted in a run, 0 outside one, which the fault record lists
+    int fault_counted{0};
+
     // Cycles spent waiting on the current stop, 0 while none is pending
     long stop_cycles{0};
 
@@ -376,6 +380,9 @@ class HandCore {
 
   // Writes the count of each window a second old, or of every window when all is true
   void flush_repeats(bool all);
+
+  // Writes the held fault record with diagnostics after its lines, empty when none came
+  void write_fault(const std::string& diagnostics);
 
   // =============================== Variables ================================
 
@@ -459,10 +466,14 @@ class HandCore {
   // [logging]
   std::uint64_t count_reported_dropped_{0};
 
-  // [logging] the E507 or E506 block, written once its last actuator line has arrived
-  std::uint16_t fault_block_code_{0};
-  std::string   fault_block_text_;
-  int           count_fault_block_lines_{0};
+  // [logging] the Critical record of a fault, held until the diagnostics the loop ends with arrive,
+  // code 0 = none held
+  std::uint16_t fault_code_{0};
+  std::int64_t  fault_time_{0};
+  std::string   fault_text_;
+
+  // [logging] the counted errors of the latest run in count order, as "<index> <error>"
+  std::vector<std::string> counted_errors_;
 
   // [logging] one second of an actuator's uncounted errors, opened by the error line it follows
   struct RepeatWindow {

@@ -32,10 +32,6 @@ namespace
 constexpr double kDefaultMaxEffort = 1000.0;
 constexpr double kMaxEffortLimit   = 2000.0;
 
-// Characters, the rules and the key column of the Connection Info block
-constexpr std::size_t kInfoRuleWidth = 68;
-constexpr std::size_t kInfoKeyWidth  = 12;
-
 // The same budget the homing enable stage uses, because it is the same drive handshake
 constexpr long kEnableTimeoutNanoseconds = 4000000000L;
 
@@ -925,38 +921,31 @@ void HandCore::transition_to(HandLifecycle next)
 // A Connection Info block between two rules, under the succeeded line and from the first column
 std::string HandCore::connection_info_text() const
 {
-  const auto row = [](std::string key, const std::string& value) {
-    key.resize(kInfoKeyWidth, ' ');
-    return key + value + "\n";
-  };
-  const std::string title  = " Connection Info ";
-  const std::size_t dashes = kInfoRuleWidth - title.size();
   std::size_t errors = 0;
   for (const ActuatorHealth& actuator : read_diagnostics().actuator_health) {
     if (actuator.actuator_error_code != ActuatorErrorCode::None) ++errors;
   }
   const RealtimeReport& realtime = realtime_report_;
 
-  std::string text = std::string(dashes - dashes / 2, '-') + title + std::string(dashes / 2, '-') + "\n";
-  text += row("side", hand_side_ == HandSide::Left ? "left" : "right");
-  text += row("model", to_string(hand_model_));
-  text += row("interface", interface_name_);
-  text += row("rate", std::to_string(1000000000L / kPeriodNanoseconds) + " Hz");
-  text += row("mode", to_string(connection_mode_));
-  text += row("safety", std::string("hand ") + to_string(hand_safety_policy_) + ", tactile " +
-                            to_string(tactile_safety_policy_));
-  text += row("auto_home", auto_home_ ? "on" : "off");
-  text += row("scheduler", realtime.fifo_priority > 0 ? "SCHED_FIFO " + std::to_string(realtime.fifo_priority)
-                                                      : std::string("SCHED_OTHER"));
-  text += row("cpu", std::to_string(realtime.running_cpu));
-  text += row("affinity", rt_cpu_affinity_ >= 0 ? std::to_string(rt_cpu_affinity_) : std::string("none"));
-  text += row("memory", realtime.memory_locked ? "locked" : "not locked");
-  text += row("actuators", std::to_string(kActuatorCount));
-  text += row("disabled", std::to_string(comms_.disabled_actuator_count()));
-  text += row("errors", std::to_string(errors));
-  text += row("sdk", kVersionString);
-  text += std::string(kInfoRuleWidth, '-');
-  return text;
+  std::string text = block_title("Connection Info");
+  text += block_row("side", hand_side_ == HandSide::Left ? "left" : "right");
+  text += block_row("model", to_string(hand_model_));
+  text += block_row("interface", interface_name_);
+  text += block_row("rate", std::to_string(1000000000L / kPeriodNanoseconds) + " Hz");
+  text += block_row("mode", to_string(connection_mode_));
+  text += block_row("safety", std::string("hand ") + to_string(hand_safety_policy_) + ", tactile " +
+                                  to_string(tactile_safety_policy_));
+  text += block_row("auto_home", auto_home_ ? "on" : "off");
+  text += block_row("scheduler", realtime.fifo_priority > 0 ? "SCHED_FIFO " + std::to_string(realtime.fifo_priority)
+                                                            : std::string("SCHED_OTHER"));
+  text += block_row("cpu", std::to_string(realtime.running_cpu));
+  text += block_row("affinity", rt_cpu_affinity_ >= 0 ? std::to_string(rt_cpu_affinity_) : std::string("none"));
+  text += block_row("memory", realtime.memory_locked ? "locked" : "not locked");
+  text += block_row("actuators", std::to_string(kActuatorCount));
+  text += block_row("disabled", std::to_string(comms_.disabled_actuator_count()));
+  text += block_row("errors", std::to_string(errors));
+  text += block_row("sdk", kVersionString);
+  return text + block_end();
 }
 
 // A fault ends the wait early, because the loop will not reach the target after one
@@ -1098,9 +1087,10 @@ Status HandCore::log_failure(Status failure)
   if (failure.code < kFirstDeviceErrorCode || lifecycle_.load() == HandLifecycle::Faulted) {
     return failure;
   }
+  // A call outside a run has no counted errors to list
   std::string record = failure.message;
   if (check_frames_seen_.load() != 0) {
-    record += diagnostics_text(read_diagnostics(), comms_.disabled_actuators());
+    record += "\n" + diagnostics_text(read_diagnostics(), comms_.disabled_actuators(), {});
   }
   log_debug(hand_side_, failure.code, record);
   return failure;
