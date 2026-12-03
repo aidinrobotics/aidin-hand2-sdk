@@ -38,14 +38,23 @@
 //      after 1 s for an UnderVoltage under Safe, faults the hand with E506 whatever the count
 //   O. A homing whose drives never enable fails home() with E504 naming the phase, marks each
 //      actuator HomingEnableTimeout and returns to Connected
+//   P. A program that ends or stops abruptly with the hand running sends the quick stop first,
+//      on std::terminate, exit(), an unhandled SIGTERM and Ctrl+Z, and then ends or stops as it
+//      would have, while a SIGINT the app handles is left to the app. Each runs in a forked
+//      child, which mirrors mock::quick_stop_sent() into memory shared with this process
 //
 // Convention: anonymous namespace, check(bool, const char*) with g_failures, main prints PASS and
 // returns g_failures
 
+#include <signal.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -702,6 +711,82 @@ void test_homing_failure_marks_actuators()
   run_with_watchdog("destroy() [O]", kWatchdog, [&] { manager.destroy(hand); });
 }
 
+// P. Set in shared memory by a forked child once its quick stop went out
+std::atomic<int>* g_child_saw_quick_stop = nullptr;
+
+// Forks a child that runs a hand and then calls end, returning its pid
+// prepare runs in the child before the hand exists, as an app's own setup would
+template <class Prepare, class End>
+pid_t start_child(Prepare&& prepare, End&& end)
+{
+  g_child_saw_quick_stop->store(0);
+  const pid_t pid = fork();
+  if (pid != 0) return pid;
+
+  // No core file from the signals that leave one
+  const rlimit no_core{0, 0};
+  setrlimit(RLIMIT_CORE, &no_core);
+  prepare();
+  mock::set_mode(mock::Mode::FramesNoQuickStop);
+
+  // Never destroyed, the end is abrupt
+  auto* manager = new HandManager;
+  Hand hand = manager->create(make_config());
+  try {
+    hand.connect();
+    hand.run();
+  } catch (...) {
+    _exit(90);
+  }
+  std::thread([] {
+    while (true) {
+      if (mock::quick_stop_sent()) g_child_saw_quick_stop->store(1);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }).detach();
+  end();
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+  _exit(91);
+}
+
+int wait_child(pid_t pid, int options = 0)
+{
+  int status = 0;
+  waitpid(pid, &status, options);
+  return status;
+}
+
+void test_abrupt_end_stops_first()
+{
+  int status = wait_child(start_child([] {}, [] { std::terminate(); }));
+  check(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "P: std::terminate still aborts");
+  check(g_child_saw_quick_stop->load() == 1, "P: after the quick stop");
+
+  status = wait_child(start_child([] {}, [] { std::exit(7); }));
+  check(WIFEXITED(status) && WEXITSTATUS(status) == 7, "P: exit() keeps its status");
+  check(g_child_saw_quick_stop->load() == 1, "P: after the quick stop");
+
+  status = wait_child(start_child([] {}, [] { kill(getpid(), SIGTERM); }));
+  check(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM, "P: an unhandled SIGTERM still ends the program");
+  check(g_child_saw_quick_stop->load() == 1, "P: after the quick stop");
+
+  const pid_t stopped = start_child([] {}, [] { kill(getpid(), SIGTSTP); });
+  status = wait_child(stopped, WUNTRACED);
+  check(WIFSTOPPED(status) && WSTOPSIG(status) == SIGTSTP, "P: Ctrl+Z still stops the program");
+  check(g_child_saw_quick_stop->load() == 1, "P: after the quick stop");
+  kill(stopped, SIGKILL);
+  (void)wait_child(stopped);
+
+  // The app's own SIGINT handler keeps the hand running, and the child reports what it saw
+  status = wait_child(start_child([] { std::signal(SIGINT, [](int) {}); },
+                                  [] {
+                                    kill(getpid(), SIGINT);
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                                    _exit(mock::quick_stop_sent() ? 3 : 0);
+                                  }));
+  check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "P: a SIGINT the app handles is left to the app");
+}
+
 }  // namespace
 
 int main()
@@ -721,6 +806,12 @@ int main()
   test_start_checks();
   test_error_limit();
   test_homing_failure_marks_actuators();
+
+  // Last, with no hand left in this process to fork along
+  void* shared = mmap(nullptr, sizeof(std::atomic<int>), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  g_child_saw_quick_stop = new (shared) std::atomic<int>(0);
+  test_abrupt_end_stops_first();
+
   if (g_failures == 0) {
     std::printf("liveness_test: PASS\n");
   }

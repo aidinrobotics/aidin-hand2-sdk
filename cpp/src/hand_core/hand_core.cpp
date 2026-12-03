@@ -118,11 +118,17 @@ HandCore::HandCore(const HandConfig& config, const ModelComposition& composition
   // Seed the buffer so the RT first cycle reads Idle at the default effort
   staging_command_.max_effort_pct.fill(kDefaultMaxEffort);
   command_buffer_.write(staging_command_);
+
+  exit_slot_ = acquire_exit_slot(hand_side_, this, [](void* core) { static_cast<HandCore*>(core)->close(); });
+  if (exit_slot_ == nullptr) {
+    log_warn(hand_side_, "too many hands in this process, this one is not stopped if the program ends abruptly");
+  }
 }
 
 HandCore::~HandCore()
 {
   close();
+  release_exit_slot(exit_slot_);
 }
 
 // -------------------------------- Connection --------------------------------
@@ -648,6 +654,11 @@ Status HandCore::open_link(const char* operation)
 
   republish_staged();
 
+  // Signals the app left at their default now quick stop the hand before they act, and the
+  // threads started here leave them to the app's threads
+  guard_default_signals();
+  const sigset_t app_signal_mask = block_guarded_signals();
+
   // The RT loop only stays alive while the request is not Disconnected, so set it before the start
   requested_lifecycle_.store(HandLifecycle::Connected);
   try {
@@ -656,7 +667,9 @@ Status HandCore::open_link(const char* operation)
       event_logging_thread_ = std::thread(&HandCore::run_event_logging_loop, this);
     }
     rt_thread_ = std::thread(&HandCore::run_control_loop, this);
+    restore_signal_mask(app_signal_mask);
   } catch (const std::system_error& thread_failure) {
+    restore_signal_mask(app_signal_mask);
     requested_lifecycle_.store(HandLifecycle::Disconnected);
     lifecycle_.store(HandLifecycle::Disconnected);
     event_logging_running_.store(false);

@@ -19,6 +19,7 @@
 #include "hand_core/controllers/joint_position_controller.hpp"
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/lifecycle/action_check.hpp"
+#include "hand_core/util/exit_guard.hpp"
 #include "hand_core/util/realtime_setup.hpp"
 #include "types/actuator_constants.hpp"
 #include "types/actuator_status.hpp"
@@ -48,6 +49,7 @@ struct ModelComposition;
 //   connect/run/stop ------> requested_lifecycle_ ------->
 //   stop/disconnect -------> stop_pending_ -------------->
 //   clear_fault -----------> request_error_clear_ ------->
+//   exit handlers ---------> exit_slot_ ----------------->
 //                         <- lifecycle_ <----------------
 //   state/diagnostics     <- state_buffer_ <-------------
 //                                          event_ring_ -------------> log text
@@ -568,6 +570,9 @@ class HandCore {
 
   // Event logging thread run flag
   std::atomic<bool> event_logging_running_{false};
+
+  // Where the process exit handlers find this hand, nullptr when every slot was taken
+  ExitSlot* exit_slot_{nullptr};
 };
 
 }  // namespace aidin_hand2

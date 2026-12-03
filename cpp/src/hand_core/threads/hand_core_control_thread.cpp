@@ -87,6 +87,13 @@ void HandCore::run_control_loop()
     HandLifecycle observed = lifecycle_.load(std::memory_order_relaxed);
     if (observed == HandLifecycle::Faulted && loop.fault_quick_stop_cycles == 0) break;
 
+    // A process exit handler asks for the quick stop as stop() does
+    if (exit_slot_ != nullptr && exit_slot_->stop_requested.exchange(false, std::memory_order_relaxed) &&
+        requested == HandLifecycle::Running) {
+      stop_pending_.store(true, std::memory_order_relaxed);
+      requested_lifecycle_.store(HandLifecycle::Connected, std::memory_order_relaxed);
+    }
+
     // A Faulted a user thread asked for, entered here so this thread stays its only writer
     if (observed != HandLifecycle::Faulted) {
       if (const std::uint16_t code = request_fault_code_.exchange(0); code != 0) {
@@ -236,6 +243,13 @@ void HandCore::run_control_loop()
     diagnostics_buffer_.write(diagnostics);
     loop.last_diagnostics = diagnostics;
 
+    // What an exit handler waits on: the drives may still be following a command
+    if (exit_slot_ != nullptr) {
+      exit_slot_->moving.store(requested_lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running ||
+                                   stop_pending_.load(std::memory_order_relaxed),
+                               std::memory_order_relaxed);
+    }
+
     // An overrun proceeds immediately instead of skipping the cycle
     next_wakeup += kPeriodNanoseconds;
     sleep_until_nanoseconds(next_wakeup);
@@ -258,6 +272,8 @@ void HandCore::run_control_loop()
     handle_control_loop_failure("unknown exception", cycle_count);
   }
 
+  // Nothing is sent once the loop is gone, so an exit handler has nothing to wait for
+  if (exit_slot_ != nullptr) exit_slot_->moving.store(false, std::memory_order_relaxed);
   release_realtime_memory(stack_floor, stack_top, this, sizeof(*this));
 }
 
