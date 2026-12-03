@@ -98,9 +98,8 @@ sudo ldconfig
 
 ### Hardware
 
-- [Specification](docs/ko/01_specification.md) — actuator / joint / tactile 배치와 index (예정)
-- Mechanical — 치수, 무게, 마운팅 (예정)
-- Electrical — 전원, 커넥터, CAN 결선 (예정)
+- [Specification](docs/ko/01_specification.md) — 주요 사양, joint·actuator 순서, tactile 센서 번호
+- [Hardware setup](docs/ko/02_hardware_setup.md) — 마운트와 배선
 
 ### Getting started
 
