@@ -18,6 +18,7 @@
 #include "hand_core/controllers/joint_position_controller.hpp"
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/lifecycle/action_check.hpp"
+#include "hand_core/util/realtime_setup.hpp"
 #include "types/actuator_constants.hpp"
 #include "types/actuator_status.hpp"
 #include "types/hand_command.hpp"
@@ -143,14 +144,6 @@ class HandCore {
   // How a wait for the observed lifecycle ended
   enum class WaitResult { Reached, Faulted, Interrupted, TimedOut };
 
-  // What apply_realtime_scheduling() got, for the connect log
-  struct RealtimeReport {
-    // 0 = SCHED_FIFO not applied
-    int  fifo_priority{0};
-    int  running_cpu{-1};
-    bool memory_locked{false};
-  };
-
   // What compute_alert() needs beyond Diagnostics
   struct AlertContext {
     ConnectionMode connection_mode{ConnectionMode::HandAndTactile};
@@ -210,6 +203,9 @@ class HandCore {
   // It never overwrites an observed Faulted
   void transition_to(HandLifecycle next);
 
+  // The settings and the realtime setup connect() logs under its succeeded line
+  [[nodiscard]] std::string connection_info_text() const;
+
   // Waits for the observed lifecycle to reach one value, giving up on the deadline, on Faulted or
   // when interrupt() is called after epoch was read
   WaitResult wait_observed(HandLifecycle target, long timeout_nanoseconds, std::uint64_t epoch);
@@ -268,10 +264,6 @@ class HandCore {
   void run_control_loop();
 
   // ----------------------- Loop internals [RT thread] -----------------------
-
-  // Best effort: SCHED_FIFO and affinity for this thread, and in RAM its stack between the two
-  // addresses, this core and the SDK's code; fills realtime_report_
-  void apply_realtime_scheduling(std::uintptr_t stack_floor, std::uintptr_t stack_top);
 
   // The only way into Faulted while the loop runs, with the cause stored first
   // quick_stop false for a lost link, which leaves the loop without sending anything

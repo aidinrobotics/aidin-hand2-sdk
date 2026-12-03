@@ -1,13 +1,18 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 
+#include <aidin_hand2/types/description.hpp>
+#include <aidin_hand2/types/diagnostics.hpp>
 #include <aidin_hand2/types/error.hpp>
 
 #include <aidin_hand2/types/state.hpp>
 #include "types/realtime_event.hpp"
 #include "types/status.hpp"
+
+// Whether a call is accepted now, and the words of its refusal or failure
 
 namespace aidin_hand2
 {
@@ -52,5 +57,21 @@ enum class HandAction {
 
 // The event of a Faulted cause in the words of its log line, empty for code 0
 [[nodiscard]] std::string fault_phrase(std::uint16_t fault_code);
+
+// The reason a stop ended in Faulted, in the words of a "cannot <action>: " message
+[[nodiscard]] std::string stop_failure_reason(std::uint16_t fault_code);
+
+// Builds "<index>,<index>" from the actuators that failed homing, or "none"
+[[nodiscard]] std::string failed_actuator_list(const std::array<bool, kActuatorCount>& failed);
+
+// Builds "homing failed at stage <stage>:" plus " <index>={status <hex>, pos <count>}" per actuator
+[[nodiscard]] std::string homing_debug_detail(const char* stage,
+                                              const std::array<bool, kActuatorCount>& failed,
+                                              const std::array<std::uint16_t, kActuatorCount>& status,
+                                              const std::array<std::int32_t, kActuatorCount>& position);
+
+// Builds "<index> <name>, <index> <name>" from the actuators reporting an error, empty when none
+[[nodiscard]] std::string actuator_error_list(const Diagnostics& diagnostics,
+                                              const std::array<bool, kActuatorCount>& disabled);
 
 }  // namespace aidin_hand2

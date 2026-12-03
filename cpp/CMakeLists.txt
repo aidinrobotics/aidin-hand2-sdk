@@ -64,6 +64,7 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/threads/hand_core_control_thread.cpp
   src/hand_core/threads/hand_core_event_logging_thread.cpp
   src/hand_core/lifecycle/action_check.cpp
+  src/hand_core/util/realtime_setup.cpp
   src/hand_core/controllers/joint_position_controller.cpp
   src/hand_core/controllers/joint_impedance_controller.cpp
   src/hand_core/comms/hand_comms.cpp
@@ -227,6 +228,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/threads/hand_core_control_thread.cpp
     src/hand_core/threads/hand_core_event_logging_thread.cpp
     src/hand_core/lifecycle/action_check.cpp
+    src/hand_core/util/realtime_setup.cpp
     src/hand_core/controllers/joint_position_controller.cpp
     src/hand_core/controllers/joint_impedance_controller.cpp
     src/hand_core/comms/hand_comms.cpp

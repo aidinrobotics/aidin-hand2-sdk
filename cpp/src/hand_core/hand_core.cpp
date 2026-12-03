@@ -71,22 +71,6 @@ bool is_command_valid(const ActuatorEffortCommand& command);
 Status drop_invalid_command(HandSide side, std::atomic<std::uint64_t>& count,
                             std::atomic<bool>& rejection_active);
 
-// Builds "<index>,<index>" from the actuators that failed homing, or "none"
-std::string failed_actuator_list(const std::array<bool, kActuatorCount>& failed);
-
-// Builds "homing failed at stage <stage>:" plus " <index>={status <hex>, pos <count>}" per actuator
-std::string homing_debug_detail(const char* stage,
-                                const std::array<bool, kActuatorCount>& failed,
-                                const std::array<std::uint16_t, kActuatorCount>& status,
-                                const std::array<std::int32_t, kActuatorCount>& position);
-
-// The reason a stop ended in Faulted, in the words of a "cannot <action>: " message
-std::string stop_failure_reason(std::uint16_t fault_code);
-
-// Builds "<index> <name>, <index> <name>" from the actuators reporting an error, empty when none
-std::string actuator_error_list(const Diagnostics& diagnostics,
-                                const std::array<bool, kActuatorCount>& disabled);
-
 // -1 = lost, and 0 = never arrived counts once the settle time has passed
 bool frame_missing(float interval_ms, bool settled);
 
@@ -807,47 +791,13 @@ void HandCore::transition_to(HandLifecycle next)
   } while (!lifecycle_.compare_exchange_weak(current, next));
 
   switch (next) {
-    case HandLifecycle::Connected: {
-      // A Connection Info block between two rules, under the succeeded line and from the first column
-      const auto row = [](std::string key, const std::string& value) {
-        key.resize(kInfoKeyWidth, ' ');
-        return key + value + "\n";
-      };
-      const std::string title  = " Connection Info ";
-      const std::size_t dashes = kInfoRuleWidth - title.size();
-      std::size_t errors = 0;
-      for (const ActuatorHealth& actuator : diagnostics().actuator_health) {
-        if (actuator.actuator_error_code != ActuatorErrorCode::None) ++errors;
-      }
-      const RealtimeReport& realtime = realtime_report_;
-
-      std::string text = "connect() succeeded\n" + std::string(dashes - dashes / 2, '-') + title +
-                         std::string(dashes / 2, '-') + "\n";
-      text += row("side", hand_side_ == HandSide::Left ? "left" : "right");
-      text += row("model", to_string(hand_model_));
-      text += row("interface", interface_name_);
-      text += row("rate", std::to_string(1000000000L / kPeriodNanoseconds) + " Hz");
-      text += row("mode", to_string(connection_mode_));
-      text += row("safety", std::string("hand ") + to_string(hand_safety_policy_) + ", tactile " +
-                                to_string(tactile_safety_policy_));
-      text += row("auto_home", auto_home_ ? "on" : "off");
-      text += row("scheduler", realtime.fifo_priority > 0 ? "SCHED_FIFO " + std::to_string(realtime.fifo_priority)
-                                                          : std::string("SCHED_OTHER"));
-      text += row("cpu", std::to_string(realtime.running_cpu));
-      text += row("affinity", rt_cpu_affinity_ >= 0 ? std::to_string(rt_cpu_affinity_) : std::string("none"));
-      text += row("memory", realtime.memory_locked ? "locked" : "not locked");
-      text += row("actuators", std::to_string(kActuatorCount));
-      text += row("disabled", std::to_string(comms_.disabled_actuator_count()));
-      text += row("errors", std::to_string(errors));
-      text += row("sdk", kVersionString);
-      text += std::string(kInfoRuleWidth, '-');
-      log_info(hand_side_, text);
+    case HandLifecycle::Connected:
+      log_info(hand_side_, "connect() succeeded\n" + connection_info_text());
       if (hand_safety_policy_ == SafetyPolicy::LooseSafe) {
         log_warn(hand_side_, "hand safety policy loose_safe: actuator errors never stop the hand, "
                              "for development and hardware checks only");
       }
       break;
-    }
     case HandLifecycle::Running:
       log_info(hand_side_, "run() succeeded, control active");
       break;
@@ -855,6 +805,43 @@ void HandCore::transition_to(HandLifecycle next)
     case HandLifecycle::Faulted:
       break;
   }
+}
+
+// A Connection Info block between two rules, under the succeeded line and from the first column
+std::string HandCore::connection_info_text() const
+{
+  const auto row = [](std::string key, const std::string& value) {
+    key.resize(kInfoKeyWidth, ' ');
+    return key + value + "\n";
+  };
+  const std::string title  = " Connection Info ";
+  const std::size_t dashes = kInfoRuleWidth - title.size();
+  std::size_t errors = 0;
+  for (const ActuatorHealth& actuator : diagnostics().actuator_health) {
+    if (actuator.actuator_error_code != ActuatorErrorCode::None) ++errors;
+  }
+  const RealtimeReport& realtime = realtime_report_;
+
+  std::string text = std::string(dashes - dashes / 2, '-') + title + std::string(dashes / 2, '-') + "\n";
+  text += row("side", hand_side_ == HandSide::Left ? "left" : "right");
+  text += row("model", to_string(hand_model_));
+  text += row("interface", interface_name_);
+  text += row("rate", std::to_string(1000000000L / kPeriodNanoseconds) + " Hz");
+  text += row("mode", to_string(connection_mode_));
+  text += row("safety", std::string("hand ") + to_string(hand_safety_policy_) + ", tactile " +
+                            to_string(tactile_safety_policy_));
+  text += row("auto_home", auto_home_ ? "on" : "off");
+  text += row("scheduler", realtime.fifo_priority > 0 ? "SCHED_FIFO " + std::to_string(realtime.fifo_priority)
+                                                      : std::string("SCHED_OTHER"));
+  text += row("cpu", std::to_string(realtime.running_cpu));
+  text += row("affinity", rt_cpu_affinity_ >= 0 ? std::to_string(rt_cpu_affinity_) : std::string("none"));
+  text += row("memory", realtime.memory_locked ? "locked" : "not locked");
+  text += row("actuators", std::to_string(kActuatorCount));
+  text += row("disabled", std::to_string(comms_.disabled_actuator_count()));
+  text += row("errors", std::to_string(errors));
+  text += row("sdk", kVersionString);
+  text += std::string(kInfoRuleWidth, '-');
+  return text;
 }
 
 // A fault ends the wait early, because the loop will not reach the target after one
@@ -1030,55 +1017,6 @@ Status drop_invalid_command(HandSide side, std::atomic<std::uint64_t>& count,
     log_warn(side, "set_command: command with an invalid value dropped, previous command kept");
   }
   return {};
-}
-
-std::string failed_actuator_list(const std::array<bool, kActuatorCount>& failed)
-{
-  std::string list;
-  for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
-    if (!failed[actuator_index]) continue;
-    if (!list.empty()) list += ",";
-    list += std::to_string(actuator_index);
-  }
-  return list.empty() ? "none" : list;
-}
-
-std::string homing_debug_detail(const char* stage,
-                                const std::array<bool, kActuatorCount>& failed,
-                                const std::array<std::uint16_t, kActuatorCount>& status,
-                                const std::array<std::int32_t, kActuatorCount>& position)
-{
-  std::string detail = std::string("homing failed at stage ") + stage + ":";
-  for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
-    if (!failed[actuator_index]) continue;
-    detail += " " + std::to_string(actuator_index) + "={status " + to_hex16(status[actuator_index]) +
-              ", pos " + std::to_string(position[actuator_index]) + "}";
-  }
-  return detail;
-}
-
-std::string stop_failure_reason(std::uint16_t fault_code)
-{
-  if (fault_code == error_code::kQuickStopTimeout) {
-    return "actuators did not reach quick stop within 1000 ms";
-  }
-  if (fault_code == error_code::kQuickStopUnconfirmed) {
-    return "quick stop not confirmed (CAN communication failed)";
-  }
-  return "hand faulted (" + fault_phrase(fault_code) + ")";
-}
-
-std::string actuator_error_list(const Diagnostics& diagnostics,
-                                const std::array<bool, kActuatorCount>& disabled)
-{
-  std::string list;
-  for (std::size_t i = 0; i < kActuatorCount; ++i) {
-    const ActuatorErrorCode code = diagnostics.actuator_health[i].actuator_error_code;
-    if (disabled[i] || code == ActuatorErrorCode::None) continue;
-    if (!list.empty()) list += ", ";
-    list += std::to_string(i) + " " + to_string(code);
-  }
-  return list;
 }
 
 bool frame_missing(float interval_ms, bool settled)

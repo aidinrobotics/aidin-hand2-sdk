@@ -1,11 +1,6 @@
 #include "hand_core/hand_core.hpp"
 
-#include <link.h>
-#include <pthread.h>
-#include <sched.h>
-#include <sys/mman.h>
 #include <time.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -20,6 +15,7 @@
 
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/util/monotonic_clock.hpp"
+#include "hand_core/util/realtime_setup.hpp"
 #include "logging/log.hpp"
 
 namespace aidin_hand2
@@ -37,20 +33,6 @@ constexpr long kStopTimeoutMs = 1000;
 // Quick stop frames sent after a fault that left the link up, before the loop ends
 constexpr int kFaultQuickStopCycles = 30;
 
-// Below the kernel critical threads at 99, above the PREEMPT_RT IRQ threads at 50
-constexpr int kThreadPriority = 90;
-
-// Stack kept in RAM below the loop's frame, far more than the loop uses
-constexpr std::uintptr_t kLockedStackBytes = 512 * 1024;
-
-// Lowest stack address to lock for the calling thread: kLockedStackBytes below `top`, above the
-// guard page
-std::uintptr_t locked_stack_floor(std::uintptr_t top);
-
-// Locks the loaded segments (code, constants, static data) of the object holding `address` for
-// the rest of the process; errno of the first failure, 0 when all are locked
-int lock_segments_holding(const void* address);
-
 // Joint index of an active joint: thumb j0..j3, then j1..j3 of each long finger, skipping each j4
 std::size_t joint_of_active(std::size_t active);
 
@@ -63,7 +45,8 @@ void HandCore::run_control_loop()
   // This frame and the ones below it stay in RAM while the loop runs
   const auto stack_top = reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0));
   const std::uintptr_t stack_floor = locked_stack_floor(stack_top);
-  apply_realtime_scheduling(stack_floor, stack_top);
+  realtime_report_ =
+      apply_realtime_scheduling(stack_floor, stack_top, this, sizeof(*this), rt_cpu_affinity_);
 
   // Outside the try, so the failure handler can record the cycle it died on
   std::uint64_t cycle_count = 0;
@@ -220,9 +203,7 @@ void HandCore::run_control_loop()
     handle_control_loop_failure("unknown exception", cycle_count);
   }
 
-  // The SDK's code stays locked for the other hands
-  (void)munlock(reinterpret_cast<const void*>(stack_floor), stack_top - stack_floor);
-  (void)munlock(this, sizeof(*this));
+  release_realtime_memory(stack_floor, stack_top, this, sizeof(*this));
 }
 
 // ------------------------------ Loop internals ------------------------------
@@ -371,33 +352,6 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
                               static_cast<std::int32_t>(i), static_cast<std::int32_t>(status[i])});
     }
   }
-}
-
-// Once, before the loop starts
-void HandCore::apply_realtime_scheduling(std::uintptr_t stack_floor, std::uintptr_t stack_top)
-{
-  // mlock also faults the pages in, and the loop takes no first-touch fault on them
-  int lock_error = 0;
-  if (mlock(reinterpret_cast<const void*>(stack_floor), stack_top - stack_floor) != 0) lock_error = errno;
-  if (mlock(this, sizeof(*this)) != 0 && lock_error == 0) lock_error = errno;
-  const int code_error = lock_segments_holding(&kThreadPriority);
-  if (lock_error == 0) lock_error = code_error;
-
-  sched_param param{};
-  param.sched_priority = kThreadPriority;
-  const bool fifo_applied = pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) == 0;
-
-  if (rt_cpu_affinity_ >= 0) {
-    cpu_set_t cpu_set;
-    CPU_ZERO(&cpu_set);
-    CPU_SET(rt_cpu_affinity_, &cpu_set);
-    (void)pthread_setaffinity_np(pthread_self(), sizeof(cpu_set), &cpu_set);
-  }
-
-  // The scheduler and memory rows of Connection Info report these, since they describe the setup, not a failure
-  realtime_report_.fifo_priority = fifo_applied ? kThreadPriority : 0;
-  realtime_report_.running_cpu   = sched_getcpu();
-  realtime_report_.memory_locked = lock_error == 0;
 }
 
 void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle,
@@ -590,50 +544,6 @@ void HandCore::fill_commanded(CommandedState& echo, const HandCommand& command,
 
 namespace
 {
-
-std::uintptr_t locked_stack_floor(std::uintptr_t top)
-{
-  void* stack = nullptr;
-  std::size_t size = 0;
-  pthread_attr_t attributes;
-  if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
-    (void)pthread_attr_getstack(&attributes, &stack, &size);
-    pthread_attr_destroy(&attributes);
-  }
-  const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
-  return std::max(reinterpret_cast<std::uintptr_t>(stack) + page, top - kLockedStackBytes);
-}
-
-int lock_segments_holding(const void* address)
-{
-  struct Search {
-    std::uintptr_t address;
-    int error;
-  } search{reinterpret_cast<std::uintptr_t>(address), 0};
-  dl_iterate_phdr(
-      [](dl_phdr_info* info, std::size_t, void* data) -> int {
-        auto& found = *static_cast<Search*>(data);
-        bool holds = false;
-        for (int i = 0; i < info->dlpi_phnum; ++i) {
-          const ElfW(Phdr)& segment = info->dlpi_phdr[i];
-          const std::uintptr_t start = info->dlpi_addr + segment.p_vaddr;
-          if (segment.p_type == PT_LOAD && found.address >= start &&
-              found.address < start + segment.p_memsz) {
-            holds = true;
-          }
-        }
-        if (!holds) return 0;
-        for (int i = 0; i < info->dlpi_phnum; ++i) {
-          const ElfW(Phdr)& segment = info->dlpi_phdr[i];
-          if (segment.p_type != PT_LOAD) continue;
-          const auto* start = reinterpret_cast<const void*>(info->dlpi_addr + segment.p_vaddr);
-          if (mlock(start, segment.p_memsz) != 0 && found.error == 0) found.error = errno;
-        }
-        return 1;
-      },
-      &search);
-  return search.error;
-}
 
 std::size_t joint_of_active(std::size_t active)
 {

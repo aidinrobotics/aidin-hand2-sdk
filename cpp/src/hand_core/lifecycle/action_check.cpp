@@ -175,4 +175,53 @@ std::string fault_phrase(std::uint16_t fault_code)
   return "fault clear failed";
 }
 
+std::string stop_failure_reason(std::uint16_t fault_code)
+{
+  if (fault_code == error_code::kQuickStopTimeout) {
+    return "actuators did not reach quick stop within 1000 ms";
+  }
+  if (fault_code == error_code::kQuickStopUnconfirmed) {
+    return "quick stop not confirmed (CAN communication failed)";
+  }
+  return "hand faulted (" + fault_phrase(fault_code) + ")";
+}
+
+std::string failed_actuator_list(const std::array<bool, kActuatorCount>& failed)
+{
+  std::string list;
+  for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
+    if (!failed[actuator_index]) continue;
+    if (!list.empty()) list += ",";
+    list += std::to_string(actuator_index);
+  }
+  return list.empty() ? "none" : list;
+}
+
+std::string homing_debug_detail(const char* stage,
+                                const std::array<bool, kActuatorCount>& failed,
+                                const std::array<std::uint16_t, kActuatorCount>& status,
+                                const std::array<std::int32_t, kActuatorCount>& position)
+{
+  std::string detail = std::string("homing failed at stage ") + stage + ":";
+  for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
+    if (!failed[actuator_index]) continue;
+    detail += " " + std::to_string(actuator_index) + "={status " + to_hex16(status[actuator_index]) +
+              ", pos " + std::to_string(position[actuator_index]) + "}";
+  }
+  return detail;
+}
+
+std::string actuator_error_list(const Diagnostics& diagnostics,
+                                const std::array<bool, kActuatorCount>& disabled)
+{
+  std::string list;
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    const ActuatorErrorCode code = diagnostics.actuator_health[i].actuator_error_code;
+    if (disabled[i] || code == ActuatorErrorCode::None) continue;
+    if (!list.empty()) list += ", ";
+    list += std::to_string(i) + " " + to_string(code);
+  }
+  return list;
+}
+
 }  // namespace aidin_hand2
