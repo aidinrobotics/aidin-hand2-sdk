@@ -6,7 +6,9 @@
 // keeps a path to it so that every call must link
 // Arrays whose size may depend on the model are used through [0] and {} only
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -208,6 +210,8 @@ static_assert(std::is_same_v<decltype(HandState::timestamp), std::int64_t>);
 static_assert(std::is_same_v<decltype(HandInfo::serial_number), std::string>);
 static_assert(std::is_same_v<decltype(HandInfo::firmware_version), std::string>);
 static_assert(std::is_same_v<decltype(HandInfo::hand_model), std::optional<HandModel>>);
+static_assert(std::is_same_v<decltype(LogRecord::time), std::chrono::system_clock::time_point>);
+static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>);
 
 // ----------------------------------- Calls ----------------------------------
 
@@ -234,7 +238,16 @@ static_assert(std::is_same_v<decltype(HandInfo::hand_model), std::optional<HandM
   // Logging
   set_log_level(LogLevel::Info);
   set_log_to_console(false);
+  set_log_to_file(true);
+  set_log_directory("/tmp/aidin_hand_log");
   flush_log();
+  set_log_callback([](const LogRecord& record) {
+    use(record.level);
+    use(record.time);
+    use(record.logger);
+    use(record.code);
+    use(record.message);
+  });
   set_log_callback(nullptr);
 
   // Config

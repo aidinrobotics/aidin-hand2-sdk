@@ -1,12 +1,20 @@
-// Purpose: logging wiring smoke, the public functions, the file sink, the callback sink and the
+// Purpose: logging wiring, the public functions, the run's log file, the callback record and the
 //   line format
-// Method: the formatted line is read from the file sink, which always keeps Debug
+//   1) The file: one per run under set_log_directory(), named <program>_<time>_<pid>.log
+//   2) The callback: LogRecord fields, the message without the prefix the file shows
+//   3) log_at(): the record keeps the time it was given
+//   4) The callback is replaced and cleared, and set_log_to_file(false) stops the file
+//   5) A folder that cannot be written is one warning, not an exception
+// Method: the formatted line is read back from the file, which always keeps Debug
 
+#include <unistd.h>
+
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <aidin_hand2/logging/logging.hpp>
@@ -25,60 +33,106 @@ void check(bool ok, const char* what)
   if (!ok) { std::printf("  FAIL: %s\n", what); ++g_failures; }
 }
 
+// The one .log file in the folder, empty when there is none or more than one
+std::filesystem::path only_log_file(const std::filesystem::path& directory)
+{
+  std::vector<std::filesystem::path> found;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    if (entry.path().extension() == ".log") found.push_back(entry.path());
+  }
+  return found.size() == 1 ? found[0] : std::filesystem::path();
+}
+
+std::string read_file(const std::filesystem::path& path)
+{
+  std::ifstream file(path);
+  std::stringstream buffer;
+  buffer << file.rdbuf();
+  return buffer.str();
+}
+
 }  // namespace
 
 int main()
 {
-  // Each channel written to the file sink, flushed and read back
-  const char* log_path = "logging_test_output.log";
-  std::remove(log_path);
-  set_log_to_file(log_path);
+  const std::filesystem::path directory = std::filesystem::absolute("logging_test_output");
+  std::filesystem::remove_all(directory);
+  set_log_directory(directory.string());
 
+  // 1) The file
   log_info(HandSide::Left, "lifecycle sample");
   log_warn(HandSide::Left, 504, "coded warning sample");
   flush_log();
 
-  std::ifstream file(log_path);
-  check(file.good(), "log file created");
-  std::stringstream buffer;
-  buffer << file.rdbuf();
-  const std::string content = buffer.str();
-
+  const std::filesystem::path log_file = only_log_file(directory);
+  check(!log_file.empty(), "one log file in the folder");
+  const std::string name = log_file.filename().string();
+  const std::string pid_suffix = "_" + std::to_string(getpid()) + ".log";
+  check(name.rfind("logging_test_", 0) == 0, "the file name starts with the program");
+  check(name.size() > pid_suffix.size() && name.compare(name.size() - pid_suffix.size(), pid_suffix.size(), pid_suffix) == 0,
+        "the file name ends with the pid");
+  const std::string content = read_file(log_file);
   check(content.find("[aidin_hand2]") != std::string::npos, "tag in output");
   check(content.find("lifecycle sample") != std::string::npos, "info written");
   check(content.find("[left] [E504] coded warning sample") != std::string::npos,
         "coded warning = [side] [E<code>] message");
 
-  std::remove(log_path);
-
-  // The callback takes the level and the body without the pattern, from Debug up
-  std::vector<std::pair<LogLevel, std::string>> received;
-  set_log_callback([&received](LogLevel level, const std::string& message) {
-    received.emplace_back(level, message);
-  });
-
+  // 2) The callback record
+  std::vector<LogRecord> received;
+  set_log_callback([&received](const LogRecord& record) { received.push_back(record); });
+  const auto before = std::chrono::system_clock::now();
   log_debug(HandSide::Left, "callback debug sample");
-  log_warn(HandSide::Left, "callback warn sample");
+  log_warn(HandSide::Right, 403, "callback warn sample");
+  const auto after = std::chrono::system_clock::now();
   check(received.size() == 2, "callback received both");
-  check(received.size() == 2 && received[0].first == LogLevel::Debug, "callback debug level");
-  check(received.size() == 2 && received[0].second == "[left] callback debug sample",
-        "callback body without the formatter pattern");
-  check(received.size() == 2 && received[1].first == LogLevel::Warn, "callback warn level");
+  if (received.size() == 2) {
+    check(received[0].level == LogLevel::Debug, "debug level");
+    check(received[0].logger == "aidin_hand2.left", "logger names the hand");
+    check(received[0].code == 0, "no code");
+    check(received[0].message == "callback debug sample", "message without the prefix");
+    check(received[0].time >= before && received[0].time <= after, "time is when it was logged");
+    check(received[1].level == LogLevel::Warn && received[1].logger == "aidin_hand2.right", "warn on the right");
+    check(received[1].code == 403 && received[1].message == "callback warn sample", "code apart from the message");
+  }
 
-  // A second call replaces the callback, and the old one gets nothing more
-  std::vector<std::pair<LogLevel, std::string>> replaced;
-  set_log_callback([&replaced](LogLevel level, const std::string& message) {
-    replaced.emplace_back(level, message);
-  });
+  // 3) log_at() keeps the time it was given
+  received.clear();
+  const std::int64_t given = 1'700'000'000'123'456'789;
+  log_at(LogLevel::Info, given, HandSide::Left, 0, "timed sample");
+  check(received.size() == 1 &&
+            std::chrono::duration_cast<std::chrono::nanoseconds>(received[0].time.time_since_epoch()).count() == given,
+        "log_at() keeps its time");
+
+  // 4) Replaced, cleared, and the file switched off
+  std::vector<LogRecord> replaced;
+  set_log_callback([&replaced](const LogRecord& record) { replaced.push_back(record); });
   log_info(HandSide::Left, "after replace");
-  check(received.size() == 2, "old callback detached after replace");
-  check(replaced.size() == 1 && replaced[0].second == "[left] after replace", "new callback attached");
-
-  // nullptr clears it
+  check(received.size() == 1, "old callback detached after replace");
+  check(replaced.size() == 1 && replaced[0].message == "after replace", "new callback attached");
   set_log_callback(nullptr);
   log_info(HandSide::Left, "after unset");
   check(replaced.size() == 1, "callback detached after nullptr");
 
+  set_log_to_file(false);
+  log_info(HandSide::Left, "not in the file");
+  flush_log();
+  check(read_file(log_file).find("not in the file") == std::string::npos, "set_log_to_file(false) stops the file");
+  set_log_to_file(true);
+
+  // 5) A folder that cannot be written
+  std::vector<LogRecord> warnings;
+  set_log_callback([&warnings](const LogRecord& record) {
+    if (record.level == LogLevel::Warn) warnings.push_back(record);
+  });
+  set_log_directory("/proc/aidin_hand2_cannot_write");
+  log_info(HandSide::Left, "into a folder that cannot be made");
+  log_info(HandSide::Left, "and once more");
+  check(warnings.size() == 1, "one warning for a folder that cannot be written");
+  check(warnings.size() == 1 && warnings[0].message.find("log file off") == 0 && warnings[0].logger == "aidin_hand2",
+        "the warning is the SDK's");
+  set_log_callback(nullptr);
+
+  std::filesystem::remove_all(directory);
   std::printf("logging test: %s\n", g_failures == 0 ? "OK" : "FAIL");
   return g_failures == 0 ? 0 : 1;
 }

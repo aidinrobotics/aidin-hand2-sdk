@@ -91,6 +91,7 @@ void HandCore::run_control_loop()
     }
 
     const long cycle_start = now_nanoseconds();
+    cycle_time_ = system_nanoseconds();
 
     // Actual gap between cycle starts, none on the first cycle
     if (loop.previous_cycle_start != 0) {
@@ -133,7 +134,7 @@ void HandCore::run_control_loop()
     (void)comms_.read(hand_state, actuator_status);
     fill_joint_state(hand_state);
     apply_tactile_bias(hand_state, cycle_count);
-    hand_state.timestamp = system_nanoseconds();
+    hand_state.timestamp = cycle_time_;
 
     // 3) Watch the link and the drives
     const bool receiving = watch_link(loop, cycle_count, communication_loss_cycles);
@@ -295,7 +296,7 @@ void HandCore::watch_settle(LoopState& loop, const ActuatorStatus& actuator_stat
     }
   }
   if (missing != 0 || silent != 0) {
-    (void)event_ring_.push({RealtimeEventKind::LinkSettled, cycle, -1, missing, silent});
+    push_event({RealtimeEventKind::LinkSettled, cycle, -1, missing, silent});
   }
 }
 
@@ -322,7 +323,7 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
     const ActuatorErrorCode code = actuator_status.error_code[i];
     if (code != loop.previous_error_code[i]) {
       if (code == ActuatorErrorCode::None) {
-        (void)event_ring_.push({RealtimeEventKind::ActuatorErrorCleared, cycle, static_cast<std::int32_t>(i), 0});
+        push_event({RealtimeEventKind::ActuatorErrorCleared, cycle, static_cast<std::int32_t>(i), 0});
       } else {
         error_set[i] = true;
       }
@@ -354,8 +355,8 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
     enter_faulted(loop, error_code::kErrorLimitReached, cycle, 0, true, in_error);
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       if (!(in_error & (1 << i))) continue;
-      (void)event_ring_.push({RealtimeEventKind::ErrorLimitActuator, cycle, static_cast<std::int32_t>(i),
-                              static_cast<std::int32_t>(actuator_status.error_code[i])});
+      push_event({RealtimeEventKind::ErrorLimitActuator, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(actuator_status.error_code[i])});
     }
     return;
   }
@@ -363,12 +364,11 @@ void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actu
 
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     if (error_set[i]) {
-      (void)event_ring_.push({RealtimeEventKind::ActuatorErrorSet, cycle, static_cast<std::int32_t>(i),
-                              static_cast<std::int32_t>(actuator_status.error_code[i]), ordinal[i]});
+      push_event({RealtimeEventKind::ActuatorErrorSet, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(actuator_status.error_code[i]), ordinal[i]});
     }
     if (enable_lost[i]) {
-      (void)event_ring_.push({RealtimeEventKind::ActuatorEnableLost, cycle, static_cast<std::int32_t>(i), 0,
-                              ordinal[i]});
+      push_event({RealtimeEventKind::ActuatorEnableLost, cycle, static_cast<std::int32_t>(i), 0, ordinal[i]});
     }
   }
 }
@@ -422,8 +422,7 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
   if (homing_active) {
     const HomingPhase phase = comms_.homing_phase();
     if (!loop.homing_was_active || phase != loop.previous_homing_phase) {
-      (void)event_ring_.push({RealtimeEventKind::HomingPhaseEntered, cycle, -1,
-                              static_cast<std::int32_t>(phase)});
+      push_event({RealtimeEventKind::HomingPhaseEntered, cycle, -1, static_cast<std::int32_t>(phase)});
       loop.previous_homing_phase = phase;
     }
   }
@@ -459,7 +458,7 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
   active_homing_.store(false, std::memory_order_release);
 
   if (interrupted) {
-    (void)event_ring_.push({RealtimeEventKind::HomingInterrupted, cycle, -1, 0});
+    push_event({RealtimeEventKind::HomingInterrupted, cycle, -1, 0});
     return;
   }
 
@@ -473,10 +472,8 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
       record_issue(i, issue);
     }
   }
-  (void)event_ring_.push({homing_ok ? RealtimeEventKind::HomingCompleted
-                                    : RealtimeEventKind::HomingFailed,
-                          cycle, -1, static_cast<std::int32_t>(comms_.last_homing_outcome()),
-                          failed_mask});
+  push_event({homing_ok ? RealtimeEventKind::HomingCompleted : RealtimeEventKind::HomingFailed, cycle, -1,
+              static_cast<std::int32_t>(comms_.last_homing_outcome()), failed_mask});
 
   // Per actuator status words for the debug log
   if (!homing_ok) {
@@ -484,8 +481,8 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
     const auto& status = comms_.last_homing_status_snapshot();
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       if (!failed[i]) continue;
-      (void)event_ring_.push({RealtimeEventKind::HomingFailed, cycle,
-                              static_cast<std::int32_t>(i), static_cast<std::int32_t>(status[i])});
+      push_event({RealtimeEventKind::HomingFailed, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(status[i])});
     }
   }
 }
@@ -504,7 +501,13 @@ void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t 
   if (code == error_code::kReceiveLost) kind = RealtimeEventKind::ReceiveSilence;
   if (code == error_code::kTransmitFailed) kind = RealtimeEventKind::TransmitFailure;
   if (code == error_code::kErrorLimitReached) kind = RealtimeEventKind::ErrorLimitReached;
-  (void)event_ring_.push({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, mask});
+  push_event({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, mask});
+}
+
+void HandCore::push_event(RealtimeEvent event) noexcept
+{
+  event.time = cycle_time_;
+  (void)event_ring_.push(event);
 }
 
 // Before homing the encoders mean no pose yet, so FK returns NaN
@@ -550,7 +553,7 @@ void HandCore::apply_tactile_bias(HandState& hand_state, std::uint64_t cycle)
     tactile_bias_buffer_.write(tactile_bias_);
     const RealtimeEventKind kind = request == TactileBiasRequest::Set ? RealtimeEventKind::TactileBiasSet
                                                                       : RealtimeEventKind::TactileBiasReset;
-    (void)event_ring_.push({kind, cycle, -1, 0});
+    push_event({kind, cycle, -1, 0});
   }
 
   for (std::size_t finger = 0; finger < kFingerCount; ++finger) {

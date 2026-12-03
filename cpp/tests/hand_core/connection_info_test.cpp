@@ -66,8 +66,8 @@ std::string connect_log(const HandConfig& config, int fifo_priority, int running
                         int error_actuator)
 {
   std::string captured;
-  set_log_callback([&captured](LogLevel, const std::string& message) {
-    if (message.find("connect() succeeded") != std::string::npos) captured = message;
+  set_log_callback([&captured](const LogRecord& record) {
+    if (record.message.find("connect() succeeded") != std::string::npos) captured = record.message;
   });
   {
     HandCore core(config);
@@ -82,7 +82,7 @@ std::string connect_log(const HandConfig& config, int fifo_priority, int running
 void test_block()
 {
   const std::string expected =
-      std::string("[left] connect() succeeded\n") +
+      std::string("connect() succeeded\n") +
       std::string(26, '-') + " Connection Info " + std::string(25, '-') + "\n" +
       "side        left\n" +
       "model       gen2\n" +

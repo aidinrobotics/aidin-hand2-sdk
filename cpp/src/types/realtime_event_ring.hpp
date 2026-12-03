@@ -15,7 +15,8 @@ namespace aidin_hand2
 class RealtimeEventRing
 {
  public:
-  static constexpr std::size_t kCapacity = 64;
+  // Room for an event from every actuator on many cycles, between two drains of the logging thread
+  static constexpr std::size_t kCapacity = 1024;
 
   RealtimeEventRing() = default;
   RealtimeEventRing(const RealtimeEventRing&) = delete;

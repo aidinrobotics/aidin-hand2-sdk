@@ -52,6 +52,9 @@ struct RealtimeEvent {
   // canfd::StateFrame i, ActuatorErrorSet and ActuatorEnableLost: the count in this run, 0 = not
   // counted
   std::int32_t mask{};
+
+  // CLOCK_REALTIME ns of the cycle it happened in, which its log line is written at
+  std::int64_t time{};
 };
 
 // Written before Faulted is stored, so read it only after lifecycle reads Faulted

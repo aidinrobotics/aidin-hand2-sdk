@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/hand/hand_manager.hpp>
 #include <aidin_hand2/logging/logging.hpp>
@@ -253,8 +254,8 @@ void test_destroy_in_progress()
 // A thrown failure goes to the caller only, while a warning with no caller is logged with its side
 void test_log_lines()
 {
-  std::string logged;
-  set_log_callback([&logged](LogLevel, const std::string& message) { logged += message + "\n"; });
+  std::vector<LogRecord> logged;
+  set_log_callback([&logged](const LogRecord& record) { logged.push_back(record); });
 
   HandManager manager;
   Hand hand = manager.create(config_without_auto_home());
@@ -269,9 +270,17 @@ void test_log_lines()
   manager.destroy(second);
   set_log_callback(nullptr);
 
-  check(logged.find("[E207]") == std::string::npos, "a thrown failure is not logged");
-  check(logged.find("[left] disabled_actuators: ignoring out-of-range index 16\n") != std::string::npos,
-        "create() logs the side of its config");
+  bool thrown_logged = false;
+  bool side_logged   = false;
+  for (const LogRecord& record : logged) {
+    if (record.code == error_code::kHandDestroyed) thrown_logged = true;
+    if (record.logger == "aidin_hand2.left" &&
+        record.message == "disabled_actuators: ignoring out-of-range index 16") {
+      side_logged = true;
+    }
+  }
+  check(!thrown_logged, "a thrown failure is not logged");
+  check(side_logged, "create() logs the side of its config");
 }
 
 }  // namespace

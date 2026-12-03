@@ -264,6 +264,11 @@ if(AIDIN_HAND2_BUILD_TESTS)
   target_link_libraries(hand_smoke_test PRIVATE aidin_hand2)
   add_test(NAME hand_smoke COMMAND hand_smoke_test)
   set_tests_properties(hand_smoke PROPERTIES LABELS hardware)
+
+  # The log file is on by default, so the tests write theirs under the build tree
+  get_property(AIDIN_HAND2_TEST_NAMES DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${AIDIN_HAND2_TEST_NAMES} PROPERTIES
+    ENVIRONMENT "HOME=${CMAKE_CURRENT_BINARY_DIR}/test_home")
 endif()
 
 # Examples use the public headers only

@@ -10,6 +10,7 @@ aidin_hand2::JointImpedanceCommand::clamp()
 aidin_hand2::set_log_level(
 aidin_hand2::set_log_to_console(
 aidin_hand2::set_log_to_file(
+aidin_hand2::set_log_directory(
 aidin_hand2::flush_log(
 aidin_hand2::set_log_callback(
 aidin_hand2::fk_actuator_to_joint(

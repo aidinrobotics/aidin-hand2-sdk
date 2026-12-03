@@ -104,11 +104,12 @@ constexpr std::size_t kMaxQueuedLogs = 200;
 // and one short lock. The direct branch does reach printf, which is what the SDK's own console
 // sink does from those same threads, and stdout locks per call so a line cannot come out shredded.
 //
-// The line is tagged [aidin_hand2] — the same name the console sink would have used — because
-// this is SDK content being carried through a callback, not something this example wrote. Every
-// line the example prints on its own is tagged [example] instead, so the two never look alike.
-void queue_log_line(LogLevel level, const std::string& message)
+// The line is tagged with the record's logger, such as [aidin_hand2.left], because this is SDK
+// content being carried through a callback, not something this example wrote. Every line the
+// example prints on its own is tagged [example] instead, so the two never look alike.
+void queue_log_line(const LogRecord& record)
 {
+  const LogLevel level = record.level;
   const char* tag = "log";
   switch (level) {
     case LogLevel::Trace: tag = "trace"; break;
@@ -122,7 +123,9 @@ void queue_log_line(LogLevel level, const std::string& message)
   // Warnings and errors get a colour, since those are the ones worth looking up from the keys.
   const char* color = (level >= LogLevel::Error) ? "\033[31m" : (level == LogLevel::Warn ? "\033[33m" : "\033[90m");
 
-  const std::string line = std::string("  ") + color + "[aidin_hand2] [" + tag + "] " + message + "\033[0m";
+  const std::string code = record.code == 0 ? std::string() : "[E" + std::to_string(record.code) + "] ";
+  const std::string line =
+      std::string("  ") + color + "[" + record.logger + "] [" + tag + "] " + code + record.message + "\033[0m";
 
   std::lock_guard<std::mutex> lock(g_log_mutex);
   if (g_log_direct.load()) {
@@ -262,8 +265,8 @@ int main(int argc, char** argv)
     // example is built around is never explained. The callback sink is fed from Debug up
     // whatever the console level is, so Debug and Trace are dropped here rather than there.
     set_log_to_console(false);
-    set_log_callback([](LogLevel level, const std::string& message) {
-      if (level >= LogLevel::Info) queue_log_line(level, message);
+    set_log_callback([](const LogRecord& record) {
+      if (record.level >= LogLevel::Info) queue_log_line(record);
     });
 
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};

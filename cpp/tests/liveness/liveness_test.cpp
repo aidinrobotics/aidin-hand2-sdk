@@ -323,9 +323,9 @@ void test_realtime_setup_in_connection_info_only()
 {
   std::vector<std::string> warnings;
   std::string connection_info;
-  set_log_callback([&](LogLevel level, const std::string& message) {
-    if (level == LogLevel::Warn) warnings.push_back(message);
-    if (message.find("Connection Info") != std::string::npos) connection_info = message;
+  set_log_callback([&](const LogRecord& record) {
+    if (record.level == LogLevel::Warn) warnings.push_back(record.message);
+    if (record.message.find("Connection Info") != std::string::npos) connection_info = record.message;
   });
 
   mock::set_mode(mock::Mode::FramesNoQuickStop);
@@ -347,8 +347,8 @@ struct WarningLog {
   std::vector<std::string> lines;
   WarningLog()
   {
-    set_log_callback([this](LogLevel level, const std::string& message) {
-      if (level == LogLevel::Warn) lines.push_back(message);
+    set_log_callback([this](const LogRecord& record) {
+      if (record.level == LogLevel::Warn) lines.push_back(record.message);
     });
   }
   ~WarningLog() { set_log_callback(nullptr); }

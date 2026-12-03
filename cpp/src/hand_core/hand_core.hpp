@@ -340,6 +340,9 @@ class HandCore {
 
   void handle_control_loop_failure(const char* reason, std::uint64_t cycle);
 
+  // Stamps the event with this cycle's time and queues it for the logging thread
+  void push_event(RealtimeEvent event) noexcept;
+
   // ------------------- Event ring drain [logging thread] --------------------
 
   void run_event_logging_loop();
@@ -387,6 +390,9 @@ class HandCore {
 
   // [RT] holds the last solved angle for joints FK could not solve
   std::array<double, kJointCount> last_valid_joint_rad_{};
+
+  // [RT] CLOCK_REALTIME ns taken at the start of the cycle, the state's timestamp and its events'
+  std::int64_t cycle_time_{0};
 
   // [RT] written before the first frame, so connect() reads it after wait_first_frame()
   RealtimeReport realtime_report_{};
