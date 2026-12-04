@@ -47,20 +47,20 @@ int main(int argc, char** argv)
     constexpr double kTargetRad = 50.0 * 3.14159265358979323846 / 180.0;
 
     const HandDescription& description = hand.get_description();
-    JointPositionCommand cmd(description);
+    JointPositionCommand command(description);
 
     for (std::size_t j = 0; j < description.active_joint_count; ++j) {
       // The abduction joints are the ones that move both ways from 0
       if (description.joint_lower_rad[description.active_joints[j]] < 0.0) continue;
 
-      cmd.target.assign(cmd.target.size(), 0.0);
-      cmd.target[j] = kTargetRad;
+      command.target.assign(command.target.size(), 0.0);
+      command.target[j] = kTargetRad;
       // A target outside the workspace is clamped for you
-      hand.set_command(cmd);
+      hand.set_command(command);
       std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
-      cmd.target.assign(cmd.target.size(), 0.0);
-      hand.set_command(cmd);
+      command.target.assign(command.target.size(), 0.0);
+      hand.set_command(command);
       std::this_thread::sleep_for(std::chrono::milliseconds(1500));
 
       const HandState state = hand.get_state();
@@ -69,14 +69,15 @@ int main(int argc, char** argv)
     }
 
     // 5) Read the diagnostics, stop the motion, then end the session
-    const Diagnostics diag = hand.get_diagnostics();
+    const Diagnostics diagnostics = hand.get_diagnostics();
     unsigned actuator_errors = 0;
-    for (const ActuatorHealth& health : diag.actuator_health)
+    for (const ActuatorHealth& health : diagnostics.actuator_health)
       if (health.actuator_error_code != ActuatorErrorCode::None) ++actuator_errors;
     std::printf("[example] diagnostics: alert=%s lifecycle=%s actuator_errors=%u cycles=%llu misses=%llu period=%.3fms\n",
-                to_string(diag.alert), to_string(diag.lifecycle), actuator_errors,
-                static_cast<unsigned long long>(diag.loop_health.cycles),
-                static_cast<unsigned long long>(diag.loop_health.deadline_misses), diag.loop_health.period_ms);
+                to_string(diagnostics.alert), to_string(diagnostics.lifecycle), actuator_errors,
+                static_cast<unsigned long long>(diagnostics.loop_health.cycles),
+                static_cast<unsigned long long>(diagnostics.loop_health.deadline_misses),
+                diagnostics.loop_health.period_ms);
 
     // hand.run() turns control back on
     hand.stop();

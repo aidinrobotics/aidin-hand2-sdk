@@ -99,11 +99,11 @@ int main(int argc, char** argv)
     constexpr double kHoldRad = 15.0 * 3.14159265358979323846 / 180.0;
 
     const HandDescription& description = hand.get_description();
-    JointPositionCommand cmd(description);
+    JointPositionCommand command(description);
     for (std::size_t j = 0; j < description.active_joint_count; ++j) {
       // The abduction joints are the ones that move both ways from 0
       const bool abduction = description.joint_lower_rad[description.active_joints[j]] < 0.0;
-      if (!abduction) cmd.target[j] = kHoldRad;
+      if (!abduction) command.target[j] = kHoldRad;
     }
 
     // 4) Hold that pose for 10 s of healthy ticks, 100 ms each, counted across recoveries
@@ -142,16 +142,16 @@ int main(int argc, char** argv)
         //    fault reaches this code: in Faulted set_command() throws the number of the cause,
         //    so there is nothing to poll for
         for (; tick < kTicks && !g_shutdown.load(); ++tick) {
-          hand.set_command(cmd);
+          hand.set_command(command);
 
           // Once a second, so the healthy path stays readable
           if (tick % 10 == 0) {
-            const Diagnostics diag = hand.get_diagnostics();
+            const Diagnostics diagnostics = hand.get_diagnostics();
             std::printf("[%3d] [example] %s homing=%s cycles=%llu misses=%llu period=%.3fms\n", tick,
-                        to_string(diag.lifecycle), to_string(diag.homing_state),
-                        static_cast<unsigned long long>(diag.loop_health.cycles),
-                        static_cast<unsigned long long>(diag.loop_health.deadline_misses),
-                        diag.loop_health.period_ms);
+                        to_string(diagnostics.lifecycle), to_string(diagnostics.homing_state),
+                        static_cast<unsigned long long>(diagnostics.loop_health.cycles),
+                        static_cast<unsigned long long>(diagnostics.loop_health.deadline_misses),
+                        diagnostics.loop_health.period_ms);
           }
 
           std::this_thread::sleep_for(std::chrono::milliseconds(100));

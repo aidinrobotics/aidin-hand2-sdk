@@ -162,13 +162,13 @@ int main(int argc, char** argv)
 
       // Published apart from the commands, because the loop can latch Faulted while the
       // client is idle. get_diagnostics() keeps reading in Faulted and never throws
-      const Diagnostics diag = hand.get_diagnostics();
-      if (client >= 0 && (greet_client || diag.lifecycle != last_lifecycle ||
-                          diag.homing_state != last_homing)) {
-        send_line(client, std::string("state ") + to_string(diag.lifecycle) + " " +
-                              to_string(diag.homing_state));
-        last_lifecycle = diag.lifecycle;
-        last_homing    = diag.homing_state;
+      const Diagnostics diagnostics = hand.get_diagnostics();
+      if (client >= 0 && (greet_client || diagnostics.lifecycle != last_lifecycle ||
+                          diagnostics.homing_state != last_homing)) {
+        send_line(client, std::string("state ") + to_string(diagnostics.lifecycle) + " " +
+                              to_string(diagnostics.homing_state));
+        last_lifecycle = diagnostics.lifecycle;
+        last_homing    = diagnostics.homing_state;
         greet_client   = false;
       }
 
