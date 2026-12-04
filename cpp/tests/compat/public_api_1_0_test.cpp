@@ -307,9 +307,9 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
     hand.disconnect();
   } catch (const Exception& error) {
     const std::uint16_t code = error.code();
-    const bool retry = can_retry(error);
+    const bool reconnect = can_reconnect(error);
     use(code);
-    use(retry);
+    use(reconnect);
     use(std::string(error.what()));
   }
   use(hand.get_lifecycle());
@@ -422,7 +422,7 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   // Errors made by hand
   const Exception plain(error_code::kInternalError, "message");
   const Exception sided(HandSide::Left, error_code::kInternalError, "message");
-  use(can_retry(plain));
+  use(can_reconnect(plain));
   use(sided.code());
 
   manager.destroy(hand);

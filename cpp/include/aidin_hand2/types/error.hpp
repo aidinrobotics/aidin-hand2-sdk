@@ -60,9 +60,9 @@ class AIDIN_HAND2_EXPORT Exception : public std::runtime_error {
   std::uint16_t code_{0};
 };
 
-// True for a failure that connecting again may fix: E3xx, E401, E403 and E404
-// Changes nothing, the caller decides whether and when to try again
-[[nodiscard]] inline bool can_retry(const Exception& error) noexcept
+// True for a failure that reconnecting may fix once its cause is fixed: E3xx, E401, E403 and E404
+// Looks only at the code and changes nothing, the caller decides whether and when to reconnect
+[[nodiscard]] inline bool can_reconnect(const Exception& error) noexcept
 {
   const std::uint16_t code = error.code();
   return code / 100 == 3 || code == error_code::kNoFirstFrame || code == error_code::kReceiveLost ||

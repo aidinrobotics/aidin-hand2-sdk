@@ -1,4 +1,4 @@
-// Exception carries a code, what() leads with the code, and can_retry() follows the code
+// Exception carries a code, what() leads with the code, and can_reconnect() follows the code
 #include <cstdio>
 #include <string>
 
@@ -49,19 +49,19 @@ void test_sdk_exception_of_a_hand()
 }
 
 // True for E3xx, E401, E403 and E404 only
-void test_can_retry()
+void test_can_reconnect()
 {
-  const auto retry = [](std::uint16_t code) { return can_retry(Exception(code, "")); };
-  check(retry(error_code::kInterfaceNotFound) && retry(error_code::kAutoNoHand), "E3xx can be retried");
-  check(retry(error_code::kNoFirstFrame), "E401 can be retried");
-  check(retry(error_code::kReceiveLost), "E403 can be retried");
-  check(retry(error_code::kTransmitFailed), "E404 can be retried");
-  check(!retry(error_code::kQuickStopUnconfirmed), "E402 cannot be retried");
-  check(!retry(error_code::kInterfaceNameEmpty), "E1xx cannot be retried");
-  check(!retry(error_code::kNotConnected), "E2xx cannot be retried");
-  check(!retry(error_code::kQuickStopTimeout), "E5xx cannot be retried");
-  check(!retry(error_code::kControlLoopTerminated), "E6xx cannot be retried");
-  check(!retry(error_code::kInternalError), "E9xx cannot be retried");
+  const auto reconnect = [](std::uint16_t code) { return can_reconnect(Exception(code, "")); };
+  check(reconnect(error_code::kInterfaceNotFound) && reconnect(error_code::kAutoNoHand), "E3xx is worth a reconnect");
+  check(reconnect(error_code::kNoFirstFrame), "E401 is worth a reconnect");
+  check(reconnect(error_code::kReceiveLost), "E403 is worth a reconnect");
+  check(reconnect(error_code::kTransmitFailed), "E404 is worth a reconnect");
+  check(!reconnect(error_code::kQuickStopUnconfirmed), "E402 is not worth a reconnect");
+  check(!reconnect(error_code::kInterfaceNameEmpty), "E1xx is not worth a reconnect");
+  check(!reconnect(error_code::kNotConnected), "E2xx is not worth a reconnect");
+  check(!reconnect(error_code::kQuickStopTimeout), "E5xx is not worth a reconnect");
+  check(!reconnect(error_code::kControlLoopTerminated), "E6xx is not worth a reconnect");
+  check(!reconnect(error_code::kInternalError), "E9xx is not worth a reconnect");
 }
 
 // HandConfig throws from a public header, so its numbers are written there and must match the table
@@ -95,7 +95,7 @@ int main()
 {
   test_sdk_exception();
   test_sdk_exception_of_a_hand();
-  test_can_retry();
+  test_can_reconnect();
   test_hand_config_codes();
 
   if (g_failures == 0) std::printf("error: all checks passed\n");

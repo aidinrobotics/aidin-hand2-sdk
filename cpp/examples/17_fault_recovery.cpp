@@ -6,7 +6,7 @@
 // create -> connect -> home -> run -> command loop, and on a failure that connecting again may
 // fix: wait -> clear_fault() -> home -> run -> command loop again
 // Every failure arrives as one type, Exception, whose code() is the number in error_codes.hpp;
-// can_retry() says whether connecting again may fix it, and clear_fault() is the way out of
+// can_reconnect() says whether reconnecting may fix it, and clear_fault() is the way out of
 // Faulted, which costs the homing and the command
 //
 // Run as: 17_fault_recovery [right|left] [interface=can0] [hand_model=gen2|gen2b]
@@ -159,7 +159,7 @@ int main(int argc, char** argv)
       } catch (const Exception& error) {
         // e) Only a failure of the CAN setup or the link is worth another try. An actuator,
         //    SDK or call order failure would fail the same way again, so a person has to look
-        if (!can_retry(error)) {
+        if (!can_reconnect(error)) {
           std::printf("\n[example] failed: %s\n", error.what());
           std::printf("[example] check %s\n", what_to_check(error));
           flush_log();

@@ -6,7 +6,7 @@
 // create -> loop { read the lifecycle -> fill in the missing step -> send the next waypoint }
 // The switch sits inside the try rather than the catch, so a failed recovery call lands in the
 // same handler, and the first cycle performs the initial connect from Disconnected
-// A failure is tried again only when can_retry() says connecting again may fix it. Any other
+// A failure is tried again only when can_reconnect() says reconnecting may fix it. Any other
 // failure stops the loop, because clearing it would move the fingers again before anyone looked
 //
 // Run as: 18_self_managed [right|left] [interface=can0] [hand_model=gen2|gen2b]
@@ -149,7 +149,7 @@ int main(int argc, char** argv)
       } catch (const Exception& error) {
         // An actuator, SDK or call order failure would fail the same way on every cycle, so a
         // person has to look
-        if (!can_retry(error)) {
+        if (!can_reconnect(error)) {
           std::printf("[example] failed: %s\n", error.what());
           return 1;
         }
