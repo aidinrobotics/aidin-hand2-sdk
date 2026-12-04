@@ -40,14 +40,6 @@ AIDIN Hand Gen2의 하드웨어 사양입니다.
 
 ## 2. Joint와 actuator
 
-다음 그림은 모든 joint가 0 rad인 양손의 joint 위치와 + 회전 방향입니다. middle·ring·baby finger는 index finger와
-같아 위치만 표시했습니다.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/joints_dark.svg">
-  <img src="../assets/specification/joints.svg" alt="AIDIN Hand Gen2 joint 위치와 회전 방향">
-</picture>
-
 SDK API가 주고받는 배열의 길이와 순서는 모두
 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription)이 정합니다. `HandDescription`은
 `Hand`의 [`get_description()`](07_cpp_api_reference/hand.md#handget_description)으로 읽습니다. 길이는
@@ -57,7 +49,16 @@ SDK API가 주고받는 배열의 길이와 순서는 모두
 ### 2.1 Active joint
 
 명령과 controller 설정의 joint 배열은 active joint 16개입니다. thumb 4개 뒤에 index, middle, ring, baby가 3개씩
-이어집니다. 다음 표의 인덱스는 배열 위치입니다.
+이어집니다. 다음 그림은 모든 joint가 0 rad인 양손에서 active joint의 배열 인덱스와 + 회전 방향입니다. passive
+joint는 명령 배열에 없으므로 번호가 없습니다. 회전 방향은 index finger에만 그렸고, middle·ring·baby finger는
+index finger와 같습니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/active_joint_index_dark.svg">
+  <img src="../assets/specification/active_joint_index.svg" alt="AIDIN Hand Gen2 active joint 배열 인덱스와 회전 방향">
+</picture>
+
+다음 표의 인덱스는 배열 위치입니다.
 
 | 배열 인덱스 | Active joint |
 |---|---|
@@ -70,7 +71,14 @@ SDK API가 주고받는 배열의 길이와 순서는 모두
 ### 2.2 전체 joint
 
 passive `joint4`를 포함한 joint 배열은 길이가 21입니다. [`HandState`](07_cpp_api_reference/types_state.md#handstate)의
-`joints` 필드가 이 순서를 따릅니다.
+`joints` 필드가 이 순서를 따릅니다. 다음 그림은 같은 자세에서 joint 배열의 인덱스이고, 점선 칩이 passive joint입니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/joint_index_dark.svg">
+  <img src="../assets/specification/joint_index.svg" alt="AIDIN Hand Gen2 joint 배열 인덱스와 회전 방향">
+</picture>
+
+다음 표는 joint 배열 인덱스와 active joint 인덱스의 대응입니다.
 
 | 배열 인덱스 | Joint | Active joint 인덱스 |
 |---|---|---|

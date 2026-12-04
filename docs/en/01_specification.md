@@ -41,15 +41,6 @@ otherwise.
 
 ## 2. Joints and actuators
 
-The figure shows the joint positions and the positive rotation directions of both hands with every
-joint at 0 rad. The middle, ring and baby fingers match the index finger, so only their positions
-are marked.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/joints_dark.svg">
-  <img src="../assets/specification/joints.svg" alt="AIDIN Hand Gen2 joint positions and rotation directions">
-</picture>
-
 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) sets the length and order of every
 array that the SDK API takes or returns. Read `HandDescription` with
 [`get_description()`](07_cpp_api_reference/hand.md#handget_description) of `Hand`. The `active_joint_count`,
@@ -60,8 +51,17 @@ models have the same array lengths and orders.
 ### 2.1 Active joints
 
 The joint arrays of commands and controller settings hold the 16 active joints. The four thumb
-joints come first, followed by three each for the index, middle, ring and baby fingers. The index in
-the table is the array position.
+joints come first, followed by three each for the index, middle, ring and baby fingers. The figure shows the
+array index of each active joint and the positive rotation directions of both hands with every joint at 0 rad.
+The passive joints have no number, because the command arrays do not hold them. The rotation directions are drawn
+on the index finger only, and the middle, ring and baby fingers match it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/active_joint_index_dark.svg">
+  <img src="../assets/specification/active_joint_index.svg" alt="AIDIN Hand Gen2 active joint array indexes and rotation directions">
+</picture>
+
+The index in the table is the array position.
 
 | Array index | Active joint |
 |---|---|
@@ -74,7 +74,15 @@ the table is the array position.
 ### 2.2 All joints
 
 The joint array that includes the passive `joint4` has 21 entries. The `joints` field of
-[`HandState`](07_cpp_api_reference/types_state.md#handstate) follows this order.
+[`HandState`](07_cpp_api_reference/types_state.md#handstate) follows this order. The figure shows the joint array
+index in the same pose, and the dotted chips are the passive joints.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/joint_index_dark.svg">
+  <img src="../assets/specification/joint_index.svg" alt="AIDIN Hand Gen2 joint array indexes and rotation directions">
+</picture>
+
+The table maps each joint array index to its active joint index.
 
 | Array index | Joint | Active joint index |
 |---|---|---|
