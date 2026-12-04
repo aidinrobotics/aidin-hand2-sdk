@@ -34,9 +34,9 @@ The configuration below is verified for building and running the SDK.
 | Python bindings (planned) | Python ≥ 3.10, numpy |
 | ROS 2 wrapper (optional) | Humble |
 
-A PREEMPT_RT kernel is recommended for 500 Hz real-time control. Custom or RT-patched kernels (e.g. Jetson) may ship without the CAN driver. Enable it yourself.
+The real-time permission (`sudo scripts/setup_realtime.sh`) is required on a computer that controls the robot hand, and a PREEMPT_RT kernel is recommended. Custom or RT-patched kernels (e.g. Jetson) may ship without the CAN driver. Enable it yourself.
 
-See [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD setup](docs/en/04_can_fd_setup.md) for setup steps.
+See [Real-time setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD setup](docs/en/04_can_fd_setup.md) for setup steps.
 
 ## Architecture
 
@@ -103,7 +103,7 @@ sudo ldconfig
 
 ### Getting started
 
-- [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md): PREEMPT_RT kernel and real-time settings
+- [Real-time setup](docs/en/03_real_time_kernel_setup.md): real-time permission (required) and PREEMPT_RT kernel (recommended)
 - [CAN FD setup](docs/en/04_can_fd_setup.md): driver check and CAN FD interface bring-up
 - [Build and installation](docs/en/05_sdk_build_and_install.md): build, test, install, and verify with the example
 
@@ -122,7 +122,7 @@ sudo ldconfig
 ### Operations
 
 - [Joint limits](docs/en/12_workspace_limits.md): the range commands are clamped to
-- [Error messages](docs/en/13_error_messages.md): the cause and remedy for each error code
+- [Error messages](docs/en/13_error_messages.md): the cause and fix for each error code
 
 ## Related repositories
 

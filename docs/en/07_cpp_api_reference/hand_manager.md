@@ -6,20 +6,28 @@
 |---|---|---|
 | [`HandManager`](#handmanager) | class | Move-only type that creates and owns a hand's resources |
 
+---
+
 ## `HandManager`
 
-The manager never opens a CAN socket itself. Connection and control go through the [`Hand`](hand.md#hand)
-that [`create()`](#handmanagercreate) returns. When the manager goes away, or you call [`destroy()`](#handmanagerdestroy), every handle to
-that `HandCore` becomes invalid.
+The manager itself does not connect to CAN. Connection and control go through the [`Hand`](hand.md#hand) that
+[`create()`](#handmanagercreate) returns. When the manager goes away or you call [`destroy()`](#handmanagerdestroy),
+every `Hand` that pointed at the destroyed `HandCore` becomes invalid, and the methods of an invalid `Hand` throw
+E207.
+
+When the manager shuts down a hand that is `Running` or confirming a stop, it confirms a quick stop and then
+disconnects. It sends nothing to a hand that is `Faulted`.
 
 | Member | Description |
 |---|---|
-| [`HandManager()`](#handmanagerhandmanager) | Create an empty manager, or move from another |
-| [`~HandManager()`](#handmanagerhandmanager-1) | Stop and close every hand it owns |
+| [`HandManager()`](#handmanagerhandmanager) | Create an empty manager, or move from another one |
+| [`~HandManager()`](#handmanagerhandmanager-1) | Shut down every hand it owns |
 | [`operator=`](#handmanageroperator) | Move assignment |
-| [`create()`](#handmanagercreate) | Validate a config and create a hand |
-| [`destroy()`](#handmanagerdestroy) | Close one hand |
-| [`destroy_all()`](#handmanagerdestroy_all) | Close every hand it owns |
+| [`create()`](#handmanagercreate) | Create a hand |
+| [`destroy()`](#handmanagerdestroy) | Shut down one hand |
+| [`destroy_all()`](#handmanagerdestroy_all) | Shut down every hand it owns |
+
+---
 
 ### `HandManager::HandManager()`
 
@@ -29,8 +37,10 @@ HandManager(HandManager&& other) noexcept;
 HandManager(const HandManager&) = delete;
 ```
 
-The default constructor makes a manager with no hands. The move constructor takes over the hands
-`other` held, leaving `other` empty. Copying is disabled.
+The default constructor creates a manager with no hands. The move constructor takes over the ownership of the
+hands that `other` held, and `other` remains as an empty manager. Copying is disabled.
+
+---
 
 ### `HandManager::~HandManager()`
 
@@ -38,8 +48,9 @@ The default constructor makes a manager with no hands. The move constructor take
 ~HandManager();
 ```
 
-Stops and closes every hand it owns, then releases the resources. A connected hand goes through
-the shutdown sequence.
+Shuts down every hand it owns and releases the resources.
+
+---
 
 ### `HandManager::operator=`
 
@@ -48,9 +59,11 @@ HandManager& operator=(HandManager&& other) noexcept;
 HandManager& operator=(const HandManager&) = delete;
 ```
 
-Closes every hand it holds and takes over `other`'s, leaving `other` empty.
+Shuts down every hand it holds and takes over the ownership from `other`. `other` remains as an empty manager.
 
 **Returns**        ｜ A reference to itself
+
+---
 
 ### `HandManager::create()`
 
@@ -58,12 +71,16 @@ Closes every hand it holds and takes over `other`'s, leaving `other` empty.
 [[nodiscard]] Hand create(const HandConfig& config);
 ```
 
-Validates the config and creates one hand. The SDK opens no CAN socket at this point; connect
-through the returned handle with [`connect()`](hand.md#handconnect).
+Creates one hand. It does not connect to CAN at this point. Connect with [`connect()`](hand.md#handconnect) of the
+returned handle.
 
-**Parameters**     ｜ `config`: the settings for the hand to create<br>
-**Returns**        ｜ A [`Hand`](hand.md#hand) pointing at the new `HandCore`<br>
-**Throws**         ｜ `InvalidArgument`: the config holds an invalid value
+**Parameters**     ｜ `config`: the settings of the hand to create<br>
+**Returns**        ｜ A [`Hand`](hand.md#hand) pointing at the newly created `HandCore`<br>
+**Throws**         ｜ E103 (the `hand_model` field holds a value outside `HandModel`). No hand is created then<br>
+**Notes**          ｜ The [`HandConfig`](types_config.md#handconfighandconfig) constructor checks the required
+fields of `config` (E101 to E103). `create()` checks the `hand_model` field again, in case it changed after that
+
+---
 
 ### `HandManager::destroy()`
 
@@ -71,12 +88,14 @@ through the returned handle with [`connect()`](hand.md#handconnect).
 void destroy(Hand& hand);
 ```
 
-Releases the hand that `hand` refers to. If it is connected, the SDK confirms the stop before it
-closes. It releases the hand without throwing even when it cannot confirm the stop, and it leaves
-a critical log at the moment the confirmation fails.
+Shuts down the target that `hand` points at and releases its resources. Even if it cannot confirm the quick stop,
+it releases them without throwing and leaves a critical log at the moment the confirmation fails. If the handle is
+already invalid, it does nothing.
 
-**Parameters**     ｜ `hand`: a handle to the hand to close<br>
+**Parameters**     ｜ `hand`: the handle of the target to shut down<br>
 **Postconditions** ｜ Every [`Hand`](hand.md#hand) pointing at the same `HandCore` becomes invalid
+
+---
 
 ### `HandManager::destroy_all()`
 
@@ -84,8 +103,6 @@ a critical log at the moment the confirmation fails.
 void destroy_all();
 ```
 
-Closes every hand it owns and releases the resources.
+Shuts down every hand it owns and releases the resources.
 
-**Postconditions** ｜ The manager is empty and all existing handles are invalid
-
----
+**Postconditions** ｜ The manager is empty and every existing handle is invalid

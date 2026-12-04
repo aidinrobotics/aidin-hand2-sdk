@@ -34,9 +34,9 @@
 | Python bindings (예정) | Python ≥ 3.10, numpy |
 | ROS 2 wrapper (선택) | Humble |
 
-500 Hz 실시간 제어에는 PREEMPT_RT kernel을 권장합니다. 커스텀·RT 패치 kernel(예: Jetson)은 CAN driver가 빠져 있을 수 있어 직접 설정해야 합니다.
+로봇 핸드를 제어하는 컴퓨터에는 실시간 권한 설정(`sudo scripts/setup_realtime.sh`)이 필수이고, PREEMPT_RT kernel은 권장합니다. 커스텀·RT 패치 kernel(예: Jetson)은 CAN driver가 빠져 있을 수 있어 직접 설정해야 합니다.
 
-셋업 절차는 [실시간 kernel 설정](docs/ko/03_real_time_kernel_setup.md)과 [CAN FD 설정](docs/ko/04_can_fd_setup.md)을 참고하십시오.
+셋업 절차는 [실시간 설정](docs/ko/03_real_time_kernel_setup.md)과 [CAN FD 설정](docs/ko/04_can_fd_setup.md)을 참고하십시오.
 
 ## 아키텍처
 
@@ -67,7 +67,7 @@ lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_g
 | arm64 · Ubuntu 22.04 | ✅ |
 | arm64 · Ubuntu 24.04 | ✅ |
 
-표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz는 커널 쪽이므로 실기에서
+표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz는 커널 쪽이므로 실제 핸드에서
 검증합니다.
 
 ## 소스에서 빌드
@@ -102,7 +102,7 @@ sudo ldconfig
 
 ### 시작하기
 
-- [실시간 kernel 설정](docs/ko/03_real_time_kernel_setup.md): PREEMPT_RT kernel과 실시간 설정
+- [실시간 설정](docs/ko/03_real_time_kernel_setup.md): 실시간 권한 설정(필수)과 PREEMPT_RT kernel(권장)
 - [CAN FD 설정](docs/ko/04_can_fd_setup.md): driver 확인과 CAN FD interface bring-up
 - [빌드와 설치](docs/ko/05_sdk_build_and_install.md): 빌드·테스트·설치와 예제
 

@@ -3,8 +3,9 @@
 # Build and installation
 
 Build, test, and install the SDK, then confirm it works with the example. Complete
-[CAN FD setup](04_can_fd_setup.md) first. [Real-time kernel setup](03_real_time_kernel_setup.md) is
-recommended, and the build and the installation do not need it.
+[CAN FD setup](04_can_fd_setup.md) first. The real-time permission in
+[Real-time setup](03_real_time_kernel_setup.md) is required on a computer that controls the robot hand, and
+the build and the installation do not need it.
 
 ## Contents
 

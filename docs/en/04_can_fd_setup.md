@@ -42,8 +42,8 @@ include both drivers as modules and load them on connection, so no separate inst
 required. The `gs_usb` driver supports CAN FD from kernel 5.18, however, so the CANable 2.0 Pro does not work
 on the stock Ubuntu 22.04 kernel (5.15). `Module ... not found` means that kernel lacks the driver: on a stock Ubuntu
 kernel run `sudo apt install linux-modules-extra-$(uname -r)`, and on a kernel you built yourself
-enable `CONFIG_CAN_PEAK_USB` and `CONFIG_CAN_GS_USB` per [1.5 Configure the
-kernel](03_real_time_kernel_setup.md#15-configure-the-kernel). A kernel from a hardware maker,
+enable `CONFIG_CAN_PEAK_USB` and `CONFIG_CAN_GS_USB` per [3.2.5 Configure the
+kernel](03_real_time_kernel_setup.md#25-configure-the-kernel). A kernel from a hardware maker,
 such as NVIDIA Jetson Linux, also needs the `CONFIG_CAN_PEAK_USB` and `CONFIG_CAN_GS_USB` kernel
 settings. Follow the hardware maker's documentation to rebuild that kernel.
 
@@ -64,9 +64,9 @@ right AIDIN Hand Gen2 are connected, two interfaces are listed. Note each interf
 
 ### 1.3 Bring up that interface
 
-Bring the interfaces found in [1.2](#12-find-the-interface) up as CAN FD at the AIDIN Hand Gen2's
+Bring the interfaces found in [4.1.2 Find the interface](#12-find-the-interface) up as CAN FD at the AIDIN Hand Gen2's
 bitrate. The side is not needed at this step. Bring up every interface you found, then determine
-the side in [1.4](#14-verify-the-link). The example below has two, `can0` and `can1`.
+the side in [4.1.4 Verify the link](#14-verify-the-link). The example below has two, `can0` and `can1`.
 
 `can0`:
 

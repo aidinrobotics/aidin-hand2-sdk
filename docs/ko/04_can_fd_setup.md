@@ -41,7 +41,7 @@ modinfo gs_usb   | head -2       # CANable 2.0 Pro
 이상에서 CAN FD를 지원하므로, CANable 2.0 Pro는 Ubuntu 22.04의 기본 kernel(5.15)에서는 쓸 수 없습니다.
 `Module ... not found`는 실행 중인 kernel에 driver가 없다는 뜻입니다. Ubuntu 기본 kernel이라면
 `sudo apt install linux-modules-extra-$(uname -r)`로 모듈 패키지를 설치하고, 직접 빌드한
-kernel이라면 [1.5 Kernel 빌드 옵션 설정](03_real_time_kernel_setup.md#15-kernel-빌드-옵션-설정)에서
+kernel이라면 [3.2.5 Kernel 빌드 옵션 설정](03_real_time_kernel_setup.md#25-kernel-빌드-옵션-설정)에서
 `CONFIG_CAN_PEAK_USB`와 `CONFIG_CAN_GS_USB`를 `m`으로 설정하십시오. NVIDIA Jetson Linux처럼 하드웨어
 제조사가 제공한 kernel에서도 두 항목이 `y` 또는 `m`으로 설정되어 있어야 합니다. kernel을 다시 빌드하는
 절차는 하드웨어 제조사의 문서를 따르십시오.
@@ -62,9 +62,9 @@ done
 
 ### 1.3 Interface 활성화
 
-[1.2](#12-interface-찾기)에서 찾은 interface를 AIDIN Hand Gen2의 bitrate로 설정하고, CAN FD를
+[4.1.2 Interface 찾기](#12-interface-찾기)에서 찾은 interface를 AIDIN Hand Gen2의 bitrate로 설정하고, CAN FD를
 활성화해 `up` 상태로 전환합니다. 이 단계에서는 side를 알 필요가 없습니다. 찾은 interface를 모두 `up` 상태로 전환한 뒤
-[1.4](#14-연결-확인)에서 판별합니다. 아래는 `can0`과 `can1` 두 개인 경우입니다.
+[4.1.4 연결 확인](#14-연결-확인)에서 판별합니다. 아래는 `can0`과 `can1` 두 개인 경우입니다.
 
 `can0`:
 

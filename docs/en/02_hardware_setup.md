@@ -3,7 +3,7 @@
 # Hardware setup
 
 Mount the robot hand and connect the power and CAN FD cables. After this document, continue with
-[3. Real-time kernel setup](03_real_time_kernel_setup.md) and [4. CAN FD setup](04_can_fd_setup.md).
+[3. Real-time setup](03_real_time_kernel_setup.md) and [4. CAN FD setup](04_can_fd_setup.md).
 
 ## Contents
 
@@ -36,16 +36,16 @@ Each robot hand comes with the following parts.
 
 | Item | Specification | Used in |
 |---|---|---|
-| Robot flange | ISO 9409-1-50-4-M6 with a Ø6 pin hole | [2. Mounting](#2-mounting) |
-| Power supply | 12 V DC. The connection diagram shows a 10 A unit as an example | [3. Power and cable connection](#3-power-and-cable-connection) |
-| USB to CAN FD adapter | One per hand. The products are in [3.3 USB to CAN FD adapter](#33-usb-to-can-fd-adapter) | [3. Power and cable connection](#3-power-and-cable-connection) |
-| Termination resistor | 120 Ω, one per hand | [3.1 Connection procedure](#31-connection-procedure) |
-| PC | Ubuntu 22.04 | [3. Real-time kernel setup](03_real_time_kernel_setup.md) |
+| Robot flange | ISO 9409-1-50-4-M6 with a Ø6 pin hole | [2.2 Mounting](#2-mounting) |
+| Power supply | 12 V DC. The connection diagram shows a 10 A unit as an example | [2.3 Power and cable connection](#3-power-and-cable-connection) |
+| USB to CAN FD adapter | One per hand. The products are in [2.3.3 USB to CAN FD adapter](#33-usb-to-can-fd-adapter) | [2.3 Power and cable connection](#3-power-and-cable-connection) |
+| Termination resistor | 120 Ω, one per hand | [2.3.1 Connection procedure](#31-connection-procedure) |
+| PC | Ubuntu 22.04 | [3. Real-time setup](03_real_time_kernel_setup.md) |
 
 ## 2. Mounting
 
 The robot hand mounts on the robot flange through the mounting adapter. The adapter's robot-side
-interface is **ISO 9409-1-50-4-M6**. The external dimensions are in [1. Specification](01_specification.md#1-key-specifications).
+interface is **ISO 9409-1-50-4-M6**. The external dimensions are in [1.1 Specification](01_specification.md#1-key-specifications).
 
 <img src="../assets/hardware_setup/mount/mount_parts.png" alt="Exploded view of the robot hand, wrist, M6 flat head screws, mounting adapter, dowel pin and M3 flat head screws" width="800">
 

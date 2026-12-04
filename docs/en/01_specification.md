@@ -50,6 +50,13 @@ are marked.
   <img src="../assets/specification/joints.svg" alt="AIDIN Hand Gen2 joint positions and rotation directions">
 </picture>
 
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) sets the length and order of every
+array that the SDK API takes or returns. Read `HandDescription` with
+[`get_description()`](07_cpp_api_reference/hand.md#handget_description) of `Hand`. The `active_joint_count`,
+`joint_count` and `actuator_count` fields hold the lengths, and the `joint_names` and `actuator_names` fields hold
+the names in array order. The tables below hold the values of `HandModel::Gen2` and `HandModel::Gen2B`, and the two
+models have the same array lengths and orders.
+
 ### 2.1 Active joints
 
 The joint arrays of commands and controller settings hold the 16 active joints. The four thumb
@@ -104,32 +111,30 @@ palm side. The thumb is set upright beside the hand so its
 pads face you.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_flat_dark.svg">
-  <img src="../assets/specification/tactile_flat.svg" alt="AIDIN Hand Gen2 tactile sensor numbers, 0~142">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
+  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor numbers">
 </picture>
 
-**(SDK)**
+The `tactile` field of [`HandState`](07_cpp_api_reference/types_state.md#handstate) holds the taxel values
+by area, and a [`TactileArea`](07_cpp_api_reference/types_description.md#enum-tactilearea) value selects the
+area. Each figure number is the index within its area. The palm is one area of 58 taxels, numbered 0~57
+through palm1 upper, palm1 lower and palm2 in the figure.
 
-The `tactile` field of `HandState` maps to the figure numbers as follows. The finger index follows
-the order of the [`Finger`](07_cpp_api_reference/types_description.md#enum-finger) enum.
+The `tactile_areas` and `tactile_area_sizes` fields of
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) list the areas and the number of
+taxels in each. The table holds the values of `HandModel::Gen2` and `HandModel::Gen2B`.
 
-| Region | Figure number | `tactile` field | Field index |
-|---|---|---|---|
-| thumb | 0~16 | `tactile.fingers[0]` | figure number |
-| index | 17~33 | `tactile.fingers[1]` | figure number − 17 |
-| middle | 34~50 | `tactile.fingers[2]` | figure number − 34 |
-| ring | 51~67 | `tactile.fingers[3]` | figure number − 51 |
-| baby | 68~84 | `tactile.fingers[4]` | figure number − 68 |
-| palm | 85~142 | `tactile.palm` | figure number − 85 |
+| Area | Figure number | Code |
+|---|---|---|
+| thumb | 0~16 | `tactile[TactileArea::Thumb]` |
+| index | 0~16 | `tactile[TactileArea::Index]` |
+| middle | 0~16 | `tactile[TactileArea::Middle]` |
+| ring | 0~16 | `tactile[TactileArea::Ring]` |
+| baby | 0~16 | `tactile[TactileArea::Baby]` |
+| palm | 0~57 | `tactile[TactileArea::Palm]` |
+
+For example, taxel 7 of the index finger is `state.tactile[TactileArea::Index][7]`, and taxel 45 of the palm is
+`state.tactile[TactileArea::Palm][45]`.
 
 How to read the tactile values and handle the bias is in
 [6.7.3 TactileState](06_cpp_usage_guide.md#73-tactilestate).
-
-The next figure shows the tactile numbers of the ROS 2 wrapper, per array, for reference.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
-  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor numbers, per array">
-</picture>
-
-**(ROS 2)**

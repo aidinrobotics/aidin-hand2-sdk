@@ -1,30 +1,97 @@
 [← AIDIN Hand Gen2 SDK](../../README.ko.md) | [English](../en/03_real_time_kernel_setup.md) | 한국어
 
-# 실시간 kernel 설정
+# 실시간 설정
 
-SDK의 500 Hz 제어·통신 루프를 실시간으로 스케줄링하려면 `PREEMPT_RT` kernel과, root가 아닌 user가
-real-time priority(`SCHED_FIFO`)로 실행하고 메모리를 잠글 수 있는 permission이 필요합니다. 이
-문서는 Ubuntu(x86_64 / arm64)에서 그 kernel을 source에서 빌드하고 permission을 부여합니다.
-둘 다 없어도 SDK는 동작하지만 다른 process의 부하에 따라 제어 주기가 늦어질 수 있으므로, 로봇 핸드를
-제어하는 컴퓨터에는 이 설정을 권장합니다.
+SDK의 500 Hz 제어·통신 루프가 다른 프로그램에 밀리지 않으려면, root가 아닌 user가 real-time
+priority(`SCHED_FIFO`)로 실행하고 메모리를 잠글 수 있는 권한이 필요합니다. 이 문서는 그 권한을 설정하고(1장,
+필수), 지연을 더 줄이는 `PREEMPT_RT` kernel을 Ubuntu(x86_64 / arm64)에서 source로 빌드합니다(2장, 선택).
 
 ## 목차
 
-&nbsp;&nbsp;[**1. RT kernel 빌드**](#1-rt-kernel-빌드)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 빌드 의존성 설치](#11-빌드-의존성-설치)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Kernel source 받기](#12-kernel-source-받기)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 Signature 확인](#13-signature-확인)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 RT patch 적용](#14-rt-patch-적용)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.5 Kernel 빌드 옵션 설정](#15-kernel-빌드-옵션-설정)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.6 빌드와 설치](#16-빌드와-설치)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.7 새 kernel로 부팅](#17-새-kernel로-부팅)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.8 Kernel 확인](#18-kernel-확인)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.9 Kernel 제거](#19-kernel-제거)<br>
-&nbsp;&nbsp;[**2. 실시간 설정**](#2-실시간-설정)
+&nbsp;&nbsp;[**1. 실시간 권한 설정**](#1-실시간-권한-설정)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 설정](#11-설정)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 확인](#12-확인)<br>
+&nbsp;&nbsp;[**2. RT kernel 빌드**](#2-rt-kernel-빌드)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.1 빌드 의존성 설치](#21-빌드-의존성-설치)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.2 Kernel source 받기](#22-kernel-source-받기)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3 Signature 확인](#23-signature-확인)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.4 RT patch 적용](#24-rt-patch-적용)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.5 Kernel 빌드 옵션 설정](#25-kernel-빌드-옵션-설정)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.6 빌드와 설치](#26-빌드와-설치)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.7 새 kernel로 부팅](#27-새-kernel로-부팅)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.8 Kernel 확인](#28-kernel-확인)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.9 Kernel 제거](#29-kernel-제거)
 
-## 1. RT kernel 빌드
+## 1. 실시간 권한 설정
 
-### 1.1 빌드 의존성 설치
+로봇 핸드를 제어하는 컴퓨터에는 이 설정이 **필수**입니다. SDK는 제어·통신 루프를 `SCHED_FIFO` priority 90으로
+실행하고 루프의 메모리를 잠그는데, root가 아닌 user가 이렇게 하려면 `rtprio`·`memlock` limit이 필요합니다.
+
+설정이 없으면 SDK는 오류 없이 일반 우선순위로 동작합니다. 이때 다른 프로그램이 CPU를 쓰면 루프가 늦게 깨어나고,
+밀린 cycle을 몰아서 보내므로 송신 프레임이 CAN adapter의 큐에 쌓입니다. 계산 시간과 deadline miss에는 이
+지연이 드러나지 않습니다.
+
+### 1.1 설정
+
+SDK 저장소의 스크립트가 `realtime` group을 만들고 user를 넣은 뒤 limit 파일을 씁니다. SDK를 실행할 user로
+로그인한 터미널에서, 저장소 최상위 폴더에서 실행합니다.
+
+```bash
+sudo scripts/setup_realtime.sh
+```
+
+스크립트가 하는 일은 다음 명령과 같습니다.
+
+```bash
+sudo groupadd -r realtime
+sudo usermod -aG realtime "$USER"
+sudo tee /etc/security/limits.d/99-realtime.conf >/dev/null <<'EOF'
+@realtime   -   rtprio      99
+@realtime   -   memlock     unlimited
+EOF
+```
+
+- `rtprio`: SDK가 루프를 priority 90으로 설정하므로 90 이상이어야 합니다.
+- `memlock`: 루프의 stack과 상태, SDK 코드를 잠그므로 로봇 핸드 하나에 약 1.1 MB, 둘에 약 1.7 MB 이상이어야
+  합니다. 애플리케이션이 따로 잠그는 메모리도 같은 한도에 포함되므로 `unlimited`로 둡니다.
+
+> [!NOTE]
+> limit 파일은 로그인할 때 적용됩니다. systemd 서비스로 실행하는 프로그램에는 적용되지 않으므로, 서비스 파일의
+> `[Service]`에 `LimitRTPRIO=99`와 `LimitMEMLOCK=infinity`를 넣으십시오.
+
+### 1.2 확인
+
+로그아웃했다가 다시 로그인합니다. 새 터미널을 여는 것만으로는 적용되지 않습니다. 다시 로그인한 뒤 SDK를 실행할
+user로 확인합니다.
+
+```bash
+scripts/setup_realtime.sh --check
+```
+
+```text
+OK    this session is in the realtime group
+OK    rtprio limit 99
+OK    memlock limit unlimited
+OK    a process can take SCHED_FIFO 90
+Ready: the SDK control loop will run at SCHED_FIFO 90
+```
+
+`FAIL` 줄이 있으면 그 줄의 안내를 따릅니다. 다시 로그인해도 같으면 재부팅합니다.
+
+SDK가 설정을 적용했는지는 `connect()`가 남기는 [Connection Info](08_cpp_logging.md#5-log-기록)의 두 줄로
+확인합니다.
+
+```text
+scheduler   SCHED_FIFO 90
+memory      locked
+```
+
+## 2. RT kernel 빌드
+
+1장의 설정으로 루프는 일반 프로그램보다 먼저 실행됩니다. 이 장은 kernel 자체의 처리에 따른 지연까지 줄여 제어
+주기를 더 고르게 하려 할 때 따릅니다.
+
+### 2.1 빌드 의존성 설치
 
 ```bash
 sudo apt update
@@ -39,7 +106,7 @@ sudo apt install -y build-essential bc bison flex gawk \
 > 확인하십시오.
 
 
-### 1.2 Kernel source 받기
+### 2.2 Kernel source 받기
 
 예제는 LTS kernel 6.12(6.12.100 / rt20)를 씁니다. RT patch가 유지되는 kernel은
 [PREEMPT_RT versions](https://wiki.linuxfoundation.org/realtime/preempt_rt_versions)에서
@@ -64,7 +131,7 @@ curl -LO "${kroot}/projects/rt/${base}/patch-${ver}-${rt}.patch.xz"
 curl -LO "${kroot}/projects/rt/${base}/patch-${ver}-${rt}.patch.sign"
 ```
 
-### 1.3 Signature 확인
+### 2.3 Signature 확인
 
 먼저 key 없이 signature 검증을 시도해, 출력의 `RSA key <FINGERPRINT>`부터 확인합니다. 아직 key가
 등록되지 않아 `No public key`가 나오는 게 정상입니다.
@@ -92,7 +159,7 @@ xz -cd "linux-${ver}.tar.xz"         | gpg --verify "linux-${ver}.tar.sign" -
 xz -cd "patch-${ver}-${rt}.patch.xz" | gpg --verify "patch-${ver}-${rt}.patch.sign" -
 ```
 
-### 1.4 RT patch 적용
+### 2.4 RT patch 적용
 
 signature 검증을 통과했으면 source tarball을 압축 해제하고 RT patch를 적용합니다.
 
@@ -102,7 +169,7 @@ cd "linux-${ver}"
 xzcat "../patch-${ver}-${rt}.patch.xz" | patch -p1
 ```
 
-### 1.5 Kernel 빌드 옵션 설정
+### 2.5 Kernel 빌드 옵션 설정
 
 현재 실행 중인 kernel의 config(`/boot/config-$(uname -r)`)를 기준으로 복사합니다. CAN driver를
 포함한 현재 하드웨어 설정이 그대로 유지됩니다. 여기에 `CONFIG_PREEMPT_RT`를 `y`로 설정하고, 로컬에 없는
@@ -146,7 +213,7 @@ make olddefconfig
 `drivers/net/can/usb/Kconfig`에 있습니다. `m`으로 설정한 driver는 쓰지 않으면 load되지
 않으므로, 확실하지 않으면 여러 driver를 함께 `m`으로 설정해도 됩니다.
 
-### 1.6 빌드와 설치
+### 2.6 빌드와 설치
 
 ```bash
 make -j$(nproc) bindeb-pkg
@@ -157,7 +224,7 @@ sudo IGNORE_PREEMPT_RT_PRESENCE=1 dpkg -i ../linux-image-*.deb ../linux-headers-
 빌드를 거부하는 검사를 우회합니다. DKMS 모듈이 없으면 `IGNORE_PREEMPT_RT_PRESENCE=1`은
 설정하지 않아도 됩니다.
 
-### 1.7 새 kernel로 부팅
+### 2.7 새 kernel로 부팅
 
 방금 설치한 RT kernel은 기본 부팅 kernel이 아닐 수 있습니다. 재부팅한 뒤 GRUB 메뉴의 **Advanced
 options for Ubuntu**에서 방금 빌드한 버전을 선택하십시오. 선택하지 않고 재부팅하면 기존 kernel로
@@ -174,7 +241,7 @@ sudo reboot
 > Secure Boot가 활성화되어 있으면 unsigned 자체 빌드 kernel은 부팅이 거부됩니다("Invalid
 > Signature"). UEFI/BIOS에서 Secure Boot를 해제한 뒤 다시 부팅하십시오.
 
-### 1.8 Kernel 확인
+### 2.8 Kernel 확인
 
 재부팅 후 RT kernel이 실행 중인지 확인:
 
@@ -183,7 +250,7 @@ uname -a                   # 빌드한 version과 PREEMPT_RT 표기
 cat /sys/kernel/realtime   # RT kernel이면 1 (없으면 RT 아님)
 ```
 
-### 1.9 Kernel 제거
+### 2.9 Kernel 제거
 
 문제가 있어 되돌리려면 설치한 kernel 패키지를 제거하고 재부팅합니다(버전은 `uname -r` 또는
 `dpkg -l 'linux-image-*'`로 확인).
@@ -191,42 +258,6 @@ cat /sys/kernel/realtime   # RT kernel이면 1 (없으면 RT 아님)
 ```bash
 sudo dpkg -r linux-image-"${ver}"* linux-headers-"${ver}"*
 sudo reboot
-```
-
-## 2. 실시간 설정
-
-root가 아닌 user가 `SCHED_FIFO` priority를 쓰고 메모리를 잠그려면(`mlock`) permission이 필요합니다.
-`realtime` group을 만들어 user를 넣고 limit을 부여합니다.
-
-```bash
-sudo groupadd -r realtime
-sudo usermod -aG realtime "$USER"
-sudo tee /etc/security/limits.d/99-realtime.conf >/dev/null <<'EOF'
-@realtime   -   rtprio      99
-@realtime   -   memlock     unlimited
-EOF
-```
-
-SDK는 제어·통신 루프를 priority 90으로 설정하므로 `rtprio`는 90 이상이어야 합니다. 또 제어·통신 루프의
-stack과 상태, SDK 코드를 메모리에 잠그므로, `memlock`은 로봇 핸드 하나를 연결하면 약 1.1 MB, 둘이면
-약 1.7 MB 이상이어야 합니다. 애플리케이션이 따로 잠그는 메모리도 같은 한도에 포함되므로 위 설정은
-`unlimited`로 둡니다.
-
-로그아웃 후 다시 로그인해 새 세션에서 확인합니다.
-
-```bash
-id -nG         # 현재 user의 group → realtime 포함 확인
-ulimit -r      # rtprio  → 99
-ulimit -l      # memlock → unlimited
-```
-
-SDK가 설정을 적용했는지는 `connect()`가 남기는 [Connection Info](08_cpp_logging.md#5-log-기록)에서
-확인합니다. `scheduler` 줄이 `SCHED_FIFO 90`이면 `rtprio`가, `memory` 줄이 `locked`이면 `memlock`이
-적용된 것입니다.
-
-```text
-scheduler   SCHED_FIFO 90
-memory      locked
 ```
 
 ---

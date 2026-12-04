@@ -48,6 +48,12 @@ AIDIN Hand Gen2의 하드웨어 사양입니다.
   <img src="../assets/specification/joints.svg" alt="AIDIN Hand Gen2 joint 위치와 회전 방향">
 </picture>
 
+SDK API가 주고받는 배열의 길이와 순서는 모두
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription)이 정합니다. `HandDescription`은
+`Hand`의 [`get_description()`](07_cpp_api_reference/hand.md#handget_description)으로 읽습니다. 길이는
+`active_joint_count`·`joint_count`·`actuator_count` 필드에, 이름은 배열 순서대로 `joint_names`·`actuator_names`
+필드에 있습니다. 아래 표는 `HandModel::Gen2`와 `HandModel::Gen2B`의 값이며, 두 모델은 배열의 길이와 순서가 같습니다.
+
 ### 2.1 Active joint
 
 명령과 controller 설정의 joint 배열은 active joint 16개입니다. thumb 4개 뒤에 index, middle, ring, baby가 3개씩
@@ -99,31 +105,28 @@ actuator 배열의 길이는 16이고, finger 순서는 active joint와 같습�
 그림의 번호 하나가 taxel(감지 점) 하나입니다. 다음 그림은 양손을 손바닥 쪽에서 본 모습입니다. thumb은 패드가 보이도록 손에서 떼어 옆에 세웠습니다.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_flat_dark.svg">
-  <img src="../assets/specification/tactile_flat.svg" alt="AIDIN Hand Gen2 tactile sensor 번호, 0~142">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
+  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor 번호">
 </picture>
 
-**(SDK)**
+[`HandState`](07_cpp_api_reference/types_state.md#handstate)의 `tactile` 필드는 영역별 taxel 값을 담고, 영역은
+[`TactileArea`](07_cpp_api_reference/types_description.md#enum-tactilearea) 값으로 고릅니다. 그림 번호는 영역 안의
+인덱스와 같습니다. palm은 taxel 58개가 한 영역이며, 번호는 그림의 palm1 upper·palm1 lower·palm2를 차례로 이어
+0~57입니다.
 
-`HandState`의 `tactile` 필드와 그림 번호는 다음과 같이 대응합니다. finger 인덱스는
-[`Finger`](07_cpp_api_reference/types_description.md#enum-finger) enum 순서입니다.
+영역 목록과 영역별 taxel 수는 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription)의
+`tactile_areas`·`tactile_area_sizes` 필드에 있습니다. 다음 표는 `HandModel::Gen2`와 `HandModel::Gen2B`의 값입니다.
 
-| 영역 | 그림 번호 | `tactile` 필드 | 필드 인덱스 |
-|---|---|---|---|
-| thumb | 0~16 | `tactile.fingers[0]` | 그림 번호 |
-| index | 17~33 | `tactile.fingers[1]` | 그림 번호 − 17 |
-| middle | 34~50 | `tactile.fingers[2]` | 그림 번호 − 34 |
-| ring | 51~67 | `tactile.fingers[3]` | 그림 번호 − 51 |
-| baby | 68~84 | `tactile.fingers[4]` | 그림 번호 − 68 |
-| palm | 85~142 | `tactile.palm` | 그림 번호 − 85 |
+| 영역 | 그림 번호 | 읽는 코드 |
+|---|---|---|
+| thumb | 0~16 | `tactile[TactileArea::Thumb]` |
+| index | 0~16 | `tactile[TactileArea::Index]` |
+| middle | 0~16 | `tactile[TactileArea::Middle]` |
+| ring | 0~16 | `tactile[TactileArea::Ring]` |
+| baby | 0~16 | `tactile[TactileArea::Baby]` |
+| palm | 0~57 | `tactile[TactileArea::Palm]` |
+
+예를 들어 index finger의 7번 taxel은 `state.tactile[TactileArea::Index][7]`이고, palm의 45번 taxel은
+`state.tactile[TactileArea::Palm][45]`입니다.
 
 tactile 값을 읽고 bias를 다루는 방법은 [6.7.3 TactileState](06_cpp_usage_guide.md#73-tactilestate)에 있습니다.
-
-다음 그림은 ROS 2 wrapper의 tactile 번호(배열별)이며 참고용입니다.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
-  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor 번호, 배열별">
-</picture>
-
-**(ROS 2)**

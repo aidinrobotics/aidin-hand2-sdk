@@ -51,11 +51,11 @@ The notes in parentheses mean the following.
 
 - **(coupled)**: The two joints (abduction, flexion) share one workspace. The value in the table is
   that pair's maximum reach; the effective maximum shrinks with the angle of the other joint. The
-  boundaries are in [2.2 joint1 and joint2](#22-joint1-and-joint2) and
-  [3.1 joint1 and joint2](#31-joint1-and-joint2).
+  boundaries are in [12.2.2 joint1 and joint2](#22-joint1-and-joint2) and
+  [12.3.1 joint1 and joint2](#31-joint1-and-joint2).
 - **(lower bound depends on `joint1` and `joint2`)**: The lower bound of the long finger `joint3`
   varies between 0° and 5.7° with `joint1` and `joint2`; the upper bound of 80° does not depend on
-  the pose. The formula is in [3.2 joint3](#32-joint3).
+  the pose. The formula is in [12.3.2 joint3](#32-joint3).
 - **(passive)**: A joint command's `target` (16 entries) has no slot for `joint4`, so no command sets
   it; its angle depends on `joint3`. Read its current angle from `position_rad` in
   [`JointState`](07_cpp_api_reference/types_state.md#jointstate). Its range in the tables is the

@@ -1,30 +1,100 @@
 [← AIDIN Hand Gen2 SDK](../../README.md) | English | [한국어](../ko/03_real_time_kernel_setup.md)
 
-# Real-time kernel setup
+# Real-time setup
 
-Scheduling the SDK's 500 Hz control and communication loop in real time needs a `PREEMPT_RT`
-kernel, plus permission for a non-root user to run at real-time priority (`SCHED_FIFO`) and lock
-memory. This document builds that kernel from source on Ubuntu (x86_64 / arm64) and grants the
-permission. The SDK also runs without either, but the load of other processes can then delay the
-control period, so both are recommended for a computer that controls the robot hand.
+For the SDK's 500 Hz control and communication loop not to fall behind other programs, a non-root
+user needs permission to run at real-time priority (`SCHED_FIFO`) and lock memory. This document sets
+that permission (section 1, required) and builds a `PREEMPT_RT` kernel from source on Ubuntu (x86_64 /
+arm64), which cuts the delay further (section 2, optional).
 
 ## Contents
 
-&nbsp;&nbsp;[**1. Build the RT kernel**](#1-build-the-rt-kernel)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 Install build dependencies](#11-install-build-dependencies)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Get the kernel source](#12-get-the-kernel-source)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 Verify signatures](#13-verify-signatures)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 Apply the RT patch](#14-apply-the-rt-patch)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.5 Configure the kernel](#15-configure-the-kernel)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.6 Build & install](#16-build--install)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.7 Boot into the kernel](#17-boot-into-the-kernel)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.8 Verify the kernel](#18-verify-the-kernel)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.9 Remove the kernel](#19-remove-the-kernel)<br>
-&nbsp;&nbsp;[**2. Real-time settings**](#2-real-time-settings)
+&nbsp;&nbsp;[**1. Real-time permission**](#1-real-time-permission)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 Set up](#11-set-up)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Verify](#12-verify)<br>
+&nbsp;&nbsp;[**2. Build the RT kernel**](#2-build-the-rt-kernel)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.1 Install build dependencies](#21-install-build-dependencies)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.2 Get the kernel source](#22-get-the-kernel-source)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3 Verify signatures](#23-verify-signatures)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.4 Apply the RT patch](#24-apply-the-rt-patch)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.5 Configure the kernel](#25-configure-the-kernel)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.6 Build & install](#26-build--install)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.7 Boot into the kernel](#27-boot-into-the-kernel)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.8 Verify the kernel](#28-verify-the-kernel)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.9 Remove the kernel](#29-remove-the-kernel)
 
-## 1. Build the RT kernel
+## 1. Real-time permission
 
-### 1.1 Install build dependencies
+This setting is **required** on a computer that controls the robot hand. The SDK runs its control and
+communication loop at `SCHED_FIFO` priority 90 and locks the loop's memory, and a non-root user needs
+the `rtprio` and `memlock` limits for both.
+
+Without the setting the SDK runs at normal priority, with no error. When other programs use the CPU,
+the loop then wakes up late and sends the cycles it missed in a row, so transmit frames pile up in the
+queue of the CAN adapter. The compute time and the deadline misses do not show this delay.
+
+### 1.1 Set up
+
+A script in the SDK repository creates the `realtime` group, adds the user to it and writes the limits
+file. Run it from the repository root, in a terminal logged in as the user who runs the SDK.
+
+```bash
+sudo scripts/setup_realtime.sh
+```
+
+The script does the same as these commands.
+
+```bash
+sudo groupadd -r realtime
+sudo usermod -aG realtime "$USER"
+sudo tee /etc/security/limits.d/99-realtime.conf >/dev/null <<'EOF'
+@realtime   -   rtprio      99
+@realtime   -   memlock     unlimited
+EOF
+```
+
+- `rtprio`: the SDK sets the loop to priority 90, so it must be 90 or more.
+- `memlock`: the SDK locks the loop's stack and state and the SDK code, about 1.1 MB for one robot hand
+  and about 1.7 MB for two. Memory the application locks on its own counts toward the same limit, so
+  the file uses `unlimited`.
+
+> [!NOTE]
+> The limits file applies at login. It does not apply to a program run as a systemd service, so add
+> `LimitRTPRIO=99` and `LimitMEMLOCK=infinity` under `[Service]` in the service file.
+
+### 1.2 Verify
+
+Log out and back in. Opening a new terminal is not enough. After logging in again, check as the user
+who runs the SDK.
+
+```bash
+scripts/setup_realtime.sh --check
+```
+
+```text
+OK    this session is in the realtime group
+OK    rtprio limit 99
+OK    memlock limit unlimited
+OK    a process can take SCHED_FIFO 90
+Ready: the SDK control loop will run at SCHED_FIFO 90
+```
+
+If a line reads `FAIL`, follow what it says. If it stays the same after logging in again, reboot.
+
+Check whether the SDK applied the settings in two rows of the
+[Connection Info](08_cpp_logging.md#5-log-record) that `connect()` writes.
+
+```text
+scheduler   SCHED_FIFO 90
+memory      locked
+```
+
+## 2. Build the RT kernel
+
+With the setting in section 1 the loop already runs ahead of normal programs. Follow this section to
+also cut the delay from the kernel's own work and make the control period more even.
+
+### 2.1 Install build dependencies
 
 ```bash
 sudo apt update
@@ -39,7 +109,7 @@ sudo apt install -y build-essential bc bison flex gawk \
 > `Documentation/process/changes.rst`.
 
 
-### 1.2 Get the kernel source
+### 2.2 Get the kernel source
 
 The example uses the LTS kernel 6.12 (6.12.100 / rt20). Check which kernels keep an RT patch at
 [PREEMPT_RT versions](https://wiki.linuxfoundation.org/realtime/preempt_rt_versions), confirm that
@@ -64,7 +134,7 @@ curl -LO "${kroot}/projects/rt/${base}/patch-${ver}-${rt}.patch.xz"
 curl -LO "${kroot}/projects/rt/${base}/patch-${ver}-${rt}.patch.sign"
 ```
 
-### 1.3 Verify signatures
+### 2.3 Verify signatures
 
 Run the check first without the key, and read the `RSA key <FINGERPRINT>` from the output. Since
 you have not imported the key yet, `No public key` is normal here.
@@ -92,7 +162,7 @@ xz -cd "linux-${ver}.tar.xz"         | gpg --verify "linux-${ver}.tar.sign" -
 xz -cd "patch-${ver}-${rt}.patch.xz" | gpg --verify "patch-${ver}-${rt}.patch.sign" -
 ```
 
-### 1.4 Apply the RT patch
+### 2.4 Apply the RT patch
 
 Once the signatures verify, extract the source tarball and apply the RT patch.
 
@@ -102,7 +172,7 @@ cd "linux-${ver}"
 xzcat "../patch-${ver}-${rt}.patch.xz" | patch -p1
 ```
 
-### 1.5 Configure the kernel
+### 2.5 Configure the kernel
 
 Copy the config of the running kernel (`/boot/config-$(uname -r)`) as the baseline. The current
 hardware setup, including the CAN driver, carries over. Then enable real-time preemption, clear
@@ -146,7 +216,7 @@ For a different USB to CAN adapter, add its driver line as well, for example `CO
 kernel source's `drivers/net/can/usb/Kconfig`. Built as modules (`--module`), unused drivers aren't
 loaded, so if unsure you can enable several at once.
 
-### 1.6 Build & install
+### 2.6 Build & install
 
 ```bash
 make -j$(nproc) bindeb-pkg
@@ -157,7 +227,7 @@ sudo IGNORE_PREEMPT_RT_PRESENCE=1 dpkg -i ../linux-image-*.deb ../linux-headers-
 driver) refuses to build once it detects an RT kernel. Without DKMS
 modules, you do not need to set `IGNORE_PREEMPT_RT_PRESENCE=1`.
 
-### 1.7 Boot into the kernel
+### 2.7 Boot into the kernel
 
 The RT kernel you just installed may not be the default boot kernel. After rebooting, pick the
 version you just built under GRUB's **Advanced options for Ubuntu**. Rebooting straight through
@@ -175,7 +245,7 @@ have to pick it in GRUB every time (set `GRUB_DEFAULT` in `/etc/default/grub`, t
 > With Secure Boot enabled, the system refuses an unsigned self-built kernel at boot ("Invalid
 > Signature"). Disable Secure Boot in the UEFI/BIOS menu and boot again.
 
-### 1.8 Verify the kernel
+### 2.8 Verify the kernel
 
 After reboot, confirm the RT kernel is running:
 
@@ -184,7 +254,7 @@ uname -a                   # the version you built, marked PREEMPT_RT
 cat /sys/kernel/realtime   # 1 on an RT kernel (absent if not RT)
 ```
 
-### 1.9 Remove the kernel
+### 2.9 Remove the kernel
 
 To roll back, remove the installed kernel packages and reboot (find the version with `uname -r`
 or `dpkg -l 'linux-image-*'`).
@@ -192,42 +262,6 @@ or `dpkg -l 'linux-image-*'`).
 ```bash
 sudo dpkg -r linux-image-"${ver}"* linux-headers-"${ver}"*
 sudo reboot
-```
-
-## 2. Real-time settings
-
-A non-root user needs permission to use `SCHED_FIFO` priority and to lock memory (`mlock`). Create a
-`realtime` group, add the user, and grant it the limits.
-
-```bash
-sudo groupadd -r realtime
-sudo usermod -aG realtime "$USER"
-sudo tee /etc/security/limits.d/99-realtime.conf >/dev/null <<'EOF'
-@realtime   -   rtprio      99
-@realtime   -   memlock     unlimited
-EOF
-```
-
-The SDK raises its control loop to priority 90, so `rtprio` must be 90 or more. It also locks the
-stack and state of the control and communication loop and the SDK code in memory, so `memlock` must be
-about 1.1 MB or more for one connected robot hand and about 1.7 MB for two. Memory that the
-application locks on its own counts toward the same limit, so the setting above uses `unlimited`.
-
-Log out and back in, then verify in the new session.
-
-```bash
-id -nG         # current user's groups → realtime present
-ulimit -r      # rtprio  → 99
-ulimit -l      # memlock → unlimited
-```
-
-Check whether the SDK applied the settings in the [Connection Info](08_cpp_logging.md#5-log-record)
-that `connect()` writes. `rtprio` is in effect when the `scheduler` row reads `SCHED_FIFO 90`, and
-`memlock` when the `memory` row reads `locked`.
-
-```text
-scheduler   SCHED_FIFO 90
-memory      locked
 ```
 
 ---

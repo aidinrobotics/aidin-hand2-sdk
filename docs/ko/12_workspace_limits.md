@@ -48,13 +48,13 @@ finger와 달리 `joint1`이 flexion, `joint2`가 abduction입니다.
 
 - **(coupled)**: 두 joint(abduction, flexion)가 하나의 동작 범위를 공유합니다. 표의 값은 그 쌍의 최대
   도달값이고, 실제로 허용되는 최대값은 상대 joint의 각도에 따라 작아집니다. 경계는
-  [2.2 joint1과 joint2](#22-joint1과-joint2)와
-  [3.1 joint1과 joint2](#31-joint1과-joint2)에 있습니다.
+  [12.2.2 joint1과 joint2](#22-joint1과-joint2)와
+  [12.3.1 joint1과 joint2](#31-joint1과-joint2)에 있습니다.
 - **(하한은 `joint1`·`joint2`에 따라)**: long finger `joint3`의 하한은 `joint1`·`joint2`에 따라 0°에서
-  5.7° 사이로 바뀝니다. 상한 80°는 자세와 무관합니다. 식은 [3.2 joint3](#32-joint3)에 있습니다.
+  5.7° 사이로 바뀝니다. 상한 80°는 자세와 무관합니다. 식은 [12.3.2 joint3](#32-joint3)에 있습니다.
 - **(passive)**: joint 명령의 `target`(16개)에는 `joint4` 자리가 없어서 명령으로 지정할 수 없고,
   각도는 `joint3`에 종속됩니다. 현재 각도는 [`JointState`](07_cpp_api_reference/types_state.md#jointstate)의
-  `position_rad`로 읽습니다. 표의 범위는 `joint3`이 0°일 때와 상한(long finger 80°, thumb 75°)일 때의
+  `position_rad` 필드로 읽습니다. 표의 범위는 `joint3`이 0°일 때와 상한(long finger 80°, thumb 75°)일 때의
   `joint4` 각도입니다.
 
 괄호가 없는 thumb의 `joint0`·`joint3`은 다른 joint와 무관하게 표의 범위를 그대로 씁니다.
