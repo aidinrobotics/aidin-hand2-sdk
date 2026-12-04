@@ -85,7 +85,7 @@ bool frame_missing(float interval_ms, bool settled);
 bool tolerated_error(SafetyPolicy policy, ActuatorErrorCode code);
 
 // Tactile frames link_health shows as lost, bit i being canfd::StateFrame i
-std::uint16_t lost_tactile_frames(const LinkHealth& link);
+std::uint16_t lost_tactile_frames(const std::array<float, kFrameCapacity>& link);
 
 // Actuators diagnostics marks NoResponse
 std::array<bool, kActuatorCount> silent_actuators(const DiagnosticsSnapshot& diagnostics);
@@ -112,6 +112,7 @@ HandCore::HandCore(const HandConfig& config, const ModelComposition& composition
   hand_model_(config.hand_model),
   solver_(composition.solver),
   actuator_(composition.actuator),
+  description_(composition.description),
   joint_position_controller_(kPeriodNanoseconds, composition.solver),
   joint_impedance_controller_(kPeriodNanoseconds, composition.solver, composition.hard_stiffness,
                               composition.actuator)
@@ -489,6 +490,13 @@ Status HandCore::reset_tactile_bias()
 
 HandState HandCore::state() const
 {
+  HandState out(description_);
+  state(out);
+  return out;
+}
+
+void HandCore::state(HandState& out) const
+{
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
@@ -497,7 +505,7 @@ HandState HandCore::state() const
   if (state_buffer_.read(latest)) {
     last_state_ = latest;
   }
-  return to_public(last_state_);
+  to_public(last_state_, description_, out);
 }
 
 TactileState HandCore::tactile_bias() const
@@ -508,15 +516,24 @@ TactileState HandCore::tactile_bias() const
   std::lock_guard<std::mutex> lock(observation_mutex_);
   TactileSnapshot latest{};
   if (tactile_bias_buffer_.read(latest)) last_tactile_bias_ = latest;
-  return to_public(last_tactile_bias_);
+  TactileState out(description_);
+  to_public(last_tactile_bias_, description_, out);
+  return out;
 }
 
 Diagnostics HandCore::diagnostics() const
 {
+  Diagnostics out(description_);
+  diagnostics(out);
+  return out;
+}
+
+void HandCore::diagnostics(Diagnostics& out) const
+{
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
-  return to_public(read_diagnostics());
+  to_public(read_diagnostics(), description_, out);
 }
 
 HandInfo HandCore::hand_info() const
@@ -571,12 +588,14 @@ Alert HandCore::compute_alert(const DiagnosticsSnapshot& diagnostics, const Aler
   if (diagnostics.lifecycle == HandLifecycle::Disconnected) return Alert::None;
   if (diagnostics.lifecycle == HandLifecycle::Faulted) return Alert::Error;
 
-  const LinkHealth& link = diagnostics.link_health;
+  // canfd::StateFrame order, the hand frames before Thumb and the tactile frames from it
+  const auto& link = diagnostics.link_health;
+  const auto first_tactile = static_cast<std::size_t>(canfd::StateFrame::Thumb);
   bool warn = false;
 
   if (context.connection_mode != ConnectionMode::TactileOnly) {
-    for (const float interval_ms : {link.position, link.velocity, link.current, link.status_word}) {
-      if (frame_missing(interval_ms, context.settled)) return Alert::Error;
+    for (std::size_t frame = 0; frame < first_tactile; ++frame) {
+      if (frame_missing(link[frame], context.settled)) return Alert::Error;
     }
     const bool running = diagnostics.lifecycle == HandLifecycle::Running;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
@@ -589,9 +608,8 @@ Alert HandCore::compute_alert(const DiagnosticsSnapshot& diagnostics, const Aler
   }
 
   if (context.connection_mode != ConnectionMode::HandOnly) {
-    for (const float interval_ms : {link.thumb, link.index, link.middle, link.ring, link.baby,
-                                    link.palm1_upper, link.palm1_lower, link.palm2}) {
-      if (frame_missing(interval_ms, context.settled)) warn = true;
+    for (std::size_t frame = first_tactile; frame < canfd::kStateFrameCount; ++frame) {
+      if (frame_missing(link[frame], context.settled)) warn = true;
     }
   }
 
@@ -1263,15 +1281,12 @@ bool tolerated_error(SafetyPolicy policy, ActuatorErrorCode code)
   return policy == SafetyPolicy::Safe && code == ActuatorErrorCode::UnderVoltageError;
 }
 
-std::uint16_t lost_tactile_frames(const LinkHealth& link)
+std::uint16_t lost_tactile_frames(const std::array<float, kFrameCapacity>& link)
 {
   // canfd::StateFrame order from Thumb
-  const float tactile[] = {link.thumb,       link.index,       link.middle, link.ring, link.baby,
-                           link.palm1_upper, link.palm1_lower, link.palm2};
-  const auto first = static_cast<unsigned>(canfd::StateFrame::Thumb);
   std::uint16_t lost = 0;
-  for (std::size_t i = 0; i < sizeof(tactile) / sizeof(tactile[0]); ++i) {
-    if (tactile[i] < 0.0F) lost |= static_cast<std::uint16_t>(1U << (first + i));
+  for (auto frame = static_cast<std::size_t>(canfd::StateFrame::Thumb); frame < canfd::kStateFrameCount; ++frame) {
+    if (link[frame] < 0.0F) lost |= static_cast<std::uint16_t>(1U << frame);
   }
   return lost;
 }

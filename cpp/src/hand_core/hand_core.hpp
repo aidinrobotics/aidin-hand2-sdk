@@ -137,6 +137,12 @@ class HandCore {
   [[nodiscard]] HandState state() const;
   [[nodiscard]] TactileState tactile_bias() const;
   [[nodiscard]] Diagnostics diagnostics() const;
+
+  // Into out, reusing its storage when it already has this model's sizes
+  void state(HandState& out) const;
+  void diagnostics(Diagnostics& out) const;
+
+  [[nodiscard]] const HandDescription& description() const noexcept { return description_; }
   [[nodiscard]] HandInfo hand_info() const;
   [[nodiscard]] CommandMode command_mode() const;
   [[nodiscard]] HandLifecycle lifecycle() const noexcept { return lifecycle_.load(); }
@@ -423,6 +429,9 @@ class HandCore {
   HandModel                 hand_model_;
   const kinematics::Solver& solver_;
   ActuatorConstants         actuator_;
+
+  // The sizes every public read and write follows
+  const HandDescription& description_;
 
   // ---------------- Single thread: plain [RT, user, logging] ----------------
 

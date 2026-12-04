@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include <aidin_hand2/types/description.hpp>
 #include <aidin_hand2/types/state.hpp>
@@ -155,26 +156,6 @@ struct ActuatorHealth {
   ActuatorErrorCode actuator_error_code{};
 };
 
-// ms between frames of each CAN frame, mean over the last second
-// 0 = never arrived, -1 = none for 100 ms
-struct LinkHealth {
-  // Hand frames
-  float position{};
-  float velocity{};
-  float current{};
-  float status_word{};
-
-  // Tactile frames
-  float thumb{};
-  float index{};
-  float middle{};
-  float ring{};
-  float baby{};
-  float palm1_upper{};
-  float palm1_lower{};
-  float palm2{};
-};
-
 struct LoopHealth {
   std::uint64_t cycles{};
 
@@ -191,6 +172,14 @@ struct LoopHealth {
 // Health of the link, the loop and each actuator, sensor readings are in HandState
 // Fixed at the event in Faulted, the last values in Disconnected
 struct Diagnostics {
+  Diagnostics() = default;
+
+  // Every array at this model's size, so that Hand::get_diagnostics(Diagnostics&) does not allocate
+  explicit Diagnostics(const HandDescription& description)
+  : actuator_health(description.actuator_count), link_health(description.frame_names.size())
+  {
+  }
+
   Alert alert{};
 
   // What the hand was observed to reach, not what was asked for
@@ -202,8 +191,13 @@ struct Diagnostics {
   // For an actuator cause each actuator_health entry shows which one
   std::uint16_t error_code{};
 
-  std::array<ActuatorHealth, kActuatorCount> actuator_health{};
-  LinkHealth link_health{};
+  // Sized actuator_count
+  std::vector<ActuatorHealth> actuator_health{};
+
+  // ms between frames of each CAN frame in frame_names order, mean over the last second
+  // 0 = never arrived, -1 = none for 100 ms
+  std::vector<float> link_health{};
+
   LoopHealth loop_health{};
 
   // set_command calls rejected by validation: a NaN or Inf target, or one past the int32 range

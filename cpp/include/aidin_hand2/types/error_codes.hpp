@@ -30,6 +30,12 @@ constexpr std::uint16_t kJointPositionConfigInvalid  = 106;
 constexpr std::uint16_t kImpedanceStiffnessInvalid   = 107;
 constexpr std::uint16_t kImpedanceCutoffInvalid      = 108;
 
+// A public array whose length is not the hand model's
+constexpr std::uint16_t kArrayLengthInvalid          = 109;
+
+// A tactile taxel read past the end of its area
+constexpr std::uint16_t kTaxelIndexInvalid           = 110;
+
 // ----------------------------- E2xx Call order ------------------------------
 
 constexpr std::uint16_t kAlreadyConnected            = 201;

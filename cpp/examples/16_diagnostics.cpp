@@ -28,6 +28,7 @@
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -139,15 +140,14 @@ int main(int argc, char** argv)
     std::printf("  period_ms        %.3f\n", diagnostics.loop_health.period_ms);
     std::printf("  compute_ms       %.3f\n", diagnostics.loop_health.compute_ms);
 
-    // The ms between frames of each CAN frame, a mean over the last second. 0 is a frame that
-    // never arrived and -1 one that stopped for 100 ms, so neither is a fast link.
-    const LinkHealth& link = diagnostics.link_health;
-    std::printf("  link_health ms   position %.2f  velocity %.2f  current %.2f  status_word %.2f\n",
-                link.position, link.velocity, link.current, link.status_word);
-    std::printf("                   thumb %.2f  index %.2f  middle %.2f  ring %.2f  baby %.2f\n",
-                link.thumb, link.index, link.middle, link.ring, link.baby);
-    std::printf("                   palm1_upper %.2f  palm1_lower %.2f  palm2 %.2f\n",
-                link.palm1_upper, link.palm1_lower, link.palm2);
+    // The ms between frames of each CAN frame, a mean over the last second, named by frame_names.
+    // 0 is a frame that never arrived and -1 one that stopped for 100 ms, so neither is a fast link.
+    const std::vector<std::string>& frames = hand.get_description().frame_names;
+    std::printf("  link_health ms  ");
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+      std::printf(" %s %.2f", frames[i].c_str(), diagnostics.link_health[i]);
+    }
+    std::printf("\n");
 
     // 6) The measurements, per actuator, with the actuator's health beside them.
     std::printf("  actuators        idx  position_cnt  velocity_rpm   current_mA  en issue / error code\n");

@@ -175,6 +175,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     types/hand_snapshot
     types/realtime_buffer
     types/realtime_event_ring
+    types/sized_state
     types/to_string
   )
   foreach(test_path IN LISTS AIDIN_HAND2_TESTS)

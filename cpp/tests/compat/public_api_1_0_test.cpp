@@ -333,8 +333,8 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   hand.set_tactile_bias();
   hand.reset_tactile_bias();
   const TactileState bias = hand.get_tactile_bias();
-  use(bias.fingers[0][0]);
-  use(bias.palm[0]);
+  use(bias[TactileArea::Index][0]);
+  use(bias.size());
 
   // State
   const HandState state = hand.get_state();
@@ -345,8 +345,12 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(state.joints.position_rad[0]);
   use(state.joints.velocity_rad_s[0]);
   use(state.joints.effort_Nm[0]);
-  use(state.tactile.fingers[0][0]);
-  use(state.tactile.palm[0]);
+  use(state.tactile[TactileArea::Palm][0]);
+  use(state.tactile[Finger::Thumb][0]);
+  use(state.tactile[TactileArea::Thumb].size());
+  for (std::int32_t taxel : state.tactile) use(taxel);
+  HandState reused(hand.get_description());
+  hand.get_state(reused);
   use(state.commanded.command_mode);
   use(state.commanded.target[0]);
   use(state.commanded.setpoint_mode);
@@ -362,19 +366,10 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(diagnostics.actuator_health[0].enabled);
   use(diagnostics.actuator_health[0].issue);
   use(diagnostics.actuator_health[0].actuator_error_code);
-  const LinkHealth& link = diagnostics.link_health;
-  use(link.position);
-  use(link.velocity);
-  use(link.current);
-  use(link.status_word);
-  use(link.thumb);
-  use(link.index);
-  use(link.middle);
-  use(link.ring);
-  use(link.baby);
-  use(link.palm1_upper);
-  use(link.palm1_lower);
-  use(link.palm2);
+  use(diagnostics.link_health[0]);
+  use(hand.get_description().frame_names[0]);
+  Diagnostics reused_diagnostics(hand.get_description());
+  hand.get_diagnostics(reused_diagnostics);
   const LoopHealth& loop = diagnostics.loop_health;
   use(loop.cycles);
   use(loop.deadline_misses);

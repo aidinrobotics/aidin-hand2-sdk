@@ -71,19 +71,20 @@ HandSnapshot raw_state()
   return state;
 }
 
-// The public bias against the raw values it was taken from
+// The public bias against the raw values it was taken from, Gen2 holding every taxel of the snapshot
 bool tactile_equal(const TactileState& a, const TactileSnapshot& b)
 {
-  const TactileState expected = to_public(b);
-  return a.fingers == expected.fingers && a.palm == expected.palm;
+  if (a.size() != b.values.size()) return false;
+  std::size_t i = 0;
+  for (std::int32_t taxel : a) {
+    if (taxel != b.values[i++]) return false;
+  }
+  return true;
 }
 
 bool tactile_all(const TactileState& s, std::int32_t value)
 {
-  for (const auto& finger : s.fingers)
-    for (std::int32_t taxel : finger)
-      if (taxel != value) return false;
-  for (std::int32_t taxel : s.palm)
+  for (std::int32_t taxel : s)
     if (taxel != value) return false;
   return true;
 }

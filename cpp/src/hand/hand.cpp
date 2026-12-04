@@ -172,9 +172,19 @@ HandState Hand::get_state() const
   return guard_boundary(side_, "read state", [&] { return lock_core(core_, side_)->state(); });
 }
 
+void Hand::get_state(HandState& out) const
+{
+  guard_boundary(side_, "read state", [&] { lock_core(core_, side_)->state(out); });
+}
+
 Diagnostics Hand::get_diagnostics() const
 {
   return guard_boundary(side_, "read diagnostics", [&] { return lock_core(core_, side_)->diagnostics(); });
+}
+
+void Hand::get_diagnostics(Diagnostics& out) const
+{
+  guard_boundary(side_, "read diagnostics", [&] { lock_core(core_, side_)->diagnostics(out); });
 }
 
 HandInfo Hand::get_hand_info() const

@@ -17,6 +17,9 @@ namespace aidin_hand2
 // Thumb, index, middle, ring and baby of 17 taxels each, then the palm
 inline constexpr std::size_t kTaxelCapacity = kFingerCount * kTactileTaxelsPerFinger + kPalmTactileCount;
 
+// The CAN frames the hand sends, in canfd::StateFrame order
+inline constexpr std::size_t kFrameCapacity = 12;
+
 struct ActuatorSnapshot {
   std::array<std::int32_t, kActuatorCount> position_count{};
   std::array<std::int32_t, kActuatorCount> velocity_rpm{};
@@ -32,6 +35,9 @@ struct JointSnapshot {
 struct TactileSnapshot {
   std::array<std::int32_t, kTaxelCapacity> values{};
 };
+
+// One array holds the active joints or the actuators
+static_assert(kActiveJointCount == kActuatorCount);
 
 struct CommandedSnapshot {
   CommandMode command_mode{CommandMode::Idle};
@@ -55,7 +61,7 @@ struct DiagnosticsSnapshot {
   HomingState homing_state{HomingState::NotRun};
   std::uint16_t error_code{};
   std::array<ActuatorHealth, kActuatorCount> actuator_health{};
-  LinkHealth link_health{};
+  std::array<float, kFrameCapacity> link_health{};
   LoopHealth loop_health{};
   std::uint64_t rejected_command_count{};
 };

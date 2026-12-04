@@ -105,8 +105,14 @@ class AIDIN_HAND2_EXPORT Hand {
   // Last observed actuator, joint, tactile and commanded state
   [[nodiscard]] HandState get_state() const;
 
+  // The same into out, without allocating once out has this model's sizes (HandState(description))
+  void get_state(HandState& out) const;
+
   // Alert, lifecycle, homing, and the health of the link, the loop and each actuator
   [[nodiscard]] Diagnostics get_diagnostics() const;
+
+  // The same into out, without allocating once out has this model's sizes (Diagnostics(description))
+  void get_diagnostics(Diagnostics& out) const;
 
   // What the hand reported about itself on connect()
   [[nodiscard]] HandInfo get_hand_info() const;

@@ -84,6 +84,17 @@ void check(bool ok, const char* what)
   }
 }
 
+// The link health of one frame, found by its name in the hand's frame_names
+float link_health(const aidin_hand2::Hand& hand, const aidin_hand2::Diagnostics& diagnostics,
+                  const std::string& frame)
+{
+  const std::vector<std::string>& names = hand.get_description().frame_names;
+  for (std::size_t i = 0; i < names.size() && i < diagnostics.link_health.size(); ++i) {
+    if (names[i] == frame) return diagnostics.link_health[i];
+  }
+  return -2.0F;
+}
+
 // Watchdog: run `call` on this thread, but a separate thread hard-kills the
 // process (_Exit(1)) with a FAIL message if `call` has not returned within
 // `budget`. A hang in stop()/destroy()/connect() therefore fails loudly and
@@ -433,9 +444,9 @@ void test_loose_tactile_connects_without_tactile()
   check(!threw, "I: connect() succeeds without tactile frames under LooseSafe");
   std::this_thread::sleep_for(kAfterSettle);
   const Diagnostics diagnostics = hand.get_diagnostics();
-  check(diagnostics.link_health.position > 1.5F && diagnostics.link_health.position < 3.0F,
-        "I: a hand frame shows its mean interval, about one 2 ms cycle");
-  check(diagnostics.link_health.thumb == 0.0F, "I: a tactile frame that never came shows 0");
+  const float position = link_health(hand, diagnostics, "position");
+  check(position > 1.5F && position < 3.0F, "I: a hand frame shows its mean interval, about one 2 ms cycle");
+  check(link_health(hand, diagnostics, "thumb") == 0.0F, "I: a tactile frame that never came shows 0");
   check(diagnostics.alert == Alert::Warn, "I: missing tactile frames are a warning");
   run_with_watchdog("destroy() [I]", kWatchdog, [&] { manager.destroy(hand); });
   check(warnings.has("frames not arriving: thumb"), "I: the settle report names the missing frames");
@@ -483,7 +494,7 @@ void tactile_lost_while_running(SafetyPolicy policy, bool expect_fault)
     check(diagnostics.error_code == error_code::kReceiveLost, "K: with E403");
   } else {
     check(diagnostics.lifecycle == HandLifecycle::Running, "K: Safe keeps running");
-    check(diagnostics.link_health.thumb == -1.0F, "K: the lost tactile frame shows -1");
+    check(link_health(hand, diagnostics, "thumb") == -1.0F, "K: the lost tactile frame shows -1");
     check(diagnostics.alert == Alert::Warn, "K: and is a warning");
     run_with_watchdog("stop() [K]", kWatchdog, [&] { hand.stop(); });
   }

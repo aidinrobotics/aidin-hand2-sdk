@@ -50,10 +50,11 @@ void test_public_tactile()
   snapshot.tactile.values[24] = 7007;
   snapshot.tactile.values[125] = 9000;
 
-  const HandState state = to_public(snapshot);
+  HandState state;
+  to_public(snapshot, get_description(HandModel::Gen2), state);
 
-  check(state.tactile.fingers[1][7] == 7007, "public index taxel 7");
-  check(state.tactile.palm[40] == 9000, "public palm taxel 40");
+  check(state.tactile[TactileArea::Index][7] == 7007, "public index taxel 7");
+  check(state.tactile[TactileArea::Palm][40] == 9000, "public palm taxel 40");
 }
 
 }  // namespace

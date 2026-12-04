@@ -267,25 +267,21 @@ std::uint16_t HandComms::frames_lost(std::uint32_t loss_cycles) const noexcept
   return lost;
 }
 
-void HandComms::fill_link_health(LinkHealth& link, std::uint32_t loss_cycles, float cycle_ms) const noexcept
+void HandComms::fill_link_health(std::array<float, kFrameCapacity>& link, std::uint32_t loss_cycles,
+                                 float cycle_ms) const noexcept
 {
-  // canfd::StateFrame order
-  float* const fields[canfd::kStateFrameCount] = {
-      &link.position, &link.velocity, &link.current, &link.status_word,
-      &link.thumb, &link.index, &link.middle, &link.ring, &link.baby,
-      &link.palm1_upper, &link.palm1_lower, &link.palm2};
   const std::uint16_t lost = frames_lost(loss_cycles);
   for (std::size_t frame_index = 0; frame_index < canfd::kStateFrameCount; ++frame_index) {
     const auto bit = static_cast<std::uint16_t>(1U << frame_index);
     if (!(frames_seen_ & bit)) {
-      *fields[frame_index] = 0.0F;
+      link[frame_index] = 0.0F;
     } else if (lost & bit) {
-      *fields[frame_index] = -1.0F;
+      link[frame_index] = -1.0F;
     } else if (mean_interval_cycles_[frame_index] > 0.0F) {
-      *fields[frame_index] = mean_interval_cycles_[frame_index] * cycle_ms;
+      link[frame_index] = mean_interval_cycles_[frame_index] * cycle_ms;
     } else {
       // One arrival so far, so the gap since it is all there is to show
-      *fields[frame_index] = static_cast<float>(cycles_since_frame_[frame_index] + 1) * cycle_ms;
+      link[frame_index] = static_cast<float>(cycles_since_frame_[frame_index] + 1) * cycle_ms;
     }
   }
 }

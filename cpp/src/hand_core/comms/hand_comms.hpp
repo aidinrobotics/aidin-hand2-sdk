@@ -93,7 +93,7 @@ class HandComms {
 
   // Per frame, 0 never arrived, -1 lost as frames_lost() counts it, otherwise the mean arrival
   // interval in ms, cycle_ms being one read() call
-  void fill_link_health(LinkHealth& link, std::uint32_t loss_cycles, float cycle_ms) const noexcept;
+  void fill_link_health(std::array<float, kFrameCapacity>& link, std::uint32_t loss_cycles, float cycle_ms) const noexcept;
 
   // ConflictingCommand once another master's command arrived in this session, otherwise Decoded
   [[nodiscard]] canfd::DecodeResult last_receive_anomaly() const noexcept { return last_receive_anomaly_; }

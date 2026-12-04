@@ -320,13 +320,8 @@ std::string diagnostics_text(const DiagnosticsSnapshot& diagnostics, const std::
   }
 
   // canfd::StateFrame order, 0 never arrived and -1 lost
-  const LinkHealth& link = diagnostics.link_health;
-  const float interval_ms[canfd::kStateFrameCount] = {
-      link.position, link.velocity, link.current, link.status_word,
-      link.thumb, link.index, link.middle, link.ring, link.baby,
-      link.palm1_upper, link.palm1_lower, link.palm2};
   const auto cell = [&](std::size_t frame_index) {
-    const float value = interval_ms[frame_index];
+    const float value = diagnostics.link_health[frame_index];
     const std::string ms =
         value == 0.0F || value == -1.0F ? std::to_string(static_cast<int>(value)) : number(value, "%.1f");
     return padded(canfd::to_string(static_cast<canfd::StateFrame>(frame_index)), kBlockKeyWidth) +

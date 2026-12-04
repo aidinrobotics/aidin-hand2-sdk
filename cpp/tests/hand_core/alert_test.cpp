@@ -45,15 +45,18 @@ void check(bool ok, const char* what)
   }
 }
 
+// link_health is in canfd::StateFrame order, the hand frames before Thumb and the tactile frames from it
+std::size_t at(canfd::StateFrame frame) { return static_cast<std::size_t>(frame); }
+const std::size_t kFirstTactile = at(canfd::StateFrame::Thumb);
+
 // Connected and settled, every frame on its own period, no actuator problem
 DiagnosticsSnapshot healthy(HandLifecycle lifecycle = HandLifecycle::Connected)
 {
   DiagnosticsSnapshot d{};
   d.lifecycle = lifecycle;
-  LinkHealth& link = d.link_health;
-  link.position = link.velocity = link.current = link.status_word = 2.0f;
-  link.thumb = link.index = link.middle = link.ring = link.baby = 10.0f;
-  link.palm1_upper = link.palm1_lower = link.palm2 = 10.0f;
+  for (std::size_t frame = 0; frame < canfd::kStateFrameCount; ++frame) {
+    d.link_health[frame] = frame < kFirstTactile ? 2.0f : 10.0f;
+  }
   d.loop_health.period_ms = 2.0;
   for (ActuatorHealth& actuator : d.actuator_health) {
     actuator.enabled = lifecycle == HandLifecycle::Running;
@@ -78,7 +81,7 @@ void test_lifecycle()
   // Disconnected holds the values of the moment it closed and is still None
   DiagnosticsSnapshot d = healthy(HandLifecycle::Disconnected);
   d.actuator_health[3].issue = ActuatorIssue::NoResponse;
-  d.link_health.position = -1.0f;
+  d.link_health[at(canfd::StateFrame::Position)] = -1.0f;
   check(compute_alert(d, context()) == Alert::None, "Disconnected is None");
 }
 
@@ -131,15 +134,13 @@ void test_enabled_while_running()
 
 void test_hand_frames()
 {
-  float LinkHealth::*const hand_frames[] = {&LinkHealth::position, &LinkHealth::velocity,
-                                            &LinkHealth::current, &LinkHealth::status_word};
-  for (float LinkHealth::*frame : hand_frames) {
+  for (std::size_t frame = 0; frame < kFirstTactile; ++frame) {
     DiagnosticsSnapshot lost = healthy();
-    lost.link_health.*frame = -1.0f;
+    lost.link_health[frame] = -1.0f;
     check(compute_alert(lost, context()) == Alert::Error, "a lost hand frame is Error");
 
     DiagnosticsSnapshot never = healthy();
-    never.link_health.*frame = 0.0f;
+    never.link_health[frame] = 0.0f;
     check(compute_alert(never, context()) == Alert::Error, "a hand frame still missing after settling is Error");
     check(compute_alert(never, context(ConnectionMode::HandAndTactile, false)) == Alert::None,
           "a hand frame at 0 before settling is None");
@@ -150,17 +151,13 @@ void test_hand_frames()
 
 void test_tactile_frames()
 {
-  float LinkHealth::*const tactile_frames[] = {&LinkHealth::thumb,       &LinkHealth::index,
-                                               &LinkHealth::middle,      &LinkHealth::ring,
-                                               &LinkHealth::baby,        &LinkHealth::palm1_upper,
-                                               &LinkHealth::palm1_lower, &LinkHealth::palm2};
-  for (float LinkHealth::*frame : tactile_frames) {
+  for (std::size_t frame = kFirstTactile; frame < canfd::kStateFrameCount; ++frame) {
     DiagnosticsSnapshot lost = healthy();
-    lost.link_health.*frame = -1.0f;
+    lost.link_health[frame] = -1.0f;
     check(compute_alert(lost, context()) == Alert::Warn, "a lost tactile frame is Warn");
 
     DiagnosticsSnapshot never = healthy();
-    never.link_health.*frame = 0.0f;
+    never.link_health[frame] = 0.0f;
     check(compute_alert(never, context()) == Alert::Warn, "a tactile frame still missing after settling is Warn");
     check(compute_alert(never, context(ConnectionMode::HandAndTactile, false)) == Alert::None,
           "a tactile frame at 0 before settling is None");
@@ -191,10 +188,10 @@ void test_error_wins()
 {
   DiagnosticsSnapshot d = healthy(HandLifecycle::Running);
   d.loop_health.period_ms = 5.0;
-  d.link_health.thumb = -1.0f;
+  d.link_health[at(canfd::StateFrame::Thumb)] = -1.0f;
   d.actuator_health[4].actuator_error_code = ActuatorErrorCode::OverTemperatureError;
   check(compute_alert(d, context()) == Alert::Warn, "several Warn conditions are Warn");
-  d.link_health.status_word = -1.0f;
+  d.link_health[at(canfd::StateFrame::StatusWord)] = -1.0f;
   check(compute_alert(d, context()) == Alert::Error, "Error wins over Warn");
 }
 

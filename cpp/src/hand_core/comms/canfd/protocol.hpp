@@ -111,11 +111,14 @@ enum class StateFrame : std::uint8_t {
 
 constexpr std::size_t kStateFrameCount = 12;
 
+// The diagnostics snapshot keeps one link health value per frame
+static_assert(kStateFrameCount == kFrameCapacity);
+
 // Frame masks, bit i is StateFrame i
 constexpr std::uint16_t kHandFrameMask    = 0x000F;
 constexpr std::uint16_t kTactileFrameMask = 0x0FF0;
 
-// StateFrame name, the same as its LinkHealth field
+// StateFrame name, the same as its HandDescription::frame_names entry
 [[nodiscard]] constexpr const char* to_string(StateFrame frame) noexcept
 {
   switch (frame) {
