@@ -20,6 +20,7 @@ constexpr ActuatorConstants kActuator{
 
 }  // namespace
 
-const ModelComposition kGen2BComposition{kinematics::gen2b::kSolver, kHardStiffness, kActuator};
+const ModelComposition kGen2BComposition{kinematics::gen2b::kSolver, kHardStiffness, kActuator,
+                                         get_description(HandModel::Gen2B)};
 
 }  // namespace aidin_hand2

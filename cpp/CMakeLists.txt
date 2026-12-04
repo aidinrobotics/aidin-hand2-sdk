@@ -78,6 +78,7 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/kinematics/hand_kinematics_public.cpp
   src/hand_core/kinematics/joint_clamp.cpp
   src/hand_core/model/model_composition.cpp
+  src/hand_core/model/description_table.cpp
   src/hand_core/model/gen2.cpp
   src/hand_core/model/gen2b.cpp
   src/logging/logging.cpp
@@ -170,6 +171,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     state_machine/homing_sequence
     state_machine/homing_sequence_extra
     types/error
+    types/hand_description
     types/hand_snapshot
     types/realtime_buffer
     types/realtime_event_ring
@@ -244,6 +246,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/kinematics/hand_kinematics_public.cpp
     src/hand_core/kinematics/joint_clamp.cpp
     src/hand_core/model/model_composition.cpp
+    src/hand_core/model/description_table.cpp
     src/hand_core/model/gen2.cpp
     src/hand_core/model/gen2b.cpp
     src/logging/logging.cpp

@@ -24,8 +24,8 @@ void invoke(const std::weak_ptr<HandCore>& core, HandSide side, Action&& action)
 
 // ------------------------------- Construction -------------------------------
 
-Hand::Hand(std::weak_ptr<HandCore> core, HandSide side)
-: core_(std::move(core)), side_(side)
+Hand::Hand(std::weak_ptr<HandCore> core, HandSide side, const HandDescription* description)
+: core_(std::move(core)), side_(side), description_(description)
 {
 }
 
@@ -180,6 +180,11 @@ Diagnostics Hand::get_diagnostics() const
 HandInfo Hand::get_hand_info() const
 {
   return guard_boundary(side_, "read hand info", [&] { return lock_core(core_, side_)->hand_info(); });
+}
+
+const HandDescription& Hand::get_description() const
+{
+  return *description_;
 }
 
 CommandMode Hand::get_command_mode() const

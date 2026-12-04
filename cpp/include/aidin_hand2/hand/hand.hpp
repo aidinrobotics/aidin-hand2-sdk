@@ -111,13 +111,19 @@ class AIDIN_HAND2_EXPORT Hand {
   // What the hand reported about itself on connect()
   [[nodiscard]] HandInfo get_hand_info() const;
 
+  // The layout of this hand's model, also after destroy()
+  [[nodiscard]] const HandDescription& get_description() const;
+
  private:
-  Hand(std::weak_ptr<HandCore> core, HandSide side);
+  Hand(std::weak_ptr<HandCore> core, HandSide side, const HandDescription* description);
 
   std::weak_ptr<HandCore> core_;
 
   // For the "[left] " of a failure, which may come after the core is gone
   HandSide side_;
+
+  // From get_description(HandModel), which lives as long as the program
+  const HandDescription* description_;
 
   friend class HandManager;
 };

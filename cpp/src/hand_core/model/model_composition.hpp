@@ -18,6 +18,9 @@ struct ModelComposition {
   std::array<double, kActiveJointCount> hard_stiffness;
 
   ActuatorConstants actuator;
+
+  // The public layout, from get_description()
+  const HandDescription& description;
 };
 
 // The composition of a hand model

@@ -31,7 +31,7 @@ Hand HandManager::create(const HandConfig& config)
     // interface_name, hand_side and hand_model are already checked by the HandConfig constructor
     auto core = std::make_shared<HandCore>(config);
     cores_.push_back(core);
-    return Hand(core, config.hand_side);
+    return Hand(core, config.hand_side, &get_description(config.hand_model));
   });
 }
 

@@ -8,6 +8,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include <aidin_hand2/export.hpp>
 
 namespace aidin_hand2
 {
@@ -42,6 +45,9 @@ enum class HandSide {
   Right = 1,
 };
 
+// ---------------------------------- Finger ----------------------------------
+
+// A finger by its kind, fixed values
 enum class Finger {
   Thumb  = 0,
   Index  = 1,
@@ -49,6 +55,45 @@ enum class Finger {
   Ring   = 3,
   Baby   = 4,
 };
+
+// Finger name for logs and printouts
+[[nodiscard]] constexpr const char* to_string(Finger finger) noexcept
+{
+  switch (finger) {
+    case Finger::Thumb: return "Thumb";
+    case Finger::Index: return "Index";
+    case Finger::Middle: return "Middle";
+    case Finger::Ring: return "Ring";
+    case Finger::Baby: return "Baby";
+  }
+  return "Unknown";
+}
+
+// ------------------------------- Tactile area -------------------------------
+
+// A tactile area by its kind, fixed values, the first five match Finger
+enum class TactileArea {
+  Thumb  = 0,
+  Index  = 1,
+  Middle = 2,
+  Ring   = 3,
+  Baby   = 4,
+  Palm   = 5,
+};
+
+// TactileArea name for logs and printouts
+[[nodiscard]] constexpr const char* to_string(TactileArea area) noexcept
+{
+  switch (area) {
+    case TactileArea::Thumb: return "Thumb";
+    case TactileArea::Index: return "Index";
+    case TactileArea::Middle: return "Middle";
+    case TactileArea::Ring: return "Ring";
+    case TactileArea::Baby: return "Baby";
+    case TactileArea::Palm: return "Palm";
+  }
+  return "Unknown";
+}
 
 // -------------------------------- Hand model --------------------------------
 
@@ -84,6 +129,57 @@ enum class HandModel {
   if (matches("gen2b")) return HandModel::Gen2B;
   return std::nullopt;
 }
+
+// ----------------------------- Hand description -----------------------------
+
+// One hand model's layout: what each public array holds, in which order and how many
+struct HandDescription {
+  HandModel model{};
+
+  std::size_t actuator_count{};
+  std::size_t joint_count{};
+  std::size_t active_joint_count{};
+  std::size_t finger_count{};
+  std::size_t taxel_count{};
+  std::size_t task_count{};
+  std::size_t oriented_task_count{};
+
+  std::vector<std::string> actuator_names{};
+  std::vector<std::string> joint_names{};
+
+  // CAN frame names, the order of the link health in Diagnostics
+  std::vector<std::string> frame_names{};
+
+  // The fingers the model has, in order
+  std::vector<Finger> fingers{};
+
+  // The finger of each actuator and of each joint
+  std::vector<Finger> actuator_finger{};
+  std::vector<Finger> joint_finger{};
+
+  // The joint index of each active joint, in the order of joint commands
+  std::vector<std::size_t> active_joints{};
+
+  // Joints that follow another joint
+  std::vector<std::size_t> passive_joints{};
+
+  // The tactile areas the model has in buffer order, and the taxels in each
+  std::vector<TactileArea> tactile_areas{};
+  std::vector<std::size_t> tactile_area_sizes{};
+
+  // Encoder count per motor turn, and the current at effort 1000
+  double count_per_revolution{};
+  double rated_current_A{};
+
+  // Per joint
+  std::vector<double> joint_lower_rad{};
+  std::vector<double> joint_upper_rad{};
+
+  double control_period_ms{};
+};
+
+// The same object for the life of the program, throws E103 for a value outside HandModel
+[[nodiscard]] AIDIN_HAND2_EXPORT const HandDescription& get_description(HandModel model);
 
 // --------------------------------- Hand info --------------------------------
 
