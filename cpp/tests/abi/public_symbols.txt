@@ -7,6 +7,7 @@ typeinfo name for aidin_hand2::Exception
 vtable for aidin_hand2::Exception
 aidin_hand2::JointPositionCommand::clamp(aidin_hand2::HandDescription const&)
 aidin_hand2::JointImpedanceCommand::clamp(aidin_hand2::HandDescription const&)
+aidin_hand2::JointImpedanceConfig::JointImpedanceConfig(aidin_hand2::HandDescription const&)
 aidin_hand2::get_description(
 aidin_hand2::set_log_level(
 aidin_hand2::set_log_to_console(

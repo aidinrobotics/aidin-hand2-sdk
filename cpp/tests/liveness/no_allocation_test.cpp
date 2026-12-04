@@ -80,7 +80,7 @@ bool read_until(HandCore& core, HandState& state, CommandMode mode)
 
 void test_no_allocation(HandCore& core)
 {
-  const HandDescription& description =core.description();
+  const HandDescription& description = core.description();
   HandState state(description);
   Diagnostics diagnostics(description);
   const JointPositionCommand joint(description);
@@ -92,6 +92,10 @@ void test_no_allocation(HandCore& core)
   core.state(state);
   core.diagnostics(diagnostics);
   check(accepted, "the commands are accepted");
+
+  // A default HandState is sized by its first read, with room for the longest target
+  HandState fresh;
+  core.state(fresh);
 
   // The counter itself sees an allocation on this thread
   t_allocations = 0;
@@ -114,11 +118,13 @@ void test_no_allocation(HandCore& core)
       ++seen_joint;
       lengths = lengths && state.commanded.target.size() == description.active_joint_count;
     }
+    core.state(fresh);
     accepted = core.set_command(actuator).ok() && accepted;
     if (read_until(core, state, CommandMode::ActuatorPosition)) {
       ++seen_actuator;
       lengths = lengths && state.commanded.target.size() == description.actuator_count;
     }
+    core.state(fresh);
     accepted = core.set_command(Idle{}).ok() && accepted;
     if (read_until(core, state, CommandMode::Idle)) {
       ++seen_idle;
@@ -138,7 +144,7 @@ void test_no_allocation(HandCore& core)
 
 void test_length_errors(HandCore& core)
 {
-  const HandDescription& description =core.description();
+  const HandDescription& description = core.description();
   JointPositionCommand kept(description);
   kept.target.assign(description.active_joint_count, 0.1);
   check(core.set_command(kept).ok(), "a right length is accepted");

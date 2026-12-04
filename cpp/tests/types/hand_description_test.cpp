@@ -1,6 +1,7 @@
 // HandDescription: the counts, names, finger membership, tactile areas and limits of each hand model
 // Gen2 and Gen2B differ only in the model, since their kinematics differ and their layout does not
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -10,9 +11,18 @@
 #include <aidin_hand2/aidin_hand2.hpp>
 
 #include "hand_core/comms/canfd/protocol.hpp"
+#include "hand_core/hand_core.hpp"
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/model/model_composition.hpp"
 #include "types/hand_snapshot.hpp"
+
+namespace aidin_hand2::test
+{
+// Reads the control loop period, a friend in hand_core.hpp
+struct HandCoreTestPeer {
+  static long period_nanoseconds() { return HandCore::kPeriodNanoseconds; }
+};
+}  // namespace aidin_hand2::test
 
 namespace
 {
@@ -126,9 +136,16 @@ void check_consistency(const HandDescription& description, const std::string& mo
   check(description.fingers.size() == description.finger_count, model + " fingers follows finger_count");
 
   std::vector<int> seen(description.joint_count, 0);
-  for (std::size_t j : description.active_joints) ++seen[j];
-  for (std::size_t j : description.passive_joints) ++seen[j];
   bool split = true;
+  for (const std::vector<std::size_t>* joints : {&description.active_joints, &description.passive_joints}) {
+    for (std::size_t j : *joints) {
+      if (j < seen.size()) {
+        ++seen[j];
+      } else {
+        split = false;
+      }
+    }
+  }
   for (int count : seen) split = split && count == 1;
   check(split, model + " active and passive joints split every joint once");
 
@@ -136,16 +153,28 @@ void check_consistency(const HandDescription& description, const std::string& mo
   for (std::size_t size : description.tactile_area_sizes) taxels += size;
   check(description.tactile_area_sizes.size() == description.tactile_areas.size() && taxels == description.taxel_count,
         model + " tactile areas cover taxel_count");
+
+  // TactileState holds one slot per TactileArea value, so an area past them would read empty
+  const TactileState tactile(description);
+  bool areas = description.tactile_area_sizes.size() == description.tactile_areas.size();
+  for (std::size_t i = 0; areas && i < description.tactile_areas.size(); ++i) {
+    const TactileArea area = description.tactile_areas[i];
+    areas = tactile[area].size() == description.tactile_area_sizes[i] &&
+            std::count(description.tactile_areas.begin(), description.tactile_areas.end(), area) == 1;
+  }
+  check(areas, model + " each tactile area is listed once and reads its own size");
 }
 
 // The table is written apart from the internal constants, so the two are compared here
 void check_against_internal(const HandDescription& description, const std::string& model)
 {
   const ModelComposition& composition = composition_of(description.model);
-  check(&composition.description == &description, model + " composition holds the description");
+  check(&composition.description() == &description, model + " composition gives the description");
   check(description.count_per_revolution == composition.actuator.count_per_revolution,
         model + " count_per_revolution as inside");
   check(description.rated_current_A == composition.actuator.rated_current_A, model + " rated_current_A as inside");
+  check(description.control_period_ms * 1e6 == static_cast<double>(test::HandCoreTestPeer::period_nanoseconds()),
+        model + " control_period_ms is the loop period");
   bool frames = description.frame_names.size() == canfd::kStateFrameCount;
   for (std::size_t i = 0; frames && i < canfd::kStateFrameCount; ++i) {
     frames = description.frame_names[i] == canfd::to_string(static_cast<canfd::StateFrame>(i));
@@ -155,7 +184,7 @@ void check_against_internal(const HandDescription& description, const std::strin
 
 void test_model(HandModel model, const std::string& name)
 {
-  const HandDescription& description =get_description(model);
+  const HandDescription& description = get_description(model);
   check(description.model == model, name + " model");
   check(&description == &get_description(model), name + " one object per model");
   check_counts(description, name);
@@ -172,9 +201,9 @@ void test_within_capacity()
 {
   int models = 0;
   for (int value = 0;; ++value) {
-    const HandDescription* description =nullptr;
+    const HandDescription* description = nullptr;
     try {
-      description =&get_description(static_cast<HandModel>(value));
+      description = &get_description(static_cast<HandModel>(value));
     } catch (const Exception&) {
       break;
     }

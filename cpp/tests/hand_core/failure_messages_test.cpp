@@ -292,6 +292,7 @@ void test_invalid_model_keeps_nothing()
 
   HandManager manager;
   int refused = 0;
+  std::string message;
   for (int attempt = 0; attempt < 17; ++attempt) {
     HandConfig config = config_without_auto_home();
     config.hand_model = static_cast<HandModel>(7);
@@ -299,8 +300,11 @@ void test_invalid_model_keeps_nothing()
       (void)manager.create(config);
     } catch (const Exception& error) {
       if (error.code() == error_code::kHandModelInvalid) ++refused;
+      message = error.what();
     }
   }
+  check(message == "[left] [E103] cannot create hand: hand_model must be HandModel::Gen2 or HandModel::Gen2B",
+        "create() names itself and the side for an invalid hand_model");
   Hand hand = manager.create(config_without_auto_home());
   manager.destroy(hand);
   set_log_callback(nullptr);

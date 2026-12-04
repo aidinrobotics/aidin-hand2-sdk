@@ -11,7 +11,7 @@ The first argument, `hand_model`, is the value you put into [`HandConfig`](types
   argument already has the result length, the call allocates no memory
 - Input of another length: throws E109 and leaves the last argument unchanged. The message names the argument and
   both lengths, as in `cannot compute kinematics: encoder has 15 values, expected 16`
-- `hand_model` outside `HandModel`: E103 `cannot get description: hand_model must be HandModel::Gen2 or HandModel::Gen2B`
+- `hand_model` outside `HandModel`: E103 `cannot compute kinematics: hand_model must be HandModel::Gen2 or HandModel::Gen2B`
 
 | Symbol | Description |
 |---|---|

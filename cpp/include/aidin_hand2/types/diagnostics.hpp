@@ -158,7 +158,7 @@ struct ActuatorHealth {
 struct LoopHealth {
   std::uint64_t cycles{};
 
-  // Cycles that overran the 2 ms period
+  // Cycles that overran the control period, HandDescription::control_period_ms
   std::uint64_t deadline_misses{};
 
   // Mean cycle-to-cycle gap over the last second, and the last cycle's processing time

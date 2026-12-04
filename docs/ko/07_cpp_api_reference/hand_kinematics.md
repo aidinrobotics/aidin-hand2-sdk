@@ -11,7 +11,7 @@
   할당하지 않음
 - 입력 길이가 다름: E109를 던지고 마지막 인자는 바꾸지 않음. 메시지는
   `cannot compute kinematics: encoder has 15 values, expected 16`처럼 인자 이름과 두 길이를 담음
-- `hand_model` 인자가 `HandModel` 범위 밖: E103 `cannot get description: hand_model must be HandModel::Gen2 or HandModel::Gen2B`
+- `hand_model` 인자가 `HandModel` 범위 밖: E103 `cannot compute kinematics: hand_model must be HandModel::Gen2 or HandModel::Gen2B`
 
 | 심볼 | 설명 |
 |---|---|

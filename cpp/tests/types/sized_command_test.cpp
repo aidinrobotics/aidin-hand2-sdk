@@ -119,6 +119,35 @@ void test_kinematics()
                       "cannot compute kinematics: task has 18 values, expected 15");
   expect_length_error([] { (void)ik_oriented_task_to_joint(HandModel::Gen2, std::vector<double>(15, 0.0)); },
                       "cannot compute kinematics: oriented_task has 15 values, expected 18");
+
+  // A refused call leaves the caller's output as it was
+  std::vector<double> kept(3, 7.0);
+  expect_length_error([&] { fk_actuator_to_joint(HandModel::Gen2, std::vector<int>(15, 0), kept); },
+                      "cannot compute kinematics: encoder has 15 values, expected 16");
+  check(kept == std::vector<double>(3, 7.0), "a refused call leaves the output unchanged");
+
+  try {
+    (void)fk_actuator_to_joint(static_cast<HandModel>(7), encoder);
+    check(false, "an invalid model throws");
+  } catch (const Exception& error) {
+    check(error.code() == 103 &&
+              std::string(error.what()) ==
+                  "[E103] cannot compute kinematics: hand_model must be HandModel::Gen2 or HandModel::Gen2B",
+          std::string("an invalid model names the kinematics call, got ") + error.what());
+  }
+}
+
+// Hand refuses a wrong length with E109 before it looks at the lifecycle, so an unconnected hand does too
+void test_length_through_hand()
+{
+  HandManager manager;
+  Hand hand = manager.create(HandConfig{"ah2_no_such_iface", HandSide::Left, HandModel::Gen2});
+  JointPositionCommand command(hand.get_description());
+  command.target.assign(21, 0.0);
+  expect_length_error([&] { hand.set_command(command); }, "cannot set command: target has 21 values, expected 16");
+  expect_length_error([&] { hand.set_max_effort(std::vector<double>(15, 500.0)); },
+                      "cannot set max effort: limit has 15 values, expected 16");
+  manager.destroy(hand);
 }
 
 }  // namespace
@@ -129,6 +158,7 @@ int main()
   test_clamp();
   test_impedance_defaults();
   test_kinematics();
+  test_length_through_hand();
   if (g_failures == 0) {
     std::printf("sized_command_test: PASS\n");
   }

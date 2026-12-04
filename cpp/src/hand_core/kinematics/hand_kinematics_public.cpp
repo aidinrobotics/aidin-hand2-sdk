@@ -9,6 +9,7 @@
 #include <aidin_hand2/types/error_codes.hpp>
 
 #include "hand_core/kinematics/kinematics.hpp"
+#include "hand_core/model/description_table.hpp"
 #include "hand_core/model/model_composition.hpp"
 
 // Each call takes the hand model, checks the input length against its description and runs its
@@ -19,6 +20,13 @@ namespace aidin_hand2
 
 namespace
 {
+
+// The description of hand_model, throws E103 for a value outside HandModel
+const HandDescription& description_of(HandModel hand_model)
+{
+  if (const HandDescription* description = find_description(hand_model)) return *description;
+  throw Exception(error_code::kHandModelInvalid, std::string("cannot compute kinematics: ") + kHandModelChoices);
+}
 
 // input as a fixed-size array, after checking it holds expected values
 template <class T, std::size_t N>
@@ -47,7 +55,7 @@ void output(const std::array<T, N>& fixed, std::size_t count, std::vector<T>& ou
 
 void fk_actuator_to_joint(HandModel hand_model, const std::vector<int>& encoder, std::vector<double>& joint)
 {
-  const HandDescription& description = get_description(hand_model);
+  const HandDescription& description = description_of(hand_model);
   const auto input = fixed_input<int, kinematics::ACTUATOR_NUM>(encoder, description.actuator_count, "encoder");
   std::array<double, kinematics::JOINT_NUM> joint_fixed{};
   std::array<double, kinematics::TASK_NUM> task_fixed{};
@@ -64,7 +72,7 @@ std::vector<double> fk_actuator_to_joint(HandModel hand_model, const std::vector
 
 void fk_actuator_to_task(HandModel hand_model, const std::vector<int>& encoder, std::vector<double>& task)
 {
-  const HandDescription& description = get_description(hand_model);
+  const HandDescription& description = description_of(hand_model);
   const auto input = fixed_input<int, kinematics::ACTUATOR_NUM>(encoder, description.actuator_count, "encoder");
   std::array<double, kinematics::JOINT_NUM> joint_fixed{};
   std::array<double, kinematics::TASK_NUM> task_fixed{};
@@ -83,7 +91,7 @@ std::vector<double> fk_actuator_to_task(HandModel hand_model, const std::vector<
 
 void ik_joint_to_actuator(HandModel hand_model, const std::vector<double>& active_joint, std::vector<int>& encoder)
 {
-  const HandDescription& description = get_description(hand_model);
+  const HandDescription& description = description_of(hand_model);
   const auto input = fixed_input<double, kinematics::ACTIVE_JOINT_NUM>(active_joint, description.active_joint_count,
                                                                        "active_joint");
   std::array<int, kinematics::ACTUATOR_NUM> encoder_fixed{};
@@ -100,7 +108,7 @@ std::vector<int> ik_joint_to_actuator(HandModel hand_model, const std::vector<do
 
 void ik_task_to_joint(HandModel hand_model, const std::vector<double>& task, std::vector<double>& active_joint)
 {
-  const HandDescription& description = get_description(hand_model);
+  const HandDescription& description = description_of(hand_model);
   const auto input = fixed_input<double, kinematics::TASK_NUM>(task, description.task_count, "task");
   std::array<double, kinematics::ACTIVE_JOINT_NUM> active_fixed{};
   composition_of(hand_model).solver.ik_task_to_joint(input, active_fixed);
@@ -117,7 +125,7 @@ std::vector<double> ik_task_to_joint(HandModel hand_model, const std::vector<dou
 void ik_oriented_task_to_joint(HandModel hand_model, const std::vector<double>& oriented_task,
                                std::vector<double>& active_joint)
 {
-  const HandDescription& description = get_description(hand_model);
+  const HandDescription& description = description_of(hand_model);
   const auto input = fixed_input<double, kinematics::ORIENTED_TASK_NUM>(oriented_task,
                                                                         description.oriented_task_count,
                                                                         "oriented_task");

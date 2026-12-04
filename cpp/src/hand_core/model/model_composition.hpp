@@ -20,8 +20,11 @@ struct ModelComposition {
 
   ActuatorConstants actuator;
 
-  // The public layout, from get_description()
-  const HandDescription& description;
+  // The stiffness JointImpedanceConfig(description) puts on every active joint, 0..1 of hard_stiffness
+  double default_stiffness;
+
+  // The public layout, a function so that a composition is a compile-time constant
+  const HandDescription& (*description)();
 };
 
 // The composition of a hand model

@@ -7,6 +7,8 @@
 #include <aidin_hand2/types/error.hpp>
 #include <aidin_hand2/types/error_codes.hpp>
 
+#include "hand_core/model/description_table.hpp"
+
 namespace aidin_hand2
 {
 
@@ -77,16 +79,21 @@ HandDescription five_finger_layout(HandModel model)
 
 }  // namespace
 
-const HandDescription& get_description(HandModel model)
+const HandDescription* find_description(HandModel model) noexcept
 {
   static const HandDescription gen2  = five_finger_layout(HandModel::Gen2);
   static const HandDescription gen2b = five_finger_layout(HandModel::Gen2B);
   switch (model) {
-    case HandModel::Gen2: return gen2;
-    case HandModel::Gen2B: return gen2b;
+    case HandModel::Gen2: return &gen2;
+    case HandModel::Gen2B: return &gen2b;
   }
-  throw Exception(error_code::kHandModelInvalid,
-                  "cannot get description: hand_model must be HandModel::Gen2 or HandModel::Gen2B");
+  return nullptr;
+}
+
+const HandDescription& get_description(HandModel model)
+{
+  if (const HandDescription* description = find_description(model)) return *description;
+  throw Exception(error_code::kHandModelInvalid, std::string("cannot get description: ") + kHandModelChoices);
 }
 
 }  // namespace aidin_hand2

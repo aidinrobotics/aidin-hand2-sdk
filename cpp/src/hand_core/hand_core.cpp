@@ -104,7 +104,7 @@ HandCore::HandCore(const HandConfig& config)
 }
 
 HandCore::HandCore(const HandConfig& config, const ModelComposition& composition)
-: comms_(config, composition.description.actuator_count),
+: comms_(config, composition.description().actuator_count),
   rt_cpu_affinity_(config.rt_cpu_affinity),
   auto_home_(config.auto_home),
   workspace_clamp_(workspace_clamp_enabled(config.hand_side)),
@@ -116,7 +116,7 @@ HandCore::HandCore(const HandConfig& config, const ModelComposition& composition
   hand_model_(config.hand_model),
   solver_(composition.solver),
   actuator_(composition.actuator),
-  description_(composition.description),
+  description_(composition.description()),
   joint_position_controller_(kPeriodNanoseconds, composition.solver),
   joint_impedance_controller_(kPeriodNanoseconds, composition.solver, composition.hard_stiffness,
                               composition.actuator)

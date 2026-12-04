@@ -86,7 +86,8 @@ struct JointState {
   std::vector<double> effort_Nm{};
 };
 
-// A read-only view of one tactile area inside a TactileState, valid as long as that TactileState
+// A read-only view of one tactile area inside a TactileState
+// Valid until that TactileState is destroyed, assigned, moved or resized by Hand::get_state(out)
 class Taxels
 {
  public:
@@ -164,8 +165,8 @@ class TactileState
     std::size_t count{};
   };
 
-  // One per TactileArea value, count 0 for an area the hand does not have
-  using Areas = std::array<Area, 6>;
+  // One per TactileArea value up to Palm, the last, count 0 for an area the hand does not have
+  using Areas = std::array<Area, static_cast<std::size_t>(TactileArea::Palm) + 1>;
 
   // Each listed area starts where the one before it ends, cut short at taxel_count
   static Areas areas_of(const HandDescription& description)

@@ -128,10 +128,12 @@ A call that throws a code in this range changes nothing. Fix the value and call 
 
 ```text
 [E103] cannot create HandConfig: hand_model must be HandModel::Gen2 or HandModel::Gen2B
+[E103] cannot create hand: hand_model must be HandModel::Gen2 or HandModel::Gen2B
 [E103] cannot get description: hand_model must be HandModel::Gen2 or HandModel::Gen2B
+[E103] cannot compute kinematics: hand_model must be HandModel::Gen2 or HandModel::Gen2B
 ```
 
-- Cause: the `hand_model` value is outside the enum. The `HandConfig` constructor throws the first line. [`get_description()`](07_cpp_api_reference/types_description.md#get_description) and the [kinematics functions](07_cpp_api_reference/hand_kinematics.md) throw the second line, and so does [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) for a `HandConfig` whose `hand_model` field was changed after the constructor
+- Cause: the `hand_model` value is outside the enum. The lines come, in order, from the `HandConfig` constructor, [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) given a `HandConfig` whose `hand_model` field was changed after the constructor, [`get_description()`](07_cpp_api_reference/types_description.md#get_description) and the [kinematics functions](07_cpp_api_reference/hand_kinematics.md)
 - Fix: convert a string with [`parse_hand_model()`](07_cpp_api_reference/types_description.md#parse_hand_model)
 
 ```text

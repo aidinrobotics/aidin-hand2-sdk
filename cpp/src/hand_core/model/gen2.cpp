@@ -18,9 +18,10 @@ constexpr ActuatorConstants kActuator{
     3.3e-9,   // kg m^2
 };
 
+const HandDescription& description() { return get_description(HandModel::Gen2); }
+
 }  // namespace
 
-const ModelComposition kGen2Composition{kinematics::gen2::kSolver, kHardStiffness, kActuator,
-                                        get_description(HandModel::Gen2)};
+constexpr ModelComposition kGen2Composition{kinematics::gen2::kSolver, kHardStiffness, kActuator, 0.8, &description};
 
 }  // namespace aidin_hand2

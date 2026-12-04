@@ -125,10 +125,12 @@ E3xx·E401·E403·E404는 원인을 해결한 뒤 다시 연결하면 나아질 
 
 ```text
 [E103] cannot create HandConfig: hand_model must be HandModel::Gen2 or HandModel::Gen2B
+[E103] cannot create hand: hand_model must be HandModel::Gen2 or HandModel::Gen2B
 [E103] cannot get description: hand_model must be HandModel::Gen2 or HandModel::Gen2B
+[E103] cannot compute kinematics: hand_model must be HandModel::Gen2 or HandModel::Gen2B
 ```
 
-- 원인: `hand_model` 값이 enum 범위 밖. 첫 줄은 `HandConfig` 생성자가 던집니다. 둘째 줄은 [`get_description()`](07_cpp_api_reference/types_description.md#get_description)과 [kinematics 함수](07_cpp_api_reference/hand_kinematics.md)가 던지고, 생성자 뒤에 `hand_model` 필드를 바꾼 `HandConfig`를 [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate)에 넘겨도 던집니다
+- 원인: `hand_model` 값이 enum 범위 밖. 던지는 곳은 줄 순서대로 `HandConfig` 생성자, 생성자 뒤에 `hand_model` 필드를 바꾼 `HandConfig`를 받은 [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate), [`get_description()`](07_cpp_api_reference/types_description.md#get_description), [kinematics 함수](07_cpp_api_reference/hand_kinematics.md)입니다
 - 조치: 문자열에서 바꿀 때는 [`parse_hand_model()`](07_cpp_api_reference/types_description.md#parse_hand_model)을 씁니다
 
 ```text

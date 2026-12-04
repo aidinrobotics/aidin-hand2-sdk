@@ -75,7 +75,8 @@ const HandDescription& test_layout()
 std::unique_ptr<HandCore> make_core()
 {
   static const ModelComposition composition{kGen2Composition.solver, kGen2Composition.hard_stiffness,
-                                            kGen2Composition.actuator, test_layout()};
+                                            kGen2Composition.actuator, kGen2Composition.default_stiffness,
+                                            &test_layout};
   return HandCoreTestPeer::make(HandConfig{"ah2_no_such_iface", HandSide::Right, HandModel::Gen2}, composition);
 }
 

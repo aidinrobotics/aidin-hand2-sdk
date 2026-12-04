@@ -1,7 +1,14 @@
 #include "hand_core/model/model_composition.hpp"
 
+#include <aidin_hand2/types/config.hpp>
+
 namespace aidin_hand2
 {
+
+JointImpedanceConfig::JointImpedanceConfig(const HandDescription& description)
+: stiffness(description.active_joint_count, composition_of(description.model).default_stiffness)
+{
+}
 
 // No default, so a HandModel without a composition is a -Wswitch warning here
 const ModelComposition& composition_of(HandModel model)

@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <array>
 #include <string>
 #include <utility>
 #include <vector>
@@ -125,8 +124,8 @@ struct JointImpedanceConfig {
   // Sized by the hand: JointImpedanceConfig config(hand.get_description()), or get_joint_impedance_config()
   JointImpedanceConfig() = delete;
 
-  // The model default, 0.8 on every active joint
-  explicit JointImpedanceConfig(const HandDescription& description) : stiffness(description.active_joint_count, 0.8) {}
+  // The model default, the same stiffness on every active joint
+  AIDIN_HAND2_EXPORT explicit JointImpedanceConfig(const HandDescription& description);
 
   // Per active joint, in the order of JointImpedanceCommand::target
   // 0..1, 1 = the joint's hard stiffness
