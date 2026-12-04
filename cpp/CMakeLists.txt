@@ -162,6 +162,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     hand_core/fault_robustness
     hand_core/homing_request
     hand_core/tactile_bias
+    hand_core/test_layout
     kinematics/joint_clamp
     kinematics/joint_vel_eff
     kinematics/kinematics_public
