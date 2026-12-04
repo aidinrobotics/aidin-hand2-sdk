@@ -283,6 +283,36 @@ void test_log_lines()
   check(side_logged, "create() logs the side of its config");
 }
 
+// A hand_model changed after the HandConfig constructor makes create() throw E103 and keep nothing,
+// so the 16 exit slots of the process stay free for the hands that follow
+void test_invalid_model_keeps_nothing()
+{
+  std::vector<LogRecord> logged;
+  set_log_callback([&logged](const LogRecord& record) { logged.push_back(record); });
+
+  HandManager manager;
+  int refused = 0;
+  for (int attempt = 0; attempt < 17; ++attempt) {
+    HandConfig config = config_without_auto_home();
+    config.hand_model = static_cast<HandModel>(7);
+    try {
+      (void)manager.create(config);
+    } catch (const Exception& error) {
+      if (error.code() == error_code::kHandModelInvalid) ++refused;
+    }
+  }
+  Hand hand = manager.create(config_without_auto_home());
+  manager.destroy(hand);
+  set_log_callback(nullptr);
+
+  bool slot_missing = false;
+  for (const LogRecord& record : logged) {
+    if (record.message.find("too many hands") != std::string::npos) slot_missing = true;
+  }
+  check(refused == 17, "an invalid hand_model is refused with E103 every time");
+  check(!slot_missing, "a refused create() keeps no exit slot");
+}
+
 }  // namespace
 
 int main()
@@ -296,6 +326,7 @@ int main()
   test_unexpected_failure();
   test_destroy_in_progress();
   test_log_lines();
+  test_invalid_model_keeps_nothing();
 
   if (g_failures == 0) std::printf("failure_messages: all checks passed\n");
   return g_failures == 0 ? 0 : 1;

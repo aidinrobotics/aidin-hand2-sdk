@@ -28,10 +28,12 @@ HandManager& HandManager::operator=(HandManager&& other) noexcept = default;
 Hand HandManager::create(const HandConfig& config)
 {
   return guard_boundary(config.hand_side, "create hand", [&] {
-    // interface_name, hand_side and hand_model are already checked by the HandConfig constructor
+    // interface_name, hand_side and hand_model are checked by the HandConfig constructor
+    // A hand_model changed since then throws E103 here, before a core is made and kept
+    const HandDescription& description = get_description(config.hand_model);
     auto core = std::make_shared<HandCore>(config);
     cores_.push_back(core);
-    return Hand(core, config.hand_side, &get_description(config.hand_model));
+    return Hand(core, config.hand_side, &description);
   });
 }
 
