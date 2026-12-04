@@ -4,7 +4,7 @@
 #include <memory>
 
 #include "hand_core/hand_core.hpp"
-#include "hand_core/model/description_table.hpp"
+#include "hand_core/model/model_composition.hpp"
 #include "types/status.hpp"
 
 namespace aidin_hand2

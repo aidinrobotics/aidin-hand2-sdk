@@ -11,7 +11,7 @@
 namespace aidin_hand2
 {
 
-// What a hand model is composed of, read once where a hand is built
+// What a hand model is composed of, everything of one model in its own file
 struct ModelComposition {
   const kinematics::Solver& solver;
 
@@ -27,10 +27,19 @@ struct ModelComposition {
   const HandDescription& (*description)();
 };
 
-// The composition of a hand model
+// The composition of model, nullptr for a value outside HandModel
+[[nodiscard]] const ModelComposition* find_composition(HandModel model) noexcept;
+
+// The composition of a hand model, Gen2's for a value outside HandModel
 const ModelComposition& composition_of(HandModel model);
 
-// In model/gen2.cpp and model/gen2b.cpp
+// The description of model, nullptr for a value outside HandModel
+[[nodiscard]] const HandDescription* find_description(HandModel model) noexcept;
+
+// What a message refusing a value outside HandModel ends with, after "cannot <action>: "
+inline constexpr const char* kHandModelChoices = "hand_model must be HandModel::Gen2 or HandModel::Gen2B";
+
+// In model/gen2/gen2.cpp and model/gen2b/gen2b.cpp
 extern const ModelComposition kGen2Composition;
 extern const ModelComposition kGen2BComposition;
 

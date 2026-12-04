@@ -9,7 +9,6 @@
 #include <aidin_hand2/types/error_codes.hpp>
 
 #include "hand_core/kinematics/kinematics.hpp"
-#include "hand_core/model/description_table.hpp"
 #include "hand_core/model/model_composition.hpp"
 
 // Each call takes the hand model, checks the input length against its description and runs its

@@ -78,9 +78,8 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/kinematics/hand_kinematics_public.cpp
   src/hand_core/kinematics/joint_clamp.cpp
   src/hand_core/model/model_composition.cpp
-  src/hand_core/model/description_table.cpp
-  src/hand_core/model/gen2.cpp
-  src/hand_core/model/gen2b.cpp
+  src/hand_core/model/gen2/gen2.cpp
+  src/hand_core/model/gen2b/gen2b.cpp
   src/logging/logging.cpp
   src/types/public_conversion.cpp
 )
@@ -255,9 +254,8 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/kinematics/hand_kinematics_public.cpp
     src/hand_core/kinematics/joint_clamp.cpp
     src/hand_core/model/model_composition.cpp
-    src/hand_core/model/description_table.cpp
-    src/hand_core/model/gen2.cpp
-    src/hand_core/model/gen2b.cpp
+    src/hand_core/model/gen2/gen2.cpp
+    src/hand_core/model/gen2b/gen2b.cpp
     src/logging/logging.cpp
     src/types/public_conversion.cpp
   )
