@@ -64,31 +64,29 @@ const std::vector<Waypoint> kSequence = {
 
 std::atomic<bool> g_shutdown{false};
 
-// Picks the waypoint the elapsed time falls into, wrapping back to the first one.
+// Fills command with the waypoint the elapsed time falls into, wrapping back to the first one.
 // Driving it from the clock rather than a counter keeps the trajectory on time when a
-// cycle is late
-JointPositionCommand next_command(const HandDescription& description)
+// cycle is late. The target keeps its length, so the command is not allocated again
+void fill_next_command(JointPositionCommand& command)
 {
   static const auto start = std::chrono::steady_clock::now();
 
   int total_ms = 0;
-  for (const Waypoint& point : kSequence) total_ms += point.hold_ms;
+  for (const Waypoint& waypoint : kSequence) total_ms += waypoint.hold_ms;
 
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - start)
                            .count();
 
-  JointPositionCommand command(description);
   int offset_ms = static_cast<int>(elapsed % total_ms);
-  for (const Waypoint& point : kSequence) {
-    if (offset_ms < point.hold_ms) {
-      command.target = point.target;
-      return command;
+  for (const Waypoint& waypoint : kSequence) {
+    if (offset_ms < waypoint.hold_ms) {
+      command.target = waypoint.target;
+      return;
     }
-    offset_ms -= point.hold_ms;
+    offset_ms -= waypoint.hold_ms;
   }
   command.target = kSequence.back().target;
-  return command;
 }
 
 // 50 Hz on an absolute deadline, so a slow cycle does not push every later one
@@ -121,6 +119,9 @@ int main(int argc, char** argv)
     Hand hand = manager.create(config);
     hand.set_max_effort(600.0);          // percent of rated current, independent of the lifecycle
 
+    // Made once at the hand's size, then refilled every cycle
+    JointPositionCommand command(hand.get_description());
+
     // The last failure printed, so one that repeats every cycle prints once
     std::string last_error;
 
@@ -141,7 +142,8 @@ int main(int argc, char** argv)
           case HandLifecycle::Connected:    hand.run();     break;
           case HandLifecycle::Running:      break;
         }
-        hand.set_command(next_command(hand.get_description()));
+        fill_next_command(command);
+        hand.set_command(command);
         retry_allowed = false;
         last_error.clear();
       } catch (const Exception& error) {
