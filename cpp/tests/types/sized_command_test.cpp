@@ -4,14 +4,25 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
+
+#include "types/hand_command.hpp"
+#include "types/public_conversion.hpp"
 
 namespace
 {
 
 using namespace aidin_hand2;
+
+// Every command and the impedance config are sized by a HandDescription, so none is made without one
+static_assert(!std::is_default_constructible_v<JointPositionCommand>);
+static_assert(!std::is_default_constructible_v<JointImpedanceCommand>);
+static_assert(!std::is_default_constructible_v<ActuatorPositionCommand>);
+static_assert(!std::is_default_constructible_v<ActuatorEffortCommand>);
+static_assert(!std::is_default_constructible_v<JointImpedanceConfig>);
 
 int g_failures = 0;
 
@@ -53,12 +64,11 @@ void test_command_sizes()
   check(joint_impedance.target.size() == 16, "joint impedance target is 16");
   check(actuator_position.target.size() == 16, "actuator position target is 16");
   check(actuator_effort.target == std::vector<double>(16, 0.0), "actuator effort target is 16 zeros");
-  check(JointPositionCommand{}.target.empty(), "a default command is empty");
 }
 
 void test_clamp()
 {
-  JointPositionCommand command;
+  JointPositionCommand command(gen2());
   command.target.assign(21, 0.0);
   expect_length_error([&] { command.clamp(gen2()); }, "cannot clamp command: target has 21 values, expected 16");
   check(command.target.size() == 21, "a refused clamp leaves the target as it was");
@@ -74,7 +84,13 @@ void test_clamp()
 void test_impedance_defaults()
 {
   check(JointImpedanceConfig(gen2()).stiffness == std::vector<double>(16, 0.8), "the model default stiffness is 0.8");
-  check(JointImpedanceConfig{}.stiffness.empty(), "a default config has no stiffness");
+
+  // The loop starts from the internal settings until the staged config reaches it
+  const JointImpedanceSettings start{};
+  const JointImpedanceSettings model = to_settings(JointImpedanceConfig(gen2()));
+  check(start.stiffness == model.stiffness && start.filter_enabled == model.filter_enabled &&
+            start.cutoff_freq == model.cutoff_freq,
+        "the loop starts from the model's impedance defaults");
 }
 
 void test_kinematics()

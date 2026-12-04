@@ -56,11 +56,11 @@ constexpr std::array<double, kActiveJointCount> default_stiffness()
   return stiffness;
 }
 
-// JointImpedanceConfig with a fixed-size stiffness, starting from the public defaults
+// JointImpedanceConfig with a fixed-size stiffness, starting from JointImpedanceConfig(description)'s values
 struct JointImpedanceSettings {
   std::array<double, kActiveJointCount> stiffness = default_stiffness();
-  bool filter_enabled = JointImpedanceConfig{}.filter_enabled;
-  double cutoff_freq = JointImpedanceConfig{}.cutoff_freq;
+  bool filter_enabled = true;
+  double cutoff_freq = 10.0;
 };
 
 // One RT buffer slot, so the controller command and the effort cap reach the loop together

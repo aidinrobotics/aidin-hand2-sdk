@@ -59,7 +59,7 @@ int main(int argc, char** argv)
 
     JointPositionCommand open(hand.get_description());
 
-    JointPositionCommand close;
+    JointPositionCommand close(hand.get_description());
     close.target = {
         0.30, 0.50, 0.00, 0.40,   // thumb   j0 j1 [j2=abduction] j3
         0.00, 0.60, 0.50,         // index   [j1=abduction] j2 j3

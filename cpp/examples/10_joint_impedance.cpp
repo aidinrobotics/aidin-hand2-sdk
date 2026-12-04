@@ -84,7 +84,7 @@ int main(int argc, char** argv)
 
     // 1) The position command first, so there is something to compare against. The output is
     //    an actuator position, and the finger drives to it however hard the cap allows.
-    JointPositionCommand position;
+    JointPositionCommand position(description);
     position.target = target;
     hand.set_command(position);
     std::printf("[example] JointPositionCommand, mode = %s\n", to_string(hand.get_command_mode()));
@@ -115,7 +115,7 @@ int main(int argc, char** argv)
     hand.set_controller_config(controller);
 
     // 4) The same 16 numbers, assigned to the other struct. Nothing else changed.
-    JointImpedanceCommand impedance;
+    JointImpedanceCommand impedance(description);
     impedance.target = target;
     hand.set_command(impedance);
     std::printf("[example] JointImpedanceCommand with the identical target, mode = %s\n",

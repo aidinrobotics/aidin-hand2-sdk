@@ -122,8 +122,8 @@ struct JointPositionConfig {
 };
 
 struct JointImpedanceConfig {
-  // Empty, which set_controller_config() refuses with E109
-  JointImpedanceConfig() = default;
+  // Sized by the hand: JointImpedanceConfig config(hand.get_description()), or get_joint_impedance_config()
+  JointImpedanceConfig() = delete;
 
   // The model default, 0.8 on every active joint
   explicit JointImpedanceConfig(const HandDescription& description) : stiffness(description.active_joint_count, 0.8) {}

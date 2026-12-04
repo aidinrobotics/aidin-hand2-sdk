@@ -146,7 +146,7 @@ void test_length_errors(HandCore& core)
   const HandState before = core.state();
   const std::uint64_t rejected = core.diagnostics().rejected_command_count;
 
-  JointPositionCommand wrong;
+  JointPositionCommand wrong(d);
   wrong.target.assign(21, 0.0);
   check_length_error(core.set_command(wrong), "cannot set command: target has 21 values, expected 16");
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -162,7 +162,9 @@ void test_length_errors(HandCore& core)
   check(core.max_effort() == max_effort, "the previous max effort stays");
 
   const JointImpedanceConfig config = core.joint_impedance_config();
-  check_length_error(core.set_controller_config(JointImpedanceConfig{}),
+  JointImpedanceConfig empty(d);
+  empty.stiffness.clear();
+  check_length_error(core.set_controller_config(empty),
                      "cannot set controller config: stiffness has 0 values, expected 16");
   check(core.joint_impedance_config().stiffness == config.stiffness, "the previous config stays");
 }

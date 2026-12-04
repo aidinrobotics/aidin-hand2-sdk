@@ -239,7 +239,7 @@ void test_destroy_in_progress()
                "cannot use hand: hand is destroyed", "set_max_effort() during destroy");
   check_status(core.set_controller_config(JointPositionConfig{}), 207,
                "cannot use hand: hand is destroyed", "set_controller_config(JointPositionConfig) during destroy");
-  check_status(core.set_controller_config(JointImpedanceConfig{}), 207,
+  check_status(core.set_controller_config(JointImpedanceConfig(core.description())), 207,
                "cannot use hand: hand is destroyed", "set_controller_config(JointImpedanceConfig) during destroy");
   check_status(core.run(), 207, "cannot use hand: hand is destroyed", "run() during destroy");
   try {

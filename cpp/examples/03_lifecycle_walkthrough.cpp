@@ -281,7 +281,7 @@ int main(int argc, char** argv)
     // without spreading. Key 9 is the same command with every entry at 0, which is the open
     // hand, and going back and forth between the two is the cheapest way to see that control is
     // really running.
-    JointPositionCommand curl;
+    JointPositionCommand curl(hand.get_description());
     curl.target = {
         0.0, 0.5, 0.0, 0.5,  // thumb   j0 j1 j2 j3
         0.0, 1.0, 1.0,       // index   j1 j2 j3

@@ -42,7 +42,8 @@ struct Idle {};
 // Target in rad per active joint, clamp() pulls it into the reachable workspace
 // A target that is not active_joint_count long is refused with E109
 struct JointPositionCommand {
-  JointPositionCommand() = default;
+  // Sized by the hand: JointPositionCommand command(hand.get_description())
+  JointPositionCommand() = delete;
 
   // active_joint_count zeros
   explicit JointPositionCommand(const HandDescription& description) : target(description.active_joint_count) {}
@@ -55,7 +56,8 @@ struct JointPositionCommand {
 // Target in rad, clamp() pulls it into the reachable workspace
 // Gains live in ControllerConfig
 struct JointImpedanceCommand {
-  JointImpedanceCommand() = default;
+  // Sized by the hand: JointImpedanceCommand command(hand.get_description())
+  JointImpedanceCommand() = delete;
 
   // active_joint_count zeros
   explicit JointImpedanceCommand(const HandDescription& description) : target(description.active_joint_count) {}
@@ -67,7 +69,8 @@ struct JointImpedanceCommand {
 
 // Target in encoder count per actuator
 struct ActuatorPositionCommand {
-  ActuatorPositionCommand() = default;
+  // Sized by the hand: ActuatorPositionCommand command(hand.get_description())
+  ActuatorPositionCommand() = delete;
 
   // actuator_count zeros
   explicit ActuatorPositionCommand(const HandDescription& description) : target(description.actuator_count) {}
@@ -77,7 +80,8 @@ struct ActuatorPositionCommand {
 
 // Target in 0.1% of rated current per actuator, 2000 = 200%
 struct ActuatorEffortCommand {
-  ActuatorEffortCommand() = default;
+  // Sized by the hand: ActuatorEffortCommand command(hand.get_description())
+  ActuatorEffortCommand() = delete;
 
   // actuator_count zeros
   explicit ActuatorEffortCommand(const HandDescription& description) : target(description.actuator_count) {}

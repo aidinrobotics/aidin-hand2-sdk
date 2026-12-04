@@ -91,7 +91,7 @@ void to_public(const DiagnosticsSnapshot& snapshot, const HandDescription& descr
 
 JointImpedanceConfig to_public(const JointImpedanceSettings& settings, const HandDescription& description)
 {
-  JointImpedanceConfig config{};
+  JointImpedanceConfig config(description);
   copy_first(settings.stiffness, description.active_joint_count, config.stiffness);
   config.filter_enabled = settings.filter_enabled;
   config.cutoff_freq = settings.cutoff_freq;

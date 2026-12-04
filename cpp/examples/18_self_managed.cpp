@@ -67,7 +67,7 @@ std::atomic<bool> g_shutdown{false};
 // Picks the waypoint the elapsed time falls into, wrapping back to the first one.
 // Driving it from the clock rather than a counter keeps the trajectory on time when a
 // cycle is late
-JointPositionCommand next_command()
+JointPositionCommand next_command(const HandDescription& description)
 {
   static const auto start = std::chrono::steady_clock::now();
 
@@ -78,7 +78,7 @@ JointPositionCommand next_command()
                            std::chrono::steady_clock::now() - start)
                            .count();
 
-  JointPositionCommand command;
+  JointPositionCommand command(description);
   int offset_ms = static_cast<int>(elapsed % total_ms);
   for (const Waypoint& point : kSequence) {
     if (offset_ms < point.hold_ms) {
@@ -141,7 +141,7 @@ int main(int argc, char** argv)
           case HandLifecycle::Connected:    hand.run();     break;
           case HandLifecycle::Running:      break;
         }
-        hand.set_command(next_command());
+        hand.set_command(next_command(hand.get_description()));
         retry_allowed = false;
         last_error.clear();
       } catch (const Exception& error) {

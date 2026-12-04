@@ -64,7 +64,7 @@ int main(int argc, char** argv)
     // 1) A grasp pose. The 16 entries are the active joints, in the order the whole SDK uses:
     //    the thumb's four first, then three per long finger. The first entry of each long
     //    finger group is its abduction joint.
-    JointPositionCommand grasp;
+    JointPositionCommand grasp(description);
     grasp.target = {
         0.20, 0.35, 0.10, 0.25,   // thumb   j0 j1 j2 j3
         0.08, 0.45, 0.30,         // index   j1 j2 j3
