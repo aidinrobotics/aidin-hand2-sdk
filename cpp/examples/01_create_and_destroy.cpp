@@ -25,14 +25,17 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT is caught so that Ctrl-C leaves through the destructors below rather than killing
-// the process mid-call. Nothing here loops, so the flag is only read on the way out.
+// SIGINT, SIGTERM, SIGHUP and SIGTSTP are caught so that Ctrl-C, a kill or Ctrl-Z leaves through
+// the destructors below rather than killing the process mid-call. Nothing here loops, so the flag
+// is only read on the way out.
 std::atomic<bool> g_shutdown{false};
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
   const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");

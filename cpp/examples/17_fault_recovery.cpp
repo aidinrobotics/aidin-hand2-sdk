@@ -30,7 +30,7 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the loops to stop. The HandManager destructor is what confirms the quick
+// A signal only asks the loops to stop. The HandManager destructor is what confirms the quick
 // stop and closes the link, so the point is to leave the loop and reach that destructor
 std::atomic<bool> g_shutdown{false};
 }  // namespace
@@ -66,7 +66,9 @@ const char* what_to_check(const Exception& error)
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
   const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");

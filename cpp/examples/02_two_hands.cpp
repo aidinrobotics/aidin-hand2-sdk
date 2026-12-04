@@ -26,14 +26,16 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the poll loop to stop. The HandManager destructor is what closes both
+// A signal only asks the poll loop to stop. The HandManager destructor is what closes both
 // links, so the point is to leave the loop and reach that destructor.
 std::atomic<bool> g_shutdown{false};
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
   const std::string left_interface  = argc > 1 ? argv[1] : "can0";
   const std::string right_interface = argc > 2 ? argv[2] : "can1";

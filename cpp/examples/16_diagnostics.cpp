@@ -35,14 +35,16 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the display loop to stop, so the record below still gets printed and the
+// A signal only asks the display loop to stop, so the record below still gets printed and the
 // HandManager destructor still closes the link.
 std::atomic<bool> g_shutdown{false};
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
   const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");

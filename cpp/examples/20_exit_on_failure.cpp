@@ -24,14 +24,16 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the cycle loop to stop. The HandManager destructor is what confirms the
+// A signal only asks the cycle loop to stop. The HandManager destructor is what confirms the
 // quick stop and closes the link, so the point is to leave the loop and reach that destructor
 std::atomic<bool> g_shutdown{false};
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
   set_log_level(LogLevel::Info);
   set_log_to_console(true);

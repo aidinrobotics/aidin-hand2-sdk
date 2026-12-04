@@ -27,7 +27,7 @@ namespace
 constexpr double kGripStep = 0.05;   // rad per key press
 constexpr double kGripMax  = 0.60;   // beyond the reachable range the server clamps anyway
 
-// SIGINT only asks the loop below to stop. It matters more here than in most of the examples:
+// A signal only asks the loop below to stop. It matters more here than in most of the examples:
 // the terminal is in raw mode, and dying inside the loop would leave it that way
 std::atomic<bool> g_shutdown{false};
 
@@ -108,7 +108,9 @@ std::string command_for(char key, double& grip)
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
   const char* host = argc > 1 ? argv[1] : "127.0.0.1";
   const int   port = argc > 2 ? std::atoi(argv[2]) : 5555;
