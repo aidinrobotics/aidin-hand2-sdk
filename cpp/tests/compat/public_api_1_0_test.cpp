@@ -235,30 +235,30 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(std::string(kVersionString));
 
   // Description
-  const HandDescription& d = get_description(HandModel::Gen2);
-  use(d.model);
-  use(d.actuator_count);
-  use(d.joint_count);
-  use(d.active_joint_count);
-  use(d.finger_count);
-  use(d.taxel_count);
-  use(d.task_count);
-  use(d.oriented_task_count);
-  use(d.actuator_names[0]);
-  use(d.joint_names[0]);
-  use(d.frame_names[0]);
-  use(d.fingers[0]);
-  use(d.actuator_finger[0]);
-  use(d.joint_finger[0]);
-  use(d.active_joints[0]);
-  use(d.passive_joints[0]);
-  use(d.tactile_areas[0]);
-  use(d.tactile_area_sizes[0]);
-  use(d.count_per_revolution);
-  use(d.rated_current_A);
-  use(d.joint_lower_rad[0]);
-  use(d.joint_upper_rad[0]);
-  use(d.control_period_ms);
+  const HandDescription& gen2_description = get_description(HandModel::Gen2);
+  use(gen2_description.model);
+  use(gen2_description.actuator_count);
+  use(gen2_description.joint_count);
+  use(gen2_description.active_joint_count);
+  use(gen2_description.finger_count);
+  use(gen2_description.taxel_count);
+  use(gen2_description.task_count);
+  use(gen2_description.oriented_task_count);
+  use(gen2_description.actuator_names[0]);
+  use(gen2_description.joint_names[0]);
+  use(gen2_description.frame_names[0]);
+  use(gen2_description.fingers[0]);
+  use(gen2_description.actuator_finger[0]);
+  use(gen2_description.joint_finger[0]);
+  use(gen2_description.active_joints[0]);
+  use(gen2_description.passive_joints[0]);
+  use(gen2_description.tactile_areas[0]);
+  use(gen2_description.tactile_area_sizes[0]);
+  use(gen2_description.count_per_revolution);
+  use(gen2_description.rated_current_A);
+  use(gen2_description.joint_lower_rad[0]);
+  use(gen2_description.joint_upper_rad[0]);
+  use(gen2_description.control_period_ms);
 
   // Logging
   set_log_level(LogLevel::Info);

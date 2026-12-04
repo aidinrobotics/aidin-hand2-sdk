@@ -42,7 +42,7 @@ void check(bool ok, const std::string& what)
 // Four fingers, no baby, every count different from Gen2
 const HandDescription& test_layout()
 {
-  static const HandDescription d = [] {
+  static const HandDescription description = [] {
     HandDescription out = get_description(HandModel::Gen2);
     out.actuator_count      = 15;
     out.joint_count         = 18;
@@ -69,7 +69,7 @@ const HandDescription& test_layout()
     out.tactile_area_sizes = {17, 17, 17, 17, 32};
     return out;
   }();
-  return d;
+  return description;
 }
 
 std::unique_ptr<HandCore> make_core()

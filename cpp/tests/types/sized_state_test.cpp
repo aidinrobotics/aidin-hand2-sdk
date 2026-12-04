@@ -59,7 +59,7 @@ const HandDescription& gen2() { return get_description(HandModel::Gen2); }
 // Gen2 without the baby finger's tactile, the palm cut to 32
 const HandDescription& missing_baby()
 {
-  static const HandDescription d = [] {
+  static const HandDescription description = [] {
     HandDescription out = get_description(HandModel::Gen2);
     out.taxel_count = 100;
     out.tactile_areas = {TactileArea::Thumb, TactileArea::Index, TactileArea::Middle, TactileArea::Ring,
@@ -67,7 +67,7 @@ const HandDescription& missing_baby()
     out.tactile_area_sizes = {17, 17, 17, 17, 32};
     return out;
   }();
-  return d;
+  return description;
 }
 
 HandSnapshot counting_snapshot()
@@ -198,9 +198,10 @@ void test_diagnostics_sized()
 
   DiagnosticsSnapshot snapshot{};
   snapshot.link_health[11] = 10.0F;
-  Diagnostics d;
-  to_public(snapshot, gen2(), d);
-  check(d.link_health.size() == 12 && d.link_health[11] == 10.0F, "palm2 is the last link_health entry");
+  Diagnostics diagnostics;
+  to_public(snapshot, gen2(), diagnostics);
+  check(diagnostics.link_health.size() == 12 && diagnostics.link_health[11] == 10.0F,
+        "palm2 is the last link_health entry");
 }
 
 }  // namespace

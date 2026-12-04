@@ -80,12 +80,12 @@ bool read_until(HandCore& core, HandState& state, CommandMode mode)
 
 void test_no_allocation(HandCore& core)
 {
-  const HandDescription& d = core.description();
-  HandState state(d);
-  Diagnostics diagnostics(d);
-  const JointPositionCommand joint(d);
-  ActuatorPositionCommand actuator(d);
-  actuator.target.assign(d.actuator_count, 2000.0);
+  const HandDescription& description =core.description();
+  HandState state(description);
+  Diagnostics diagnostics(description);
+  const JointPositionCommand joint(description);
+  ActuatorPositionCommand actuator(description);
+  actuator.target.assign(description.actuator_count, 2000.0);
 
   // Each call once, so that every buffer has reached its size
   bool accepted = core.set_command(joint).ok() && core.set_command(actuator).ok() && core.set_command(Idle{}).ok();
@@ -112,12 +112,12 @@ void test_no_allocation(HandCore& core)
     accepted = core.set_command(joint).ok() && accepted;
     if (read_until(core, state, CommandMode::JointPosition)) {
       ++seen_joint;
-      lengths = lengths && state.commanded.target.size() == d.active_joint_count;
+      lengths = lengths && state.commanded.target.size() == description.active_joint_count;
     }
     accepted = core.set_command(actuator).ok() && accepted;
     if (read_until(core, state, CommandMode::ActuatorPosition)) {
       ++seen_actuator;
-      lengths = lengths && state.commanded.target.size() == d.actuator_count;
+      lengths = lengths && state.commanded.target.size() == description.actuator_count;
     }
     accepted = core.set_command(Idle{}).ok() && accepted;
     if (read_until(core, state, CommandMode::Idle)) {
@@ -138,15 +138,15 @@ void test_no_allocation(HandCore& core)
 
 void test_length_errors(HandCore& core)
 {
-  const HandDescription& d = core.description();
-  JointPositionCommand kept(d);
-  kept.target.assign(d.active_joint_count, 0.1);
+  const HandDescription& description =core.description();
+  JointPositionCommand kept(description);
+  kept.target.assign(description.active_joint_count, 0.1);
   check(core.set_command(kept).ok(), "a right length is accepted");
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
   const HandState before = core.state();
   const std::uint64_t rejected = core.diagnostics().rejected_command_count;
 
-  JointPositionCommand wrong(d);
+  JointPositionCommand wrong(description);
   wrong.target.assign(21, 0.0);
   check_length_error(core.set_command(wrong), "cannot set command: target has 21 values, expected 16");
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -162,7 +162,7 @@ void test_length_errors(HandCore& core)
   check(core.max_effort() == max_effort, "the previous max effort stays");
 
   const JointImpedanceConfig config = core.joint_impedance_config();
-  JointImpedanceConfig empty(d);
+  JointImpedanceConfig empty(description);
   empty.stiffness.clear();
   check_length_error(core.set_controller_config(empty),
                      "cannot set controller config: stiffness has 0 values, expected 16");
