@@ -109,6 +109,8 @@ E3xx·E401·E403·E404는 원인을 해결한 뒤 다시 연결하면 나아질 
 - 길이는 맞고 값이 잘못된 명령은 예외 없이 버려지고 직전 명령이 계속 전송됩니다([5.2.2 값에 따른
   거부](06_cpp_usage_guide.md#522-값에-따른-거부)).
 
+---
+
 ```text
 [E101] cannot create HandConfig: interface_name must not be empty
 ```
@@ -195,6 +197,8 @@ E3xx·E401·E403·E404는 원인을 해결한 뒤 다시 연결하면 나아질 
 lifecycle은 [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle)로 확인하고, 상태별로
 허용되는 호출은 [6.2.2 상태 전이 호출](06_cpp_usage_guide.md#22-상태-전이-호출)의 표를 보십시오.
 
+---
+
 ```text
 [E201] cannot connect hand: already connected
 ```
@@ -255,6 +259,8 @@ lifecycle은 [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle)
 - `connect()`가 실패한 경우: `lifecycle` 값은 `Disconnected`로 남습니다.
 - `clear_fault()`가 실패한 경우: 이 번호를 원인으로 한 `Faulted` 상태로 남고, 메시지는 `cannot clear fault`로
   시작합니다.
+
+---
 
 ```text
 [E301] cannot connect hand: CAN interface '<name>' not found
@@ -320,6 +326,8 @@ lifecycle은 [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle)
 > 통신이 끊긴 동안에는 SDK가 quick stop을 보낼 수 없으므로, 로봇 핸드 전원이 켜져 있으면 actuator가
 > 마지막으로 받은 명령을 그대로 유지합니다.
 
+---
+
 ```text
 [E401] cannot connect hand: no data received from <name> within 10 s
 [E401] cannot connect hand: no <frames> frames from <name> within 10 s
@@ -376,6 +384,8 @@ log 줄의 `no <frames>` 뒤에 `, last RX error: conflicting command`가 붙으
 [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)의 `actuator_health` 필드에서
 actuator마다의 `issue`와 `actuator_error_code`를 확인하고([13.9 Actuator 오류 코드와 issue](#9-actuator-오류-코드와-issue)),
 번호별로 적힌 호출을 다시 하십시오.
+
+---
 
 ```text
 [E501] cannot <action>: actuators not responding (<list>)

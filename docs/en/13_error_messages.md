@@ -112,6 +112,8 @@ A call that throws a code in this range changes nothing. Fix the value and call 
 - The SDK does not apply a command of the right length with a wrong value. It throws no exception and keeps sending the
   previous command ([6.5.2.2 Rejected by value](06_cpp_usage_guide.md#522-rejected-by-value)).
 
+---
+
 ```text
 [E101] cannot create HandConfig: interface_name must not be empty
 ```
@@ -199,6 +201,8 @@ lifecycle with [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycl
 [6.2.2 State transition calls](06_cpp_usage_guide.md#22-state-transition-calls) for the calls that each
 state allows.
 
+---
+
 ```text
 [E201] cannot connect hand: already connected
 ```
@@ -259,6 +263,8 @@ the cause and call the failed function again.
 - If `connect()` failed: the `lifecycle` value stays `Disconnected`.
 - If `clear_fault()` failed: the hand stays `Faulted` with this code as the cause, and the message starts
   with `cannot clear fault`.
+
+---
 
 ```text
 [E301] cannot connect hand: CAN interface '<name>' not found
@@ -325,6 +331,8 @@ After you restore communication, make the call listed under each code again.
 > While communication is broken, the SDK cannot send a quick stop. If the robot hand is powered on, the
 > actuators hold the last command that they received.
 
+---
+
 ```text
 [E401] cannot connect hand: no data received from <name> within 10 s
 [E401] cannot connect hand: no <frames> frames from <name> within 10 s
@@ -382,6 +390,8 @@ finish the request. Check the `issue` and `actuator_error_code` of each actuator
 field of [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)
 ([13.9 Actuator error codes and issues](#9-actuator-error-codes-and-issues)), then make the call listed
 under each code again.
+
+---
 
 ```text
 [E501] cannot <action>: actuators not responding (<list>)
