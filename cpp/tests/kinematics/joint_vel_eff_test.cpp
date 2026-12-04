@@ -5,10 +5,12 @@
 //              active joints, NaN effort on the passive
 // Hand model Gen2; Gen2B differs in the thumb d1·d2 Jacobian only
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <vector>
 
 #include <aidin_hand2/hand/hand_kinematics.hpp>
 #include <aidin_hand2/types/config.hpp>
@@ -53,11 +55,12 @@ HandSnapshot state_at_pose(const std::array<std::int32_t, kActuatorCount>& rpm)
     pose[5 + 3 * f] = 40 * kDeg;
     pose[6 + 3 * f] = 30 * kDeg;
   }
-  const auto encoder = ik_joint_to_actuator(kModel, pose);
+  const auto encoder = ik_joint_to_actuator(kModel, std::vector<double>(pose.begin(), pose.end()));
   HandSnapshot state{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = encoder[i];
   state.actuators.velocity_rpm = rpm;
-  state.joints.position_rad = fk_actuator_to_joint(kModel, encoder);
+  const auto joints = fk_actuator_to_joint(kModel, encoder);
+  std::copy(joints.begin(), joints.end(), state.joints.position_rad.begin());
   return state;
 }
 
@@ -94,7 +97,7 @@ void test_velocity()
   // One rpm moves rpm counts in 60 / 1024 s, so +-rpm counts span twice that
   const auto rpm = test_rpm();
   const HandSnapshot state = state_at_pose(rpm);
-  std::array<int, kActuatorCount> plus{}, minus{};
+  std::vector<int> plus(kActuatorCount), minus(kActuatorCount);
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     plus[i]  = state.actuators.position_count[i] + rpm[i];
     minus[i] = state.actuators.position_count[i] - rpm[i];
@@ -150,7 +153,7 @@ void test_hand_state()
 
   // The passive j4 against the FK difference over the same encoder step as test_velocity
   const auto rpm = test_rpm();
-  std::array<int, kActuatorCount> plus{}, minus{};
+  std::vector<int> plus(kActuatorCount), minus(kActuatorCount);
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     plus[i]  = state.actuators.position_count[i] + rpm[i];
     minus[i] = state.actuators.position_count[i] - rpm[i];

@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <array>
 #include <memory>
+#include <vector>
 
 #include <aidin_hand2/export.hpp>
 #include <aidin_hand2/types/command.hpp>
@@ -60,6 +60,7 @@ class AIDIN_HAND2_EXPORT Hand {
   // -------------------------------- Command ---------------------------------
 
   // Latch a new target and switch to that controller
+  // A target of another length than the model's is refused with E109, the previous command staying
   void set_command(const Idle& command);
   void set_command(const JointPositionCommand& command);
   void set_command(const JointImpedanceCommand& command);
@@ -71,12 +72,12 @@ class AIDIN_HAND2_EXPORT Hand {
 
   // --------------------------------- Config ---------------------------------
 
-  // Cap the actuator current, 0.1% of rated, 0-2000
+  // Cap the actuator current, 0.1% of rated, 0-2000, one value or actuator_count values (E109 otherwise)
   void set_max_effort(double limit);
-  void set_max_effort(const std::array<double, kActuatorCount>& limit);
+  void set_max_effort(const std::vector<double>& limit);
 
-  // The max effort in effect from the next cycle on, after the clamp
-  [[nodiscard]] std::array<double, kActuatorCount> get_max_effort() const;
+  // The max effort in effect from the next cycle on, after the clamp, actuator_count values
+  [[nodiscard]] std::vector<double> get_max_effort() const;
 
   // Set the joint position filter or the joint impedance gains
   void set_controller_config(const JointPositionConfig& config);

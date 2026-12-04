@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <vector>
 
 #include <aidin_hand2/types/command.hpp>
 #include <aidin_hand2/types/config.hpp>
@@ -62,6 +63,9 @@ HandConfig make_config()
   return HandConfig{"can0", HandSide::Right, HandModel::Gen2};  // constructed only, never opened
 }
 
+// Commands and configs sized for the model make_config() uses
+const HandDescription& gen2() { return get_description(HandModel::Gen2); }
+
 // set_controller_config and set_max_effort return a failed Status with this code
 bool rejected(const Status& status, std::uint16_t code)
 {
@@ -81,19 +85,19 @@ bool dropped(HandCore& core, const Command& command)
 void test_valid_commands_accepted(HandCore& core)
 {
   {
-    JointPositionCommand cmd{};      // target 0
+    JointPositionCommand cmd(gen2());      // target 0
     check(core.set_command(cmd).ok(), "valid JointPosition accepted");
   }
   {
-    JointImpedanceCommand cmd{};     // target 0
+    JointImpedanceCommand cmd(gen2());     // target 0
     check(core.set_command(cmd).ok(), "valid JointImpedance accepted");
   }
   {
-    ActuatorPositionCommand cmd{};   // target 0, inside int32
+    ActuatorPositionCommand cmd(gen2());   // target 0, inside int32
     check(core.set_command(cmd).ok(), "valid ActuatorPosition accepted");
   }
   {
-    ActuatorEffortCommand cmd{};     // target 0
+    ActuatorEffortCommand cmd(gen2());     // target 0
     check(core.set_command(cmd).ok(), "valid ActuatorEffort accepted");
   }
 }
@@ -102,23 +106,23 @@ void test_valid_commands_accepted(HandCore& core)
 void test_non_finite_rejected(HandCore& core)
 {
   {
-    JointPositionCommand cmd{};  cmd.target[0] = kNaN;
+    JointPositionCommand cmd(gen2());  cmd.target[0] = kNaN;
     check(dropped(core, cmd), "JointPosition NaN target rejected");
   }
   {
-    JointPositionCommand cmd{};  cmd.target[3] = kInf;
+    JointPositionCommand cmd(gen2());  cmd.target[3] = kInf;
     check(dropped(core, cmd), "JointPosition Inf target rejected");
   }
   {
-    JointImpedanceCommand cmd{};  cmd.target[2] = kInf;
+    JointImpedanceCommand cmd(gen2());  cmd.target[2] = kInf;
     check(dropped(core, cmd), "JointImpedance Inf target rejected");
   }
   {
-    ActuatorPositionCommand cmd{};  cmd.target[0] = kNaN;
+    ActuatorPositionCommand cmd(gen2());  cmd.target[0] = kNaN;
     check(dropped(core, cmd), "ActuatorPosition NaN target rejected");
   }
   {
-    ActuatorEffortCommand cmd{};  cmd.target[4] = kInf;
+    ActuatorEffortCommand cmd(gen2());  cmd.target[4] = kInf;
     check(dropped(core, cmd), "ActuatorEffort Inf target rejected");
   }
 }
@@ -155,14 +159,14 @@ void test_controller_config_filter_rejected(HandCore& core)
 // Defaults: stiffness 0.8, target filter on at 10 Hz
 void test_joint_impedance_config(HandCore& core)
 {
-  const JointImpedanceConfig defaults{};
-  bool defaults_ok = defaults.filter_enabled && defaults.cutoff_freq == 10.0;
-  for (std::size_t j = 0; j < kActiveJointCount; ++j) defaults_ok = defaults_ok && defaults.stiffness[j] == 0.8;
+  const JointImpedanceConfig defaults(gen2());
+  bool defaults_ok = defaults.filter_enabled && defaults.cutoff_freq == 10.0 && defaults.stiffness.size() == 16;
+  for (const double stiffness : defaults.stiffness) defaults_ok = defaults_ok && stiffness == 0.8;
   check(defaults_ok, "joint impedance defaults");
-  check(core.set_controller_config(JointImpedanceConfig{}).ok(), "default config accepted");
+  check(core.set_controller_config(JointImpedanceConfig(gen2())).ok(), "default config accepted");
 
   auto with = [](auto edit) {
-    JointImpedanceConfig config{};
+    JointImpedanceConfig config(gen2());
     edit(config);
     return config;
   };
@@ -175,9 +179,9 @@ void test_joint_impedance_config(HandCore& core)
         "joint stiffness above 1 rejected");
   check(rejected(core.set_controller_config(with([](Gains& g) { g.stiffness[1] = kInf; })), kStiffness),
         "infinite joint stiffness rejected");
-  check(core.set_controller_config(with([](Gains& g) { g.stiffness.fill(0.0); })).ok(),
+  check(core.set_controller_config(with([](Gains& g) { g.stiffness.assign(g.stiffness.size(), 0.0); })).ok(),
         "zero joint stiffness accepted");
-  check(core.set_controller_config(with([](Gains& g) { g.stiffness.fill(1.0); })).ok(),
+  check(core.set_controller_config(with([](Gains& g) { g.stiffness.assign(g.stiffness.size(), 1.0); })).ok(),
         "joint stiffness 1 accepted");
   check(rejected(core.set_controller_config(with([](Gains& g) { g.cutoff_freq = -1.0; })), kCutoff),
         "negative target cutoff rejected");
@@ -192,19 +196,19 @@ void test_actuator_position_int32_range(HandCore& core)
   constexpr double kMin = static_cast<double>(std::numeric_limits<std::int32_t>::min());
 
   {
-    ActuatorPositionCommand cmd{};  cmd.target[0] = kMax + 1e9;  // above INT32_MAX
+    ActuatorPositionCommand cmd(gen2());  cmd.target[0] = kMax + 1e9;  // above INT32_MAX
     check(dropped(core, cmd), "ActuatorPosition above int32 max rejected");
   }
   {
-    ActuatorPositionCommand cmd{};  cmd.target[7] = kMin - 1e9;  // below INT32_MIN
+    ActuatorPositionCommand cmd(gen2());  cmd.target[7] = kMin - 1e9;  // below INT32_MIN
     check(dropped(core, cmd), "ActuatorPosition below int32 min rejected");
   }
   {
-    ActuatorPositionCommand cmd{};  cmd.target.fill(kMax);  // INT32_MAX itself is accepted
+    ActuatorPositionCommand cmd(gen2());  cmd.target.assign(cmd.target.size(), kMax);  // INT32_MAX itself is accepted
     check(core.set_command(cmd).ok(), "ActuatorPosition at int32 max accepted");
   }
   {
-    ActuatorPositionCommand cmd{};  cmd.target.fill(kMin);  // INT32_MIN itself is accepted
+    ActuatorPositionCommand cmd(gen2());  cmd.target.assign(cmd.target.size(), kMin);  // INT32_MIN itself is accepted
     check(core.set_command(cmd).ok(), "ActuatorPosition at int32 min accepted");
   }
 }
@@ -212,8 +216,7 @@ void test_actuator_position_int32_range(HandCore& core)
 // Test 6: set_max_effort clamps to [0, 2000]
 void test_set_max_effort_clamp(HandCore& core)
 {
-  std::array<double, kActuatorCount> limit{};
-  limit.fill(1500.0);  // in range
+  std::vector<double> limit(gen2().actuator_count, 1500.0);  // in range
   limit[0] = -100.0;   // clamped to 0
   limit[1] = 5000.0;   // clamped to 2000
   limit[2] = 0.0;      // lower bound
@@ -230,11 +233,11 @@ void test_set_max_effort_clamp(HandCore& core)
 
   // A NaN or Inf limit is refused before the clamp
   {
-    std::array<double, kActuatorCount> bad{};  bad.fill(1000.0);  bad[0] = kNaN;
+    std::vector<double> bad(gen2().actuator_count, 1000.0);  bad[0] = kNaN;
     check(rejected(core.set_max_effort(bad), error_code::kMaxEffortInvalid), "set_max_effort NaN rejected");
   }
   {
-    std::array<double, kActuatorCount> bad{};  bad.fill(1000.0);  bad[2] = kInf;
+    std::vector<double> bad(gen2().actuator_count, 1000.0);  bad[2] = kInf;
     check(rejected(core.set_max_effort(bad), error_code::kMaxEffortInvalid), "set_max_effort Inf rejected");
   }
 }
@@ -253,21 +256,18 @@ bool same_config(const JointImpedanceConfig& a, const JointImpedanceConfig& b)
 void test_getter_defaults()
 {
   const HandCore core(make_config());
-  std::array<double, kActuatorCount> expected{};
-  expected.fill(1000.0);
-  check(core.max_effort() == expected, "default max effort is 1000 per actuator");
+  check(core.max_effort() == std::vector<double>(16, 1000.0), "default max effort is 1000 per actuator");
   check(same_config(core.joint_position_config(), JointPositionConfig{}), "default joint position config");
-  check(same_config(core.joint_impedance_config(), JointImpedanceConfig{}), "default joint impedance config");
+  check(same_config(core.joint_impedance_config(), JointImpedanceConfig(gen2())), "default joint impedance config");
 }
 
 // Test 8: a getter reads the last accepted value, a refused one leaves nothing
 void test_getters_follow_accepted_values(HandCore& core)
 {
-  std::array<double, kActuatorCount> limit{};
-  limit.fill(700.0);
+  std::vector<double> limit(gen2().actuator_count, 700.0);
   limit[5] = 2500.0;  // 2000 after the clamp
   check(core.set_max_effort(limit).ok(), "max effort accepted");
-  std::array<double, kActuatorCount> bad{};  bad.fill(300.0);  bad[0] = kNaN;
+  std::vector<double> bad(gen2().actuator_count, 300.0);  bad[0] = kNaN;
   check(rejected(core.set_max_effort(bad), error_code::kMaxEffortInvalid), "max effort NaN rejected");
   const auto read = core.max_effort();
   check(read[0] == 700.0 && read[5] == 2000.0, "max effort reads the clamped accepted value");
@@ -281,7 +281,7 @@ void test_getters_follow_accepted_values(HandCore& core)
         "joint position config out of range rejected");
   check(same_config(core.joint_position_config(), position), "joint position config reads the accepted value");
 
-  JointImpedanceConfig impedance{};
+  JointImpedanceConfig impedance(gen2());
   impedance.stiffness[7] = 0.3;
   impedance.filter_enabled = false;
   check(core.set_controller_config(impedance).ok(), "joint impedance config accepted");

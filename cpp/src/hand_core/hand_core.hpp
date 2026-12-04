@@ -117,12 +117,12 @@ class HandCore {
 
   // --------------------------------- Config ---------------------------------
 
-  [[nodiscard]] Status set_max_effort(const std::array<double, kActuatorCount>& limit);
+  [[nodiscard]] Status set_max_effort(const std::vector<double>& limit);
   [[nodiscard]] Status set_controller_config(const JointPositionConfig& config);
   [[nodiscard]] Status set_controller_config(const JointImpedanceConfig& config);
 
   // What the loop takes from the next cycle on, max effort after the clamp
-  [[nodiscard]] std::array<double, kActuatorCount> max_effort() const;
+  [[nodiscard]] std::vector<double> max_effort() const;
   [[nodiscard]] JointPositionConfig joint_position_config() const;
   [[nodiscard]] JointImpedanceConfig joint_impedance_config() const;
 

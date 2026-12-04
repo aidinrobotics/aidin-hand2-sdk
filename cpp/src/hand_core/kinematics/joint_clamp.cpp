@@ -10,12 +10,18 @@
 // Slots: long finger abduction 0, flexion 1, thumb abduction 2, flexion 1
 // `ctest -R joint_clamp` checks the seams and the projection after a table change
 
-#include <aidin_hand2/types/command.hpp>
+#include "hand_core/kinematics/joint_clamp.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <string>
+#include <vector>
+
+#include <aidin_hand2/types/command.hpp>
+#include <aidin_hand2/types/error.hpp>
+#include <aidin_hand2/types/error_codes.hpp>
 
 namespace aidin_hand2
 {
@@ -239,6 +245,8 @@ double long_distal_floor_rad(double x, double y)
   return std::max(0.0, phi);
 }
 
+}  // namespace
+
 // JointPosition and JointImpedance share the target space, so they share this
 void clamp_active_joint_targets(std::array<double, kActiveJointCount>& target)
 {
@@ -264,9 +272,27 @@ void clamp_active_joint_targets(std::array<double, kActiveJointCount>& target)
   }
 }
 
+namespace
+{
+
+// Through a fixed-size copy, since the boundary tables go by active joint slot
+void clamp_target(std::vector<double>& target, const HandDescription& description)
+{
+  if (target.size() != description.active_joint_count) {
+    throw Exception(error_code::kArrayLengthInvalid, "cannot clamp command: target has " +
+                                                         std::to_string(target.size()) + " values, expected " +
+                                                         std::to_string(description.active_joint_count));
+  }
+  std::array<double, kActiveJointCount> fixed{};
+  const auto count = static_cast<std::ptrdiff_t>(std::min(target.size(), fixed.size()));
+  std::copy(target.begin(), target.begin() + count, fixed.begin());
+  clamp_active_joint_targets(fixed);
+  std::copy(fixed.begin(), fixed.begin() + count, target.begin());
+}
+
 }  // namespace
 
-void JointPositionCommand::clamp()  { clamp_active_joint_targets(target); }
-void JointImpedanceCommand::clamp() { clamp_active_joint_targets(target); }
+void JointPositionCommand::clamp(const HandDescription& description)  { clamp_target(target, description); }
+void JointImpedanceCommand::clamp(const HandDescription& description) { clamp_target(target, description); }
 
 }  // namespace aidin_hand2

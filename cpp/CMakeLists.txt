@@ -175,6 +175,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     types/hand_snapshot
     types/realtime_buffer
     types/realtime_event_ring
+    types/sized_command
     types/sized_state
     types/to_string
   )
@@ -253,7 +254,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/logging/logging.cpp
     src/types/public_conversion.cpp
   )
-  foreach(test_name IN ITEMS liveness concurrency)
+  foreach(test_name IN ITEMS liveness concurrency no_allocation)
     add_executable(${test_name}_test tests/liveness/${test_name}_test.cpp ${AIDIN_HAND2_MOCK_SOURCES})
     target_compile_features(${test_name}_test PRIVATE cxx_std_17)
     target_include_directories(${test_name}_test PRIVATE

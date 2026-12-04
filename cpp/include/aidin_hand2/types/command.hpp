@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <array>
+#include <vector>
 
 #include <aidin_hand2/export.hpp>
 #include <aidin_hand2/types/description.hpp>
@@ -39,29 +39,50 @@ enum class CommandMode {
 
 struct Idle {};
 
-// Target in rad, clamp() pulls it into the reachable workspace
+// Target in rad per active joint, clamp() pulls it into the reachable workspace
+// A target that is not active_joint_count long is refused with E109
 struct JointPositionCommand {
-  std::array<double, kActiveJointCount> target{};
+  JointPositionCommand() = default;
 
-  AIDIN_HAND2_EXPORT void clamp();
+  // active_joint_count zeros
+  explicit JointPositionCommand(const HandDescription& description) : target(description.active_joint_count) {}
+
+  std::vector<double> target{};
+
+  AIDIN_HAND2_EXPORT void clamp(const HandDescription& description);
 };
 
 // Target in rad, clamp() pulls it into the reachable workspace
 // Gains live in ControllerConfig
 struct JointImpedanceCommand {
-  std::array<double, kActiveJointCount> target{};
+  JointImpedanceCommand() = default;
 
-  AIDIN_HAND2_EXPORT void clamp();
+  // active_joint_count zeros
+  explicit JointImpedanceCommand(const HandDescription& description) : target(description.active_joint_count) {}
+
+  std::vector<double> target{};
+
+  AIDIN_HAND2_EXPORT void clamp(const HandDescription& description);
 };
 
-// Target in encoder count
+// Target in encoder count per actuator
 struct ActuatorPositionCommand {
-  std::array<double, kActuatorCount> target{};
+  ActuatorPositionCommand() = default;
+
+  // actuator_count zeros
+  explicit ActuatorPositionCommand(const HandDescription& description) : target(description.actuator_count) {}
+
+  std::vector<double> target{};
 };
 
-// Target in 0.1% of rated current, 2000 = 200%
+// Target in 0.1% of rated current per actuator, 2000 = 200%
 struct ActuatorEffortCommand {
-  std::array<double, kActuatorCount> target{};
+  ActuatorEffortCommand() = default;
+
+  // actuator_count zeros
+  explicit ActuatorEffortCommand(const HandDescription& description) : target(description.actuator_count) {}
+
+  std::vector<double> target{};
 };
 
 }  // namespace aidin_hand2

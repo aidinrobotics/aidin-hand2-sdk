@@ -22,7 +22,6 @@
 // Needs a real hand. home() drives every finger into its hard stop, and the fingers then flex
 // toward a grasp pose. Put a soft object in the hand for the impedance pass.
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -30,6 +29,7 @@
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -63,7 +63,7 @@ int main(int argc, char** argv)
   constexpr std::size_t kActuator = 5;  // one of this finger's three actuators
 
   // One target, used by both command types below
-  const std::array<double, kActiveJointCount> target = {
+  const std::vector<double> target = {
       0.20, 0.35, 0.10, 0.25,   // thumb   j0 j1 j2 j3
       0.08, 0.45, 0.30,         // index   j1 j2 j3
       0.04, 0.55, 0.40,         // middle
@@ -76,6 +76,7 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
     hand.set_max_effort(500.0);
     hand.run();
@@ -102,16 +103,16 @@ int main(int argc, char** argv)
 
     // 2) Back to the open pose between the two passes, so the impedance pass starts from a
     //    position error rather than from where the position controller already parked.
-    JointPositionCommand open;
-    open.target.fill(0.0);
+    JointPositionCommand open(description);
+    open.target.assign(open.target.size(), 0.0);
     hand.set_command(open);
     std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
     // 3) Gains before the command. The stiffness is a level 0..1 of each joint's hard stiffness
     //    and the damping follows it — set here explicitly so this pass does not depend on
     //    whatever ran before it.
-    JointImpedanceConfig controller;
-    controller.stiffness.fill(0.5);
+    JointImpedanceConfig controller(description);
+    controller.stiffness.assign(controller.stiffness.size(), 0.5);
     hand.set_controller_config(controller);
 
     // 4) The same 16 numbers, assigned to the other struct. Nothing else changed.

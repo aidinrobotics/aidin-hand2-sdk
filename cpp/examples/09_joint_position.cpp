@@ -26,6 +26,7 @@
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -55,6 +56,7 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
     hand.set_max_effort(600.0);
     hand.run();
@@ -71,8 +73,8 @@ int main(int argc, char** argv)
         -0.04, 0.65, 0.50,        // ring
         -0.08, 0.75, 0.60};       // baby
 
-    JointPositionCommand open;
-    open.target.fill(0.0);
+    JointPositionCommand open(description);
+    open.target.assign(open.target.size(), 0.0);
 
     // 2) Reading the result back means crossing index spaces. The command is indexed by active
     //    joint and state.joints is indexed by joint, and the two differ because the passive
@@ -107,10 +109,10 @@ int main(int argc, char** argv)
     // 4) The workspace clamp. clamp() applies the projection to your own copy, which is the
     //    only way to see it before sending: set_command() runs the same projection internally
     //    and does not report what it changed.
-    JointPositionCommand over;
-    over.target.fill(3.0);  // rad, far past every joint limit
-    const std::array<double, kActiveJointCount> asked = over.target;
-    over.clamp();
+    JointPositionCommand over(description);
+    over.target.assign(over.target.size(), 3.0);  // rad, far past every joint limit
+    const std::vector<double> asked = over.target;
+    over.clamp(description);
     std::printf("[example] clamp() on a target of 3.0 rad everywhere, first 8 active joints:\n ");
     for (std::size_t j = 0; j < 8; ++j) std::printf("  %zu %+.3f", j, over.target[j]);
     std::printf("\n  [example] asked for %+.3f, and no exception was thrown\n\n", asked[0]);
@@ -118,8 +120,8 @@ int main(int argc, char** argv)
     // 5) Sending the unclamped target does the same thing without telling you. The pose the
     //    hand takes is the clamped one, so a target past the limits is not an error to handle
     //    but a target you did not choose.
-    JointPositionCommand unclamped;
-    unclamped.target.fill(3.0);
+    JointPositionCommand unclamped(description);
+    unclamped.target.assign(unclamped.target.size(), 3.0);
     hand.set_command(unclamped);
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     const HandState clamped_state = hand.get_state();
@@ -131,8 +133,8 @@ int main(int argc, char** argv)
     //    pose from step 4 rather than doing anything sudden.
     const std::uint64_t before = hand.get_diagnostics().rejected_command_count;
 
-    JointPositionCommand broken;
-    broken.target.fill(0.0);
+    JointPositionCommand broken(description);
+    broken.target.assign(broken.target.size(), 0.0);
     broken.target[5] = std::nan("");
     hand.set_command(broken);  // returns normally
     std::this_thread::sleep_for(std::chrono::milliseconds(300));

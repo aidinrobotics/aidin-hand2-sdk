@@ -32,7 +32,7 @@ namespace
 // Paste a trajectory exported from the GUI sequence tab here. The abduction joints
 // (thumb j2 and the j1 of every other finger) stay at 0
 struct Waypoint {
-  std::array<double, kActiveJointCount> target;   // rad
+  std::vector<double> target;   // rad
   int hold_ms;
 };
 

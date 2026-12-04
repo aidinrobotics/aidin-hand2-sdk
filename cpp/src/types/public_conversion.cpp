@@ -89,39 +89,53 @@ void to_public(const DiagnosticsSnapshot& snapshot, const HandDescription& descr
   out.rejected_command_count = snapshot.rejected_command_count;
 }
 
-JointImpedanceConfig to_public(const JointImpedanceSettings& settings)
+JointImpedanceConfig to_public(const JointImpedanceSettings& settings, const HandDescription& description)
 {
   JointImpedanceConfig config{};
-  config.stiffness = settings.stiffness;
+  copy_first(settings.stiffness, description.active_joint_count, config.stiffness);
   config.filter_enabled = settings.filter_enabled;
   config.cutoff_freq = settings.cutoff_freq;
   return config;
 }
 
+namespace
+{
+
+// A public vector into a fixed-size array, the slots past its length left at 0
+template <std::size_t N>
+std::array<double, N> fixed(const std::vector<double>& values)
+{
+  std::array<double, N> out{};
+  std::copy(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(std::min(values.size(), N)), out.begin());
+  return out;
+}
+
+}  // namespace
+
 JointPositionTarget to_target(const JointPositionCommand& command)
 {
-  return JointPositionTarget{command.target};
+  return JointPositionTarget{fixed<kActiveJointCount>(command.target)};
 }
 
 JointImpedanceTarget to_target(const JointImpedanceCommand& command)
 {
-  return JointImpedanceTarget{command.target};
+  return JointImpedanceTarget{fixed<kActiveJointCount>(command.target)};
 }
 
 ActuatorPositionTarget to_target(const ActuatorPositionCommand& command)
 {
-  return ActuatorPositionTarget{command.target};
+  return ActuatorPositionTarget{fixed<kActuatorCount>(command.target)};
 }
 
 ActuatorEffortTarget to_target(const ActuatorEffortCommand& command)
 {
-  return ActuatorEffortTarget{command.target};
+  return ActuatorEffortTarget{fixed<kActuatorCount>(command.target)};
 }
 
 JointImpedanceSettings to_settings(const JointImpedanceConfig& config)
 {
   JointImpedanceSettings settings{};
-  settings.stiffness = config.stiffness;
+  settings.stiffness = fixed<kActiveJointCount>(config.stiffness);
   settings.filter_enabled = config.filter_enabled;
   settings.cutoff_freq = config.cutoff_freq;
   return settings;

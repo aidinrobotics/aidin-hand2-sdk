@@ -108,8 +108,8 @@ int main(int argc, char** argv)
     //    The SDK still refuses the target, and the number says why: E205 is the call order
     //    being wrong, not the target.
     hand.run();
-    JointPositionCommand zero_pose;
-    zero_pose.target.fill(0.0);  // rad
+    JointPositionCommand zero_pose(hand.get_description());
+    zero_pose.target.assign(zero_pose.target.size(), 0.0);  // rad
     try {
       hand.set_command(zero_pose);
       std::printf("[example] the command was accepted, which the SDK is not supposed to allow yet\n");

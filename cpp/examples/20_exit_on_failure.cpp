@@ -57,8 +57,8 @@ int main(int argc, char** argv)
     hand.set_max_effort(600.0);   // percent of rated current
     hand.run();                   // returns once homing is done and the drives are enabled
 
-    JointPositionCommand open;
-    open.target.fill(0.0);
+    JointPositionCommand open(hand.get_description());
+    open.target.assign(open.target.size(), 0.0);
 
     JointPositionCommand close;
     close.target = {

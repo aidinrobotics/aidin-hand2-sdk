@@ -70,8 +70,8 @@ int main(int argc, char** argv)
 
     // 2) Every actuator gets an entry, and the ones that should not move get 0. An effort of 0
     //    is not a brake: the actuator is free, and gravity or a nudge will move it.
-    ActuatorEffortCommand command;
-    command.target.fill(0.0);
+    ActuatorEffortCommand command(hand.get_description());
+    command.target.assign(command.target.size(), 0.0);
 
     // 3) Pull one way, then the other, then release. The sign is the only thing that changes
     //    direction — there is no separate field for it.

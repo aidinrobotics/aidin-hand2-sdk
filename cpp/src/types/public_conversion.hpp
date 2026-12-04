@@ -19,8 +19,9 @@ void to_public(const HandSnapshot& snapshot, const HandDescription& description,
 void to_public(const TactileSnapshot& snapshot, const HandDescription& description, TactileState& out);
 void to_public(const DiagnosticsSnapshot& snapshot, const HandDescription& description, Diagnostics& out);
 
-[[nodiscard]] JointImpedanceConfig to_public(const JointImpedanceSettings& settings);
+[[nodiscard]] JointImpedanceConfig to_public(const JointImpedanceSettings& settings, const HandDescription& description);
 
+// After the caller has checked the length, which these do not
 [[nodiscard]] JointPositionTarget to_target(const JointPositionCommand& command);
 [[nodiscard]] JointImpedanceTarget to_target(const JointImpedanceCommand& command);
 [[nodiscard]] ActuatorPositionTarget to_target(const ActuatorPositionCommand& command);

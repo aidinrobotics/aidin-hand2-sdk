@@ -15,7 +15,6 @@
 // Needs a real hand. home() drives every finger into its hard stop, and the fingers then flex
 // against whatever is in the way — including your hand, gently, which is the point.
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -23,6 +22,7 @@
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -74,14 +74,14 @@ int main(int argc, char** argv)
 
     // 4) A per-actuator array for the other overload. The thumb carries the grasp, so it keeps
     //    the higher cap while the long fingers are held lower.
-    const std::array<double, kActuatorCount> per_actuator = {
+    const std::vector<double> per_actuator = {
         600.0, 600.0, 600.0, 600.0,   // thumb   a0 a1 a2 a3
         400.0, 400.0, 400.0,          // index   a1 a2 a3
         400.0, 400.0, 400.0,          // middle
         400.0, 400.0, 400.0,          // ring
         400.0, 400.0, 400.0};         // baby
     hand.set_max_effort(per_actuator);
-    const std::array<double, kActuatorCount> applied = hand.get_max_effort();
+    const std::vector<double> applied = hand.get_max_effort();
     std::printf("[example] per-actuator cap: thumb a0 %.0f, index a1 %.0f\n\n", applied[0], applied[4]);
 
     // 5) Bring the hand under control and home it, then flex every finger. From here on the
@@ -90,8 +90,8 @@ int main(int argc, char** argv)
     hand.run();
     hand.home();
 
-    JointPositionCommand flex;
-    flex.target.fill(0.0);
+    JointPositionCommand flex(hand.get_description());
+    flex.target.assign(flex.target.size(), 0.0);
     // Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]. The abduction joints
     // stay at 0, so only the flexion joints below are asked to move.
     for (const std::size_t j : {0u, 1u, 3u, 5u, 6u, 8u, 9u, 11u, 12u, 14u, 15u}) {

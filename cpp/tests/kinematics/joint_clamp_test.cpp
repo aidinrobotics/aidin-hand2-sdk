@@ -28,6 +28,9 @@ namespace
 
 int g_failures = 0;
 
+// Commands sized for Gen2, whose clamp table these checks read
+const HandDescription& gen2() { return get_description(HandModel::Gen2); }
+
 void check(bool ok, const char* what)
 {
   if (!ok) { std::printf("  FAIL: %s\n", what); ++g_failures; }
@@ -55,10 +58,10 @@ constexpr std::array<FingerUnderTest, 2> kFingers{{
 void clamp_target(const FingerUnderTest& finger, double flexion_deg, double abduction_deg,
                   double& out_flexion_deg, double& out_abduction_deg)
 {
-  JointPositionCommand command;
+  JointPositionCommand command(gen2());
   command.target[finger.flexion_slot]   = flexion_deg * kDeg2Rad;
   command.target[finger.abduction_slot] = abduction_deg * kDeg2Rad;
-  command.clamp();
+  command.clamp(gen2());
   out_flexion_deg   = command.target[finger.flexion_slot] / kDeg2Rad;
   out_abduction_deg = command.target[finger.abduction_slot] / kDeg2Rad;
 }
@@ -255,27 +258,27 @@ void test_symmetry_and_known_points()
 // 결합 없는 관절(상수 상한)도 같이 본다 — 표와 무관하지만 같은 clamp 호출이 담당한다.
 void test_independent_joint_limits()
 {
-  JointPositionCommand command;
+  JointPositionCommand command(gen2());
   for (double& value : command.target) value = 200.0 * kDeg2Rad;
-  command.clamp();
+  command.clamp(gen2());
   check(std::fabs(command.target[0] - kThumbJ0MaxDeg * kDeg2Rad) < 1e-12, "thumb j0 상한으로 안 붙었다");
   check(std::fabs(command.target[3] - kThumbJ3MaxDeg * kDeg2Rad) < 1e-12, "thumb j3 상한으로 안 붙었다");
   for (int base : {4, 7, 10, 13})
     check(std::fabs(command.target[base + 2] - kLongDistalMaxDeg * kDeg2Rad) < 1e-12, "long j3 상한으로 안 붙었다");
 
   for (double& value : command.target) value = -50.0 * kDeg2Rad;
-  command.clamp();
+  command.clamp(gen2());
   check(command.target[0] >= -1e-12 && command.target[3] >= -1e-12, "독립 관절 하한(0) 미달");
 
   // JointImpedance 도 같은 경계를 써야 한다.
-  JointImpedanceCommand position_like;
-  JointPositionCommand reference;
+  JointImpedanceCommand position_like(gen2());
+  JointPositionCommand reference(gen2());
   for (std::size_t slot = 0; slot < kActiveJointCount; ++slot) {
     position_like.target[slot] = 40.0 * kDeg2Rad;
     reference.target[slot]     = 40.0 * kDeg2Rad;
   }
-  position_like.clamp();
-  reference.clamp();
+  position_like.clamp(gen2());
+  reference.clamp(gen2());
   for (std::size_t slot = 0; slot < kActiveJointCount; ++slot)
     check(std::fabs(position_like.target[slot] - reference.target[slot]) < 1e-15,
           "JointImpedance 와 JointPosition 의 clamp 결과가 다르다");
@@ -296,17 +299,17 @@ void test_long_distal_floor()
   for (double flexion_deg = -4.0; flexion_deg <= 104.0; flexion_deg += 1.5)
     for (double abduction_deg = -40.0; abduction_deg <= 40.0; abduction_deg += 2.5)
       for (double distal_deg : {-20.0, 0.0}) {
-        JointPositionCommand command;
+        JointPositionCommand command(gen2());
         for (int base : kLongBases) {
           command.target[base]     = abduction_deg * kDeg2Rad;
           command.target[base + 1] = flexion_deg * kDeg2Rad;
           command.target[base + 2] = distal_deg * kDeg2Rad;
         }
-        command.clamp();
-        const std::array<int, kActuatorCount> at_clamped = ik_joint_to_actuator(HandModel::Gen2,command.target);
-        std::array<double, kActiveJointCount> bent_further = command.target;
+        command.clamp(gen2());
+        const std::vector<int> at_clamped = ik_joint_to_actuator(HandModel::Gen2,command.target);
+        std::vector<double> bent_further = command.target;
         for (int base : kLongBases) bent_further[base + 2] += 0.05 * kDeg2Rad;
-        const std::array<int, kActuatorCount> at_bent_further = ik_joint_to_actuator(HandModel::Gen2,bent_further);
+        const std::vector<int> at_bent_further = ik_joint_to_actuator(HandModel::Gen2,bent_further);
         for (int base : kLongBases) {
           // 능동 슬롯과 actuator 번호가 long finger 에서는 같다(d3 = base + 2).
           if (command.target[base + 2] > 1e-12 && at_clamped[base + 2] > kHomeStopCount) ++raised_past_floor;
@@ -326,11 +329,11 @@ void test_long_distal_floor()
   // 범위 안의 j3 는 그대로. 상한은 자세와 무관하게 80° 다 — 손으로 굽혀 본 스톱이 모든 abduction 에서
   // 80° ± 0.1° 였다.
   auto clamp_distal = [](double flexion_deg, double abduction_deg, double distal_deg) {
-    JointPositionCommand command;
+    JointPositionCommand command(gen2());
     command.target[4] = abduction_deg * kDeg2Rad;
     command.target[5] = flexion_deg * kDeg2Rad;
     command.target[6] = distal_deg * kDeg2Rad;
-    command.clamp();
+    command.clamp(gen2());
     return command.target[6] / kDeg2Rad;
   };
   check(std::fabs(clamp_distal(40.0, 0.0, 0.0) - 5.687) < 0.01, "flexion 40° 에서 j3 0 이 하한 5.687° 로 안 올라갔다");
@@ -343,9 +346,9 @@ void test_long_distal_floor()
   check(ceiling_moved == 0, "long j3 상한이 자세에 따라 80° 에서 벗어났다");
 
   // thumb j3 는 결합이 없어 굽힘과 무관하게 0 이 그대로다.
-  JointPositionCommand thumb;
+  JointPositionCommand thumb(gen2());
   thumb.target[1] = 30.0 * kDeg2Rad;
-  thumb.clamp();
+  thumb.clamp(gen2());
   check(std::fabs(thumb.target[3]) < 1e-12, "thumb j3 0 이 움직였다");
 }
 

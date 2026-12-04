@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 #include <aidin_hand2/hand/hand_kinematics.hpp>
 #include <aidin_hand2/types/description.hpp>
@@ -86,9 +87,9 @@ constexpr std::array<Pose, 4> kPosesDeg{{
     {10, 35, -6, 20,   -6, 45, 55,   7, 30, 25,  -4, 15, 45,   5, 40, 15},
 }};
 
-Pose pose_to_rad(const Pose& deg)
+std::vector<double> pose_to_rad(const Pose& deg)
 {
-  Pose r{};
+  std::vector<double> r(deg.size());
   for (std::size_t i = 0; i < deg.size(); ++i) r[i] = deg[i] * kDeg2Rad;
   return r;
 }
@@ -96,9 +97,9 @@ Pose pose_to_rad(const Pose& deg)
 // task-IK 출력(그 자체 calibrated 규약) → FK/ik_joint_to_actuator 규약으로 변환.
 // 위 BLOCKER 를 우회하기 위해서만 쓴다 — raw 를 경유해 두 규약을 잇는다.
 // (raw_active_joint_to_calibrated_active_joint 를 역산 → calibrated_joint_to_raw_joint 규약으로 재인코딩)
-Pose ik_convention_to_fk_convention(const Pose& ci)
+std::vector<double> ik_convention_to_fk_convention(const std::vector<double>& ci)
 {
-  Pose raw{}, cf{};
+  std::vector<double> raw(kActiveJointCount), cf(kActiveJointCount);
   // task-IK 규약 역산: raw = f^{-1}(cal_ik)
   raw[0] = -ci[0];
   raw[1] = -ci[1] - 13.9 * kDeg2Rad;
@@ -129,9 +130,9 @@ void test_fk_actuator_to_joint()
 {
   double worst_recover = 0.0;
   for (const Pose& deg : kPosesDeg) {
-    const Pose active = pose_to_rad(deg);
-    const std::array<int, kActuatorCount> encoder = ik_joint_to_actuator(kModel,active);
-    const std::array<double, kJointCount> joint = fk_actuator_to_joint(kModel,encoder);
+    const std::vector<double> active = pose_to_rad(deg);
+    const std::vector<int> encoder = ik_joint_to_actuator(kModel,active);
+    const std::vector<double> joint = fk_actuator_to_joint(kModel,encoder);
 
     // 21 joint 전부 유한.
     bool all_finite = true;
@@ -164,14 +165,14 @@ void test_fk_actuator_to_joint()
 // ── 2) 조립 FK: encoder → 15 fingertip task ───────────────────────────────────────
 void test_fk_actuator_to_task()
 {
-  const std::array<int, kActuatorCount> enc_a =
+  const std::vector<int> enc_a =
       ik_joint_to_actuator(kModel,pose_to_rad(kPosesDeg[1]));
-  const std::array<int, kActuatorCount> enc_b =
+  const std::vector<int> enc_b =
       ik_joint_to_actuator(kModel,pose_to_rad(kPosesDeg[2]));
 
-  const std::array<double, kTaskCount> task_a  = fk_actuator_to_task(kModel,enc_a);
-  const std::array<double, kTaskCount> task_a2 = fk_actuator_to_task(kModel,enc_a);
-  const std::array<double, kTaskCount> task_b  = fk_actuator_to_task(kModel,enc_b);
+  const std::vector<double> task_a  = fk_actuator_to_task(kModel,enc_a);
+  const std::vector<double> task_a2 = fk_actuator_to_task(kModel,enc_a);
+  const std::vector<double> task_b  = fk_actuator_to_task(kModel,enc_b);
 
   bool all_finite = true;
   for (double v : task_a) all_finite = all_finite && std::isfinite(v);
@@ -199,12 +200,12 @@ void test_ik_task_and_oriented()
   double worst_oriented_rt = 0.0;
 
   for (const Pose& deg : kPosesDeg) {
-    const std::array<int, kActuatorCount> enc = ik_joint_to_actuator(kModel,pose_to_rad(deg));
-    const std::array<double, kTaskCount> task = fk_actuator_to_task(kModel,enc);
+    const std::vector<int> enc = ik_joint_to_actuator(kModel,pose_to_rad(deg));
+    const std::vector<double> task = fk_actuator_to_task(kModel,enc);
 
     // --- xyz IK: 유한 + 결정적 ---
-    const std::array<double, kActiveJointCount> j_xyz  = ik_task_to_joint(kModel,task);
-    const std::array<double, kActiveJointCount> j_xyz2 = ik_task_to_joint(kModel,task);
+    const std::vector<double> j_xyz  = ik_task_to_joint(kModel,task);
+    const std::vector<double> j_xyz2 = ik_task_to_joint(kModel,task);
     bool finite_xyz = true;
     for (double v : j_xyz) finite_xyz = finite_xyz && std::isfinite(v);
     check(finite_xyz, "ik_task_to_joint: 비유한 해");
@@ -226,7 +227,7 @@ void test_ik_task_and_oriented()
 
     // --- oriented IK: thumb 6-D pose(위치+방향) + 손가락 xyz ---
     // task[0..2] = thumb xyz, task[3..14] = 손가락 4×xyz.
-    std::array<double, kOrientedTaskCount> ot{};
+    std::vector<double> ot(kOrientedTaskCount);
     ot[0] = task[0]; ot[1] = task[1]; ot[2] = task[2];
     ot[3] = 0.2; ot[4] = -0.3; ot[5] = 0.9;              // thumb 방향(비단위 — 내부 정규화)
     for (int f = 0; f < 4; ++f) {
@@ -235,8 +236,8 @@ void test_ik_task_and_oriented()
       ot[8 + 3 * f] = task[5 + 3 * f];
     }
 
-    const std::array<double, kActiveJointCount> j_or  = ik_oriented_task_to_joint(kModel,ot);
-    const std::array<double, kActiveJointCount> j_or2 = ik_oriented_task_to_joint(kModel,ot);
+    const std::vector<double> j_or  = ik_oriented_task_to_joint(kModel,ot);
+    const std::vector<double> j_or2 = ik_oriented_task_to_joint(kModel,ot);
     bool finite_or = true;
     for (double v : j_or) finite_or = finite_or && std::isfinite(v);
     check(finite_or, "ik_oriented_task_to_joint: 비유한 해");
@@ -244,9 +245,9 @@ void test_ik_task_and_oriented()
           "ik_oriented_task_to_joint: 비결정적");
 
     // 방향 정규화 불변: 비단위 방향은 그 정규화판과 같은 해를 줘야 한다(헤더 규약).
-    std::array<double, kOrientedTaskCount> ot_scaled = ot;
+    std::vector<double> ot_scaled = ot;
     ot_scaled[3] *= 2.0; ot_scaled[4] *= 2.0; ot_scaled[5] *= 2.0;
-    const std::array<double, kActiveJointCount> j_or_scaled =
+    const std::vector<double> j_or_scaled =
         ik_oriented_task_to_joint(kModel,ot_scaled);
     check(max_abs_diff(j_or.data(), j_or_scaled.data(), kActiveJointCount) < 1e-9,
           "oriented IK: 방향 스케일에 해가 달라짐(정규화 안 됨)");
@@ -256,9 +257,9 @@ void test_ik_task_and_oriented()
           "oriented/xyz 손가락 해 불일치");
 
     // 방향을 크게 바꾸면 thumb 해가 바뀌어야 한다(방향이 실제로 반영됨).
-    std::array<double, kOrientedTaskCount> ot_dir = ot;
+    std::vector<double> ot_dir = ot;
     ot_dir[3] = 0.9; ot_dir[4] = 0.1; ot_dir[5] = 0.2;
-    const std::array<double, kActiveJointCount> j_or_dir = ik_oriented_task_to_joint(kModel,ot_dir);
+    const std::vector<double> j_or_dir = ik_oriented_task_to_joint(kModel,ot_dir);
     check(max_abs_diff(j_or.data(), j_or_dir.data(), 4) > 1e-3,
           "oriented IK: thumb 방향 변화에 해가 반응 안 함");
 

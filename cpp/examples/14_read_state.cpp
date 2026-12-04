@@ -87,8 +87,8 @@ int main(int argc, char** argv)
     hand.run();
     hand.home();
 
-    JointPositionCommand flex;
-    flex.target.fill(0.0);
+    JointPositionCommand flex(hand.get_description());
+    flex.target.assign(flex.target.size(), 0.0);
     flex.target[kActive] = 35.0 * 3.14159265358979323846 / 180.0;  // rad, index finger flexion
     hand.set_command(flex);
 

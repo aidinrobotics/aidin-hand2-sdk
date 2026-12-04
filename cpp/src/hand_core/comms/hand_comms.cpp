@@ -5,6 +5,7 @@
 #include <net/if.h>
 #include <time.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -47,12 +48,13 @@ std::vector<std::string> list_can_interfaces()
 
 }  // namespace
 
-HandComms::HandComms(HandConfig config)
+HandComms::HandComms(HandConfig config, std::size_t actuator_count)
 : config_(std::move(config)), protocol_(config_.hand_side)
 {
   // Out of range indices are warned about and dropped
+  const auto bound = static_cast<int>(std::min(actuator_count, kActuatorCount));
   for (const int actuator_index : config_.disabled_actuators) {
-    if (actuator_index < 0 || actuator_index >= static_cast<int>(kActuatorCount)) {
+    if (actuator_index < 0 || actuator_index >= bound) {
       log_warn(config_.hand_side, "disabled_actuators: ignoring out-of-range index " + std::to_string(actuator_index));
       continue;
     }

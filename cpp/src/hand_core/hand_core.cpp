@@ -15,6 +15,7 @@
 #include "hand_core/lifecycle/action_check.hpp"
 #include "hand_core/model/model_composition.hpp"
 #include "hand_core/util/monotonic_clock.hpp"
+#include "hand_core/kinematics/joint_clamp.hpp"
 #include "logging/log.hpp"
 #include "types/public_conversion.hpp"
 
@@ -61,8 +62,11 @@ constexpr std::uint16_t kFirstDeviceErrorCode = 300;
 bool workspace_clamp_enabled(HandSide side);
 
 // A non-finite target would reach a static_cast below, which is undefined behaviour
-template <std::size_t Size>
-bool all_finite(const std::array<double, Size>& values);
+template <class Values>
+bool all_finite(const Values& values);
+
+// E109 when an array has another length than the hand model's, what naming it in the message
+Status check_length(std::size_t size, std::size_t expected, const char* what);
 
 // Joint stiffness in [0, 1] and cutoff_freq >= 0, all finite
 Status check_joint_impedance(const JointImpedanceConfig& config);
@@ -100,7 +104,7 @@ HandCore::HandCore(const HandConfig& config)
 }
 
 HandCore::HandCore(const HandConfig& config, const ModelComposition& composition)
-: comms_(config),
+: comms_(config, composition.description.actuator_count),
   rt_cpu_affinity_(config.rt_cpu_affinity),
   auto_home_(config.auto_home),
   workspace_clamp_(workspace_clamp_enabled(config.hand_side)),
@@ -120,6 +124,9 @@ HandCore::HandCore(const HandConfig& config, const ModelComposition& composition
   // Seed the buffer so the RT first cycle reads Idle at the default effort
   staging_command_.max_effort_pct.fill(kDefaultMaxEffort);
   command_buffer_.write(staging_command_);
+
+  // The model's default gains, which connect() puts on the wire with the staged command
+  staging_controller_config_.joint_impedance = to_settings(JointImpedanceConfig(description_));
 
   exit_slot_ = acquire_exit_slot(hand_side_, this, [](void* core) { static_cast<HandCore*>(core)->close(); });
   if (exit_slot_ == nullptr) {
@@ -340,8 +347,15 @@ Status HandCore::set_command(const Idle& command)
   return {};
 }
 
+// The length goes first, so that a wrong one is reported in any lifecycle and is never counted as
+// rejected. The checks and the conversion work on fixed-size copies, so a call allocates nothing
+
 Status HandCore::set_command(const JointPositionCommand& command)
 {
+  const std::size_t expected = description_.active_joint_count;
+  if (Status length = check_length(command.target.size(), expected, "cannot set command: target"); !length.ok()) {
+    return length;
+  }
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
     return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
@@ -349,10 +363,10 @@ Status HandCore::set_command(const JointPositionCommand& command)
   last_command_was_rejected_.store(false, std::memory_order_relaxed);
 
   // Pull the target into the reachable workspace before storing
-  JointPositionCommand clamped_command = command;
-  if (workspace_clamp_) clamped_command.clamp();
+  JointPositionTarget target = to_target(command);
+  if (workspace_clamp_) clamp_active_joint_targets(target.target);
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = to_target(clamped_command);
+  staging_command_.controller = target;
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -360,16 +374,20 @@ Status HandCore::set_command(const JointPositionCommand& command)
 
 Status HandCore::set_command(const JointImpedanceCommand& command)
 {
+  const std::size_t expected = description_.active_joint_count;
+  if (Status length = check_length(command.target.size(), expected, "cannot set command: target"); !length.ok()) {
+    return length;
+  }
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
     return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
   last_command_was_rejected_.store(false, std::memory_order_relaxed);
 
-  JointImpedanceCommand clamped_command = command;
-  if (workspace_clamp_) clamped_command.clamp();
+  JointImpedanceTarget target = to_target(command);
+  if (workspace_clamp_) clamp_active_joint_targets(target.target);
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = to_target(clamped_command);
+  staging_command_.controller = target;
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -377,18 +395,22 @@ Status HandCore::set_command(const JointImpedanceCommand& command)
 
 Status HandCore::set_command(const ActuatorPositionCommand& command)
 {
+  const std::size_t expected = description_.actuator_count;
+  if (Status length = check_length(command.target.size(), expected, "cannot set command: target"); !length.ok()) {
+    return length;
+  }
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
     return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
   }
   last_command_was_rejected_.store(false, std::memory_order_relaxed);
   // Only a caller's target is raised: the SDK's own hold before homing has no hard stop to keep off
-  ActuatorPositionCommand raised_command = command;
-  for (double& target : raised_command.target) {
-    target = std::max(target, static_cast<double>(kMinTargetCount));
+  ActuatorPositionTarget target = to_target(command);
+  for (std::size_t i = 0; i < expected; ++i) {
+    target.target[i] = std::max(target.target[i], static_cast<double>(kMinTargetCount));
   }
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = to_target(raised_command);
+  staging_command_.controller = target;
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -396,6 +418,10 @@ Status HandCore::set_command(const ActuatorPositionCommand& command)
 
 Status HandCore::set_command(const ActuatorEffortCommand& command)
 {
+  const std::size_t expected = description_.actuator_count;
+  if (Status length = check_length(command.target.size(), expected, "cannot set command: target"); !length.ok()) {
+    return length;
+  }
   if (Status allowed = check_allowed(HandAction::SetCommand); !allowed.ok()) return allowed;
   if (!is_command_valid(command)) {
     return drop_invalid_command(hand_side_, count_rejected_command_, last_command_was_rejected_);
@@ -410,18 +436,24 @@ Status HandCore::set_command(const ActuatorEffortCommand& command)
 
 // ---------------------------------- Config ----------------------------------
 
-Status HandCore::set_max_effort(const std::array<double, kActuatorCount>& limit)
+Status HandCore::set_max_effort(const std::vector<double>& limit)
 {
   if (request_destroy_.load()) {
     return hand_destroyed();
+  }
+  const std::size_t expected = description_.actuator_count;
+  if (Status length = check_length(limit.size(), expected, "cannot set max effort: limit"); !length.ok()) {
+    return length;
   }
   if (!all_finite(limit)) {
     return {error_code::kMaxEffortInvalid, "cannot set max effort: limit contains NaN/Inf"};
   }
 
   // Bound here so everything downstream only ever sees [0, kMaxEffortLimit]
-  std::array<double, kActuatorCount> clamped = limit;
-  for (double& value : clamped) value = std::clamp(value, 0.0, kMaxEffortLimit);
+  std::array<double, kActuatorCount> clamped{};
+  for (std::size_t i = 0; i < expected && i < clamped.size(); ++i) {
+    clamped[i] = std::clamp(limit[i], 0.0, kMaxEffortLimit);
+  }
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.max_effort_pct = clamped;
   command_buffer_.write(staging_command_);
@@ -449,6 +481,11 @@ Status HandCore::set_controller_config(const JointImpedanceConfig& config)
   if (request_destroy_.load()) {
     return hand_destroyed();
   }
+  const std::size_t expected = description_.active_joint_count;
+  if (Status length = check_length(config.stiffness.size(), expected, "cannot set controller config: stiffness");
+      !length.ok()) {
+    return length;
+  }
   if (Status joint = check_joint_impedance(config); !joint.ok()) return joint;
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_controller_config_.joint_impedance = to_settings(config);
@@ -456,10 +493,12 @@ Status HandCore::set_controller_config(const JointImpedanceConfig& config)
   return {};
 }
 
-std::array<double, kActuatorCount> HandCore::max_effort() const
+std::vector<double> HandCore::max_effort() const
 {
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  return staging_command_.max_effort_pct;
+  const auto& limit = staging_command_.max_effort_pct;
+  const std::size_t count = std::min(description_.actuator_count, limit.size());
+  return std::vector<double>(limit.begin(), limit.begin() + static_cast<std::ptrdiff_t>(count));
 }
 
 JointPositionConfig HandCore::joint_position_config() const
@@ -471,7 +510,7 @@ JointPositionConfig HandCore::joint_position_config() const
 JointImpedanceConfig HandCore::joint_impedance_config() const
 {
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  return to_public(staging_controller_config_.joint_impedance);
+  return to_public(staging_controller_config_.joint_impedance, description_);
 }
 
 // --------------------------------- Tactile ----------------------------------
@@ -1213,11 +1252,18 @@ bool workspace_clamp_enabled(HandSide side)
   return false;
 }
 
-template <std::size_t Size>
-bool all_finite(const std::array<double, Size>& values)
+template <class Values>
+bool all_finite(const Values& values)
 {
   for (const double value : values) if (!std::isfinite(value)) return false;
   return true;
+}
+
+Status check_length(std::size_t size, std::size_t expected, const char* what)
+{
+  if (size == expected) return {};
+  return {error_code::kArrayLengthInvalid,
+          std::string(what) + " has " + std::to_string(size) + " values, expected " + std::to_string(expected)};
 }
 
 Status check_joint_impedance(const JointImpedanceConfig& config)

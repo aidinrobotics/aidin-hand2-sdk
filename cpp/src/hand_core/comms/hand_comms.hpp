@@ -28,7 +28,8 @@ class HandComms {
  public:
   // -------------------------------- Lifetime --------------------------------
 
-  explicit HandComms(HandConfig config);
+  // actuator_count is the hand model's, the bound of disabled_actuators
+  HandComms(HandConfig config, std::size_t actuator_count);
   ~HandComms();
 
   // Transport cannot move and HandCore holds this by value, so neither copy nor move is allowed

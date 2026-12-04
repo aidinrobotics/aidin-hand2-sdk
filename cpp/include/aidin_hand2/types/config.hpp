@@ -122,11 +122,15 @@ struct JointPositionConfig {
 };
 
 struct JointImpedanceConfig {
+  // Empty, which set_controller_config() refuses with E109
+  JointImpedanceConfig() = default;
+
+  // The model default, 0.8 on every active joint
+  explicit JointImpedanceConfig(const HandDescription& description) : stiffness(description.active_joint_count, 0.8) {}
+
   // Per active joint, in the order of JointImpedanceCommand::target
   // 0..1, 1 = the joint's hard stiffness
-  std::array<double, kActiveJointCount> stiffness{
-      0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8,
-      0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8};
+  std::vector<double> stiffness{};
 
   // Target low-pass, the joint position controller's without the deadband
   bool filter_enabled{true};

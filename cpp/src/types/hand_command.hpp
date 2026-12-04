@@ -47,9 +47,17 @@ inline CommandMode to_command_mode(const ControllerCommand& command)
       command);
 }
 
+// The stiffness a loop starts from before the staged config reaches it, JointImpedanceConfig(description)'s
+constexpr std::array<double, kActiveJointCount> default_stiffness()
+{
+  std::array<double, kActiveJointCount> stiffness{};
+  for (double& value : stiffness) value = 0.8;
+  return stiffness;
+}
+
 // JointImpedanceConfig with a fixed-size stiffness, starting from the public defaults
 struct JointImpedanceSettings {
-  std::array<double, kActiveJointCount> stiffness = JointImpedanceConfig{}.stiffness;
+  std::array<double, kActiveJointCount> stiffness = default_stiffness();
   bool filter_enabled = JointImpedanceConfig{}.filter_enabled;
   double cutoff_freq = JointImpedanceConfig{}.cutoff_freq;
 };

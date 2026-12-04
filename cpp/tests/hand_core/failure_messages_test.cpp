@@ -235,7 +235,7 @@ void test_destroy_in_progress()
   HandCore core(config_without_auto_home());
   Peer::set_destroying(core);
 
-  check_status(core.set_max_effort(std::array<double, kActuatorCount>{}), 207,
+  check_status(core.set_max_effort(std::vector<double>(16, 0.0)), 207,
                "cannot use hand: hand is destroyed", "set_max_effort() during destroy");
   check_status(core.set_controller_config(JointPositionConfig{}), 207,
                "cannot use hand: hand is destroyed", "set_controller_config(JointPositionConfig) during destroy");

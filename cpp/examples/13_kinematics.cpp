@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <csignal>
 #include <string>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -52,7 +53,7 @@ int main(int argc, char** argv)
   const HandModel hand_model = *parsed;
 
   // 1) A pose in joint space, the same 16 active joints a command carries.
-  const std::array<double, kActiveJointCount> pose = {
+  const std::vector<double> pose = {
       0.20, 0.35, 0.10, 0.25,   // thumb   j0 j1 j2 j3
       0.08, 0.45, 0.30,         // index   j1 j2 j3
       0.04, 0.55, 0.40,         // middle
@@ -61,7 +62,7 @@ int main(int argc, char** argv)
 
   // 2) Joint angles to encoder counts. The result is integer counts, because that is what goes
   //    into a CAN frame, and there are 16 of them — one per actuator.
-  const std::array<int, kActuatorCount> encoder = ik_joint_to_actuator(hand_model, pose);
+  const std::vector<int> encoder = ik_joint_to_actuator(hand_model, pose);
 
   std::printf("[example] ik_joint_to_actuator, %zu counts:\n ", kActuatorCount);
   for (std::size_t a = 0; a < kActuatorCount; ++a) {
@@ -72,7 +73,7 @@ int main(int argc, char** argv)
 
   // 3) Back the other way. This returns 21 entries rather than 16: the passive joint
   //    of each digit comes out too, and it was never an input.
-  const std::array<double, kJointCount> joints = fk_actuator_to_joint(hand_model, encoder);
+  const std::vector<double> joints = fk_actuator_to_joint(hand_model, encoder);
 
   std::printf("[example] fk_actuator_to_joint, %zu angles in rad:\n ", kJointCount);
   for (std::size_t j = 0; j < kJointCount; ++j) {
@@ -114,8 +115,8 @@ int main(int argc, char** argv)
   for (const std::size_t j : {4u, 8u, 12u, 16u, 20u}) std::printf("  j%zu %+.4f", j, joints[j]);
   std::printf("\n\n");
 
-  // 8) So a forward result cannot fill a command target. The compiler stops the assignment
-  //    because 21 and 16 differ, and copying the first 16 compiles while shifting every joint
+  // 8) So a forward result cannot fill a command target. set_command() refuses it with E109
+  //    because 21 and 16 differ, and copying the first 16 is accepted while shifting every joint
   //    after the thumb — pick the entries out by index, as step 5 did.
   std::printf("[example] drop the passive entries by index, do not truncate the array\n\n");
 
@@ -135,12 +136,12 @@ int main(int argc, char** argv)
 
     // 10) position_count is double, because it is a measurement, and the conversion takes int.
     //     Round rather than truncate, so a count of 8191.6 does not become 8191.
-    std::array<int, kActuatorCount> measured{};
+    std::vector<int> measured(hand.get_description().actuator_count);
     for (std::size_t a = 0; a < kActuatorCount; ++a) {
       measured[a] = static_cast<int>(std::lround(state.actuators.position_count[a]));
     }
 
-    const std::array<double, kJointCount> computed = fk_actuator_to_joint(hand_model, measured);
+    const std::vector<double> computed = fk_actuator_to_joint(hand_model, measured);
 
     // 11) The SDK filled state.joints with this call, so the two columns agree except where a
     //     cycle landed between the read and the rounding.

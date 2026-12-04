@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 #include <aidin_hand2/hand/hand_kinematics.hpp>  // public FK, to show the NaN
 #include <aidin_hand2/types/command.hpp>
@@ -143,9 +144,8 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
   // JointImpedance (CST): faulted gets 0 even where the impedance law gives a torque
   {
     // Every joint at 20 deg, far from target 0, a large torque at the default stiffness
-    std::array<double, kActiveJointCount> bent{};
-    bent.fill(20.0 * 3.14159265358979323846 / 180.0);
-    const std::array<int, kActuatorCount> count = ik_joint_to_actuator(HandModel::Gen2, bent);
+    const std::vector<double> bent(kActiveJointCount, 20.0 * 3.14159265358979323846 / 180.0);
+    const std::vector<int> count = ik_joint_to_actuator(HandModel::Gen2, bent);
     HandSnapshot state = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = count[i];
     HandCoreTestPeer::fill_joint_state(core, state);
@@ -169,8 +169,7 @@ void test_fk_nan_does_not_propagate()
 {
   // This encoder count does make the public FK return NaN, the hazard the guard defends against
   constexpr int kImplausibleEncoder = 1000000;  // unreachable, thumb and finger FK not finite
-  std::array<int, kActuatorCount> encoder{};
-  encoder.fill(kImplausibleEncoder);
+  const std::vector<int> encoder(kActuatorCount, kImplausibleEncoder);
   const auto fk_joints = aidin_hand2::fk_actuator_to_joint(HandModel::Gen2, encoder);
   bool fk_has_nonfinite = false;
   for (double value : fk_joints) if (!std::isfinite(value)) fk_has_nonfinite = true;

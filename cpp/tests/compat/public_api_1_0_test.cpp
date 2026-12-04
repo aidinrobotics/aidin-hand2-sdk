@@ -297,18 +297,19 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
 
   // Commands
   hand.set_command(Idle{});
-  JointPositionCommand joint_position{};
+  const HandDescription& description = hand.get_description();
+  JointPositionCommand joint_position(description);
   joint_position.target[0] = 0.1;
-  joint_position.clamp();
+  joint_position.clamp(description);
   hand.set_command(joint_position);
-  JointImpedanceCommand joint_impedance{};
+  JointImpedanceCommand joint_impedance(description);
   joint_impedance.target[0] = 0.1;
-  joint_impedance.clamp();
+  joint_impedance.clamp(description);
   hand.set_command(joint_impedance);
-  ActuatorPositionCommand actuator_position{};
+  ActuatorPositionCommand actuator_position(description);
   actuator_position.target[0] = 1000.0;
   hand.set_command(actuator_position);
-  ActuatorEffortCommand actuator_effort{};
+  ActuatorEffortCommand actuator_effort(description);
   actuator_effort.target[0] = 100.0;
   hand.set_command(actuator_effort);
   use(hand.get_command_mode());

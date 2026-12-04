@@ -53,18 +53,18 @@ int main(int argc, char** argv)
         true,  false, false};         // baby:   [j1=abd] j2 j3
     constexpr double kTargetRad = 50.0 * 3.14159265358979323846 / 180.0;
 
-    JointPositionCommand cmd;
+    JointPositionCommand cmd(hand.get_description());
 
     for (std::size_t j = 0; j < kActiveJointCount; ++j) {
       if (is_abduction[j]) continue;
 
-      cmd.target.fill(0.0);
+      cmd.target.assign(cmd.target.size(), 0.0);
       cmd.target[j] = kTargetRad;
       // A target outside the workspace is clamped for you
       hand.set_command(cmd);
       std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
-      cmd.target.fill(0.0);
+      cmd.target.assign(cmd.target.size(), 0.0);
       hand.set_command(cmd);
       std::this_thread::sleep_for(std::chrono::milliseconds(1500));
 

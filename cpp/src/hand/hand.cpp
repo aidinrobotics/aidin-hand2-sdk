@@ -104,17 +104,15 @@ void Hand::set_command(const ActuatorEffortCommand& command)
 
 void Hand::set_max_effort(double limit)
 {
-  std::array<double, kActuatorCount> limits;
-  limits.fill(limit);
-  set_max_effort(limits);
+  set_max_effort(std::vector<double>(description_->actuator_count, limit));
 }
 
-void Hand::set_max_effort(const std::array<double, kActuatorCount>& limit)
+void Hand::set_max_effort(const std::vector<double>& limit)
 {
   guard_boundary(side_, "set max effort", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_max_effort(limit); }); });
 }
 
-std::array<double, kActuatorCount> Hand::get_max_effort() const
+std::vector<double> Hand::get_max_effort() const
 {
   return guard_boundary(side_, "read max effort", [&] { return lock_core(core_, side_)->max_effort(); });
 }

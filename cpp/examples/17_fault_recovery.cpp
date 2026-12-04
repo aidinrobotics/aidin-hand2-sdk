@@ -106,8 +106,8 @@ int main(int argc, char** argv)
         true,  false, false};         // baby:   [j1=abd] j2 j3
     constexpr double kHoldRad = 15.0 * 3.14159265358979323846 / 180.0;
 
-    JointPositionCommand cmd;
-    cmd.target.fill(0.0);
+    JointPositionCommand cmd(hand.get_description());
+    cmd.target.assign(cmd.target.size(), 0.0);
     for (std::size_t j = 0; j < kActiveJointCount; ++j)
       if (!is_abduction[j]) cmd.target[j] = kHoldRad;
 
