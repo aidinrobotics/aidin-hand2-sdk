@@ -16,7 +16,7 @@
 namespace aidin_hand2::error_code
 {
 
-// ------------------------------ E1xx Arguments ------------------------------
+// ----------------------- E1xx Arguments and settings ------------------------
 
 constexpr std::uint16_t kInterfaceNameEmpty          = 101;
 constexpr std::uint16_t kHandSideInvalid             = 102;
@@ -66,14 +66,14 @@ constexpr std::uint16_t kOtherMaster                 = 307;
 constexpr std::uint16_t kAutoNoInterface             = 308;
 constexpr std::uint16_t kAutoNoHand                  = 309;
 
-// -------------------------------- E4xx Link ---------------------------------
+// ---------------------------- E4xx Communication ----------------------------
 
 constexpr std::uint16_t kNoFirstFrame                = 401;
 constexpr std::uint16_t kQuickStopUnconfirmed        = 402;
 constexpr std::uint16_t kReceiveLost                 = 403;
 constexpr std::uint16_t kTransmitFailed              = 404;
 
-// ------------------------------ E5xx Actuators ------------------------------
+// ------------------------------ E5xx Actuator -------------------------------
 
 constexpr std::uint16_t kNoResponse                  = 501;
 
@@ -90,12 +90,12 @@ constexpr std::uint16_t kErrorClearFailed            = 506;
 // Actuator errors or enable losses while running reached the safety policy limit
 constexpr std::uint16_t kErrorLimitReached           = 507;
 
-// --------------------------- E6xx SDK control loop --------------------------
+// ------------------- E6xx Control and communication loop --------------------
 
 constexpr std::uint16_t kThreadStartFailed           = 601;
 constexpr std::uint16_t kControlLoopTerminated       = 602;
 
-// ------------------------------ E9xx Unexpected -----------------------------
+// -------------------------- E9xx Unexpected errors --------------------------
 
 constexpr std::uint16_t kUnexpectedException         = 901;
 

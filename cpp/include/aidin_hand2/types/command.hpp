@@ -54,7 +54,7 @@ struct JointPositionCommand {
 };
 
 // Target in rad, clamp() pulls it into the reachable workspace
-// Gains live in ControllerConfig
+// Gains live in JointImpedanceConfig
 struct JointImpedanceCommand {
   // Sized by the hand: JointImpedanceCommand command(hand.get_description())
   JointImpedanceCommand() = delete;

@@ -31,7 +31,7 @@ class AIDIN_HAND2_EXPORT HandManager {
 
   // --------------------------------- Hands ----------------------------------
 
-  // Validate the config and allocate a core
+  // Allocate a core for a config the HandConfig constructor has checked
   [[nodiscard]] Hand create(const HandConfig& config);
 
   // Close the core and drop it from the registry, invalidating the handle (blocking)
