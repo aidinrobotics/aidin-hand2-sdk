@@ -119,14 +119,14 @@ palm side. The thumb is set upright beside the hand so its
 pads face you.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
-  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor numbers">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_area_dark.svg">
+  <img src="../assets/specification/tactile_area.svg" alt="AIDIN Hand Gen2 taxel numbers by tactile area">
 </picture>
 
 The `tactile` field of [`HandState`](07_cpp_api_reference/types_state.md#handstate) holds the taxel values
 by area, and a [`TactileArea`](07_cpp_api_reference/types_description.md#enum-tactilearea) value selects the
-area. Each figure number is the index within its area. The palm is one area of 58 taxels, numbered 0~57
-through palm1 upper, palm1 lower and palm2 in the figure.
+area. Each figure number is the index within its area. The palm is one area of 58 taxels, and the bracket in
+the figure spans its numbers 0~57.
 
 The `tactile_areas` and `tactile_area_sizes` fields of
 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) list the areas and the number of

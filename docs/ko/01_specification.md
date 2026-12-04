@@ -113,14 +113,13 @@ actuator 배열의 길이는 16이고, finger 순서는 active joint와 같습�
 그림의 번호 하나가 taxel(감지 점) 하나입니다. 다음 그림은 양손을 손바닥 쪽에서 본 모습입니다. thumb은 패드가 보이도록 손에서 떼어 옆에 세웠습니다.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
-  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor 번호">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_area_dark.svg">
+  <img src="../assets/specification/tactile_area.svg" alt="AIDIN Hand Gen2 tactile 영역별 taxel 번호">
 </picture>
 
 [`HandState`](07_cpp_api_reference/types_state.md#handstate)의 `tactile` 필드는 영역별 taxel 값을 담고, 영역은
 [`TactileArea`](07_cpp_api_reference/types_description.md#enum-tactilearea) 값으로 고릅니다. 그림 번호는 영역 안의
-인덱스와 같습니다. palm은 taxel 58개가 한 영역이며, 번호는 그림의 palm1 upper·palm1 lower·palm2를 차례로 이어
-0~57입니다.
+인덱스와 같습니다. palm은 taxel 58개가 한 영역이며, 그림의 괄호선이 palm 번호 0~57의 범위입니다.
 
 영역 목록과 영역별 taxel 수는 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription)의
 `tactile_areas`·`tactile_area_sizes` 필드에 있습니다. 다음 표는 `HandModel::Gen2`와 `HandModel::Gen2B`의 값입니다.
