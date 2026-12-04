@@ -10,7 +10,9 @@
 #include <aidin_hand2/aidin_hand2.hpp>
 
 #include "hand_core/comms/canfd/protocol.hpp"
+#include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/model/model_composition.hpp"
+#include "types/hand_snapshot.hpp"
 
 namespace
 {
@@ -155,6 +157,33 @@ void test_model(HandModel model, const std::string& name)
   check_against_internal(d, name);
 }
 
+// The realtime path holds every model in fixed arrays, so no description may count past them
+// Walks every HandModel value up to the first one get_description() refuses, so a new model is in
+void test_within_capacity()
+{
+  int models = 0;
+  for (int value = 0;; ++value) {
+    const HandDescription* d = nullptr;
+    try {
+      d = &get_description(static_cast<HandModel>(value));
+    } catch (const Exception&) {
+      break;
+    }
+    ++models;
+    const std::string name = "model " + std::to_string(value);
+    check(d->actuator_count <= kActuatorCount, name + " actuators fit");
+    check(d->joint_count <= kJointCount, name + " joints fit");
+    check(d->active_joint_count <= kActiveJointCount, name + " active joints fit");
+    check(d->finger_count <= kFingerCount, name + " fingers fit");
+    check(d->taxel_count <= kTaxelCapacity, name + " taxels fit");
+    check(d->frame_names.size() <= kFrameCapacity, name + " frames fit");
+    check(d->task_count <= static_cast<std::size_t>(kinematics::TASK_NUM), name + " tasks fit");
+    check(d->oriented_task_count <= static_cast<std::size_t>(kinematics::ORIENTED_TASK_NUM),
+          name + " oriented tasks fit");
+  }
+  check(models == 2, "two models are described, got " + std::to_string(models));
+}
+
 void test_invalid_model()
 {
   try {
@@ -190,6 +219,7 @@ int main()
 {
   test_model(HandModel::Gen2, "Gen2");
   test_model(HandModel::Gen2B, "Gen2B");
+  test_within_capacity();
   test_invalid_model();
   test_hand_keeps_description();
   test_to_string();

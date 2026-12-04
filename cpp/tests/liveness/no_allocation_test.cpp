@@ -67,6 +67,17 @@ void check_length_error(const Status& status, const std::string& message)
   check(status.message == message, "message: " + message + " (got " + status.message + ")");
 }
 
+// Reads the state until its echo shows mode, for up to 50 ms, true when it did
+bool read_until(HandCore& core, HandState& state, CommandMode mode)
+{
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    core.state(state);
+    if (state.commanded.command_mode == mode) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
+}
+
 void test_no_allocation(HandCore& core)
 {
   const HandDescription& d = core.description();
@@ -89,27 +100,40 @@ void test_no_allocation(HandCore& core)
   t_counting = false;
   check(t_allocations == 1, "the counter sees one allocation, got " + std::to_string(t_allocations));
 
+  // Review Focus 3: each command shows in the echo before the next, so every length change is read
+  constexpr int kRounds = 300;
+  int seen_joint = 0;
+  int seen_actuator = 0;
+  int seen_idle = 0;
   bool lengths = true;
   t_allocations = 0;
   t_counting = true;
-  for (int round = 0; round < 1000; ++round) {
+  for (int round = 0; round < kRounds; ++round) {
     accepted = core.set_command(joint).ok() && accepted;
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    core.state(state);
-    lengths = lengths && (state.commanded.command_mode != CommandMode::JointPosition ||
-                          state.commanded.target.size() == d.active_joint_count);
+    if (read_until(core, state, CommandMode::JointPosition)) {
+      ++seen_joint;
+      lengths = lengths && state.commanded.target.size() == d.active_joint_count;
+    }
     accepted = core.set_command(actuator).ok() && accepted;
-    core.state(state);
+    if (read_until(core, state, CommandMode::ActuatorPosition)) {
+      ++seen_actuator;
+      lengths = lengths && state.commanded.target.size() == d.actuator_count;
+    }
     accepted = core.set_command(Idle{}).ok() && accepted;
-    core.state(state);
-    lengths = lengths && (state.commanded.command_mode != CommandMode::Idle || state.commanded.target.empty());
+    if (read_until(core, state, CommandMode::Idle)) {
+      ++seen_idle;
+      lengths = lengths && state.commanded.target.empty();
+    }
     core.diagnostics(diagnostics);
   }
   t_counting = false;
 
   check(accepted, "every command in the loop is accepted");
+  check(seen_joint == kRounds && seen_actuator == kRounds && seen_idle == kRounds,
+        "every command shows in the echo, joint " + std::to_string(seen_joint) + ", actuator " +
+            std::to_string(seen_actuator) + ", idle " + std::to_string(seen_idle));
   check(t_allocations == 0, "no allocation after the first calls, got " + std::to_string(t_allocations));
-  check(lengths, "commanded.target follows the command in effect");
+  check(lengths, "commanded.target is 16, 16 and 0 for the joint, actuator and Idle commands");
 }
 
 void test_length_errors(HandCore& core)

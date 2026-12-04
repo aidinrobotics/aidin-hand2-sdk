@@ -406,7 +406,7 @@ Status HandCore::set_command(const ActuatorPositionCommand& command)
   last_command_was_rejected_.store(false, std::memory_order_relaxed);
   // Only a caller's target is raised: the SDK's own hold before homing has no hard stop to keep off
   ActuatorPositionTarget target = to_target(command);
-  for (std::size_t i = 0; i < expected; ++i) {
+  for (std::size_t i = 0; i < expected && i < target.target.size(); ++i) {
     target.target[i] = std::max(target.target[i], static_cast<double>(kMinTargetCount));
   }
   std::lock_guard<std::mutex> lock(staging_mutex_);

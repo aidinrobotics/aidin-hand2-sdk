@@ -132,11 +132,13 @@ class TactileState
   {
   }
 
-  // Empty for an area the hand does not have
+  // Empty for an area the hand does not have, and for every area once the buffer is moved out
   Taxels operator[](TactileArea area) const&
   {
     const auto slot = static_cast<std::size_t>(area);
-    if (slot >= areas_.size()) return Taxels(values_.data(), 0, area);
+    if (slot >= areas_.size() || areas_[slot].start + areas_[slot].count > values_.size()) {
+      return Taxels(values_.data(), 0, area);
+    }
     return Taxels(values_.data() + areas_[slot].start, areas_[slot].count, area);
   }
 

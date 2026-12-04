@@ -144,6 +144,26 @@ void test_missing_area()
   }
 }
 
+// A moved-from state's buffer is gone, so every area reads empty and an access throws E110
+void test_moved_from()
+{
+  HandState from;
+  to_public(counting_snapshot(), gen2(), from);
+  const HandState to = std::move(from);
+  check(to.tactile[TactileArea::Index][7] == 24, "the moved-to state keeps the values");
+
+  const Taxels index = from.tactile[TactileArea::Index];
+  check(index.size() == 0, "a moved-from area is empty, got " + std::to_string(index.size()));
+  if (index.size() == 0) {
+    try {
+      (void)index[3];
+      check(false, "a moved-from area throws on access");
+    } catch (const Exception& error) {
+      check(error.code() == 110, "a moved-from access is E110");
+    }
+  }
+}
+
 void test_commanded_length()
 {
   HandSnapshot snapshot{};
@@ -191,6 +211,7 @@ int main()
   test_area_positions();
   test_out_of_range();
   test_missing_area();
+  test_moved_from();
   test_commanded_length();
   test_reuse_storage();
   test_diagnostics_sized();
