@@ -31,12 +31,12 @@ namespace aidin_hand2::test
 // Reaches the private conversion, a friend in hand_core.hpp
 struct HandCoreTestPeer {
   static canfd::CommandFrames command_to_frames(
-      HandCore& core, const HandCommand& command, const HandState& state,
+      HandCore& core, const HandCommand& command, const HandSnapshot& state,
       const ActuatorStatus& status, const ControllerConfig& config = ControllerConfig{})
   {
     return core.command_to_frames(command, config, state, status);
   }
-  static void fill_joint_state(HandCore& core, HandState& state)
+  static void fill_joint_state(HandCore& core, HandSnapshot& state)
   {
     core.fill_joint_state(state);
   }
@@ -60,9 +60,9 @@ HandConfig make_config()
   return HandConfig{"can0", HandSide::Right, HandModel::Gen2};
 }
 
-HandState healthy_state()
+HandSnapshot healthy_state()
 {
-  return HandState{};
+  return HandSnapshot{};
 }
 
 // Every actuator enabled with no error code
@@ -87,7 +87,7 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
 
   // CSP (ActuatorPositionCommand): faulted and not enabled hold the measured position
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     state.actuators.position_count[kFaulted]    = static_cast<double>(kHoldA);
     state.actuators.position_count[kNotEnabled] = static_cast<double>(kHoldB);
     ActuatorStatus status = all_enabled_status();
@@ -95,7 +95,7 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
     status.enabled[kNotEnabled] = false;
 
     HandCommand command{};
-    ActuatorPositionCommand actuator_position{};
+    ActuatorPositionTarget actuator_position{};
     actuator_position.target.fill(static_cast<double>(kTarget));
     command.controller = actuator_position;
     command.max_effort_pct.fill(500.0);
@@ -122,13 +122,13 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
 
   // CST (ActuatorEffortCommand): faulted and not enabled get 0 torque, a healthy one the target
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     ActuatorStatus status = all_enabled_status();
     status.error_code[kFaulted] = ActuatorErrorCode::HallSensorError;
     status.enabled[kNotEnabled] = false;
 
     HandCommand command{};
-    ActuatorEffortCommand actuator_effort{};
+    ActuatorEffortTarget actuator_effort{};
     actuator_effort.target.fill(300.0);
     command.controller = actuator_effort;
     command.max_effort_pct.fill(500.0);
@@ -146,14 +146,14 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
     std::array<double, kActiveJointCount> bent{};
     bent.fill(20.0 * 3.14159265358979323846 / 180.0);
     const std::array<int, kActuatorCount> count = ik_joint_to_actuator(HandModel::Gen2, bent);
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = count[i];
     HandCoreTestPeer::fill_joint_state(core, state);
     ActuatorStatus status = all_enabled_status();
     status.error_code[kFaulted] = ActuatorErrorCode::FollowingError;
 
     HandCommand command{};
-    JointImpedanceCommand impedance{};
+    JointImpedanceTarget impedance{};
     impedance.target.fill(0.0);
     command.controller = impedance;
     command.max_effort_pct.fill(30000.0);
@@ -178,7 +178,7 @@ void test_fk_nan_does_not_propagate()
 
   // HandCore::fill_joint_state keeps that NaN out of the joint state, holding the last valid angle
   HandCore core(make_config());
-  HandState state = healthy_state();
+  HandSnapshot state = healthy_state();
   for (std::size_t i = 0; i < kActuatorCount; ++i)
     state.actuators.position_count[i] = static_cast<double>(kImplausibleEncoder);
   HandCoreTestPeer::fill_joint_state(core, state);
@@ -190,7 +190,7 @@ void test_fk_nan_does_not_propagate()
 
   // A good count gives finite angles, then a NaN count keeps the last valid ones, no jump to 0
   {
-    HandState good = healthy_state();
+    HandSnapshot good = healthy_state();
     good.actuators.position_count.fill(20000.0);  // reachable, finite angles
     HandCoreTestPeer::fill_joint_state(core, good);
     std::array<double, kJointCount> last_valid = good.joints.position_rad;
@@ -198,7 +198,7 @@ void test_fk_nan_does_not_propagate()
     for (double v : last_valid) if (!std::isfinite(v)) good_finite = false;
     check(good_finite, "fill_joint_state: reachable encoder gives finite joints");
 
-    HandState bad = healthy_state();
+    HandSnapshot bad = healthy_state();
     bad.actuators.position_count.fill(static_cast<double>(kImplausibleEncoder));
     HandCoreTestPeer::fill_joint_state(core, bad);
     bool bad_finite = true;

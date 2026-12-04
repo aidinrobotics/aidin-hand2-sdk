@@ -25,7 +25,7 @@ std::array<double, ACTIVE_JOINT_NUM> active_joints_of(const std::array<double, J
 
 // velocity = (d joint/d encoder) * encoder rate, and each q4 its slope times the velocity of its q3
 std::array<double, JOINT_NUM> fk_actuator_to_joint_velocity(
-    const Solver& solver, const ActuatorConstants& actuator, const HandState& state)
+    const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state)
 {
   const std::array<double, ACTIVE_JOINT_NUM> active = active_joints_of(state.joints.position_rad);
 
@@ -56,7 +56,7 @@ std::array<double, JOINT_NUM> fk_actuator_to_joint_velocity(
 
 // effort = (2 pi / count per revolution) * (d encoder/d joint)^T * motor torque
 std::array<double, ACTIVE_JOINT_NUM> fk_actuator_to_joint_effort(
-    const Solver& solver, const ActuatorConstants& actuator, const HandState& state)
+    const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state)
 {
   // Row actuator
   std::array<double, ACTUATOR_NUM * ACTIVE_JOINT_NUM> count_per_joint{};

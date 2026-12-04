@@ -15,13 +15,13 @@
 #include <cstdio>
 #include <cstdint>
 
-#include <aidin_hand2/types/command.hpp>       // JointPositionCommand
 #include <aidin_hand2/types/config.hpp>        // JointPositionConfig
 #include <aidin_hand2/types/description.hpp>   // kActuatorCount, kActiveJointCount
-#include <aidin_hand2/types/state.hpp>         // HandState
 
 #include "hand_core/comms/canfd/protocol.hpp"  // CommandFrames, mode_of_operation::kCSP
 #include "hand_core/controllers/joint_position_controller.hpp"
+#include "types/hand_command.hpp"              // JointPositionTarget
+#include "types/hand_snapshot.hpp"             // HandSnapshot
 #include "hand_core/kinematics/gen2/kinematics.hpp"
 #include "types/actuator_constants.hpp"            // kMinTargetCount
 
@@ -73,14 +73,14 @@ std::array<double, kActiveJointCount> active_from_uniform_encoder(double encoder
 }
 
 // The uniform encoder pose as the measured state, which compute seeds from on re-entry
-HandState state_from_uniform_encoder(double encoder_scalar)
+HandSnapshot state_from_uniform_encoder(double encoder_scalar)
 {
   std::array<int, kinematics::ACTUATOR_NUM> encoder{};
   encoder.fill(static_cast<int>(encoder_scalar));
   std::array<double, kinematics::JOINT_NUM> joint{};
   std::array<double, kinematics::TASK_NUM>  task{};
   kGen2.fk_actuator_to_joint(encoder, joint, task);
-  HandState state{};
+  HandSnapshot state{};
   state.joints.position_rad = joint;
   return state;
 }
@@ -128,10 +128,10 @@ std::array<double, kActiveJointCount> settled(
 // n cycles with the target held
 canfd::CommandFrames drive(controllers::JointPositionController& c,
                            const std::array<double, kActiveJointCount>& target,
-                           const HandState& state, int cycles,
+                           const HandSnapshot& state, int cycles,
                            const JointPositionConfig& config = kConfig)
 {
-  JointPositionCommand cmd{};
+  JointPositionTarget cmd{};
   cmd.target = target;
   canfd::CommandFrames frames{};
   for (int n = 0; n < cycles; ++n) c.compute(cmd, config, state, frames);
@@ -143,7 +143,7 @@ void test_lowpass_converges()
 {
   const auto A = active_from_uniform_encoder(0.0);
   const auto B = active_from_uniform_encoder(4000.0);
-  const HandState at_a = state_from_uniform_encoder(0.0);
+  const HandSnapshot at_a = state_from_uniform_encoder(0.0);
 
   const canfd::CommandFrames jump = frames_of(B);
   check(!same_positions(frames_of(A), jump), "fixture: A and B give distinct counts");
@@ -166,7 +166,7 @@ void test_lowpass_converges()
 void test_deadband()
 {
   const auto B = active_from_uniform_encoder(4000.0);
-  const HandState at_a = state_from_uniform_encoder(0.0);
+  const HandSnapshot at_a = state_from_uniform_encoder(0.0);
 
   controllers::JointPositionController controller(kPeriodNs, kGen2);
   const canfd::CommandFrames base = drive(controller, B, at_a, 400);  // settled on B
@@ -190,8 +190,8 @@ void test_reset_seeds_from_measured()
 {
   const auto A = active_from_uniform_encoder(0.0);     // target that leaves the stale state
   const auto B = active_from_uniform_encoder(4000.0);  // new target
-  const HandState at_a = state_from_uniform_encoder(0.0);
-  const HandState at_c = state_from_uniform_encoder(2000.0);
+  const HandSnapshot at_a = state_from_uniform_encoder(0.0);
+  const HandSnapshot at_c = state_from_uniform_encoder(2000.0);
 
   controllers::JointPositionController controller(kPeriodNs, kGen2);
   drive(controller, A, at_a, 400);  // settled on A, the stale state
@@ -211,7 +211,7 @@ void test_reset_seeds_from_measured()
 void test_filter_disabled()
 {
   const auto B = active_from_uniform_encoder(4000.0);
-  const HandState at_a = state_from_uniform_encoder(0.0);
+  const HandSnapshot at_a = state_from_uniform_encoder(0.0);
 
   JointPositionConfig off{};
   off.filter_enabled = false;
@@ -230,7 +230,7 @@ void test_filter_disabled()
 void test_floor_off_hard_stop()
 {
   const auto A = active_from_uniform_encoder(0.0);
-  const HandState at_a = state_from_uniform_encoder(0.0);
+  const HandSnapshot at_a = state_from_uniform_encoder(0.0);
 
   JointPositionConfig off{};
   off.filter_enabled = false;

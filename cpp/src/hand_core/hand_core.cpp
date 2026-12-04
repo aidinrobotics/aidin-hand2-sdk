@@ -16,6 +16,7 @@
 #include "hand_core/model/model_composition.hpp"
 #include "hand_core/util/monotonic_clock.hpp"
 #include "logging/log.hpp"
+#include "types/public_conversion.hpp"
 
 // HandCore is split by the thread that runs the code
 //   hand_core.cpp                               the user thread
@@ -87,7 +88,7 @@ bool tolerated_error(SafetyPolicy policy, ActuatorErrorCode code);
 std::uint16_t lost_tactile_frames(const LinkHealth& link);
 
 // Actuators diagnostics marks NoResponse
-std::array<bool, kActuatorCount> silent_actuators(const Diagnostics& diagnostics);
+std::array<bool, kActuatorCount> silent_actuators(const DiagnosticsSnapshot& diagnostics);
 
 }  // namespace
 
@@ -350,7 +351,7 @@ Status HandCore::set_command(const JointPositionCommand& command)
   JointPositionCommand clamped_command = command;
   if (workspace_clamp_) clamped_command.clamp();
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = clamped_command;
+  staging_command_.controller = to_target(clamped_command);
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -367,7 +368,7 @@ Status HandCore::set_command(const JointImpedanceCommand& command)
   JointImpedanceCommand clamped_command = command;
   if (workspace_clamp_) clamped_command.clamp();
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = clamped_command;
+  staging_command_.controller = to_target(clamped_command);
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -386,7 +387,7 @@ Status HandCore::set_command(const ActuatorPositionCommand& command)
     target = std::max(target, static_cast<double>(kMinTargetCount));
   }
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = raised_command;
+  staging_command_.controller = to_target(raised_command);
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -400,7 +401,7 @@ Status HandCore::set_command(const ActuatorEffortCommand& command)
   }
   last_command_was_rejected_.store(false, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_command_.controller = command;
+  staging_command_.controller = to_target(command);
   command_buffer_.write(staging_command_);
   active_hold_.store(false);
   return {};
@@ -449,7 +450,7 @@ Status HandCore::set_controller_config(const JointImpedanceConfig& config)
   }
   if (Status joint = check_joint_impedance(config); !joint.ok()) return joint;
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  staging_controller_config_.joint_impedance = config;
+  staging_controller_config_.joint_impedance = to_settings(config);
   controller_config_buffer_.write(staging_controller_config_);
   return {};
 }
@@ -469,7 +470,7 @@ JointPositionConfig HandCore::joint_position_config() const
 JointImpedanceConfig HandCore::joint_impedance_config() const
 {
   std::lock_guard<std::mutex> lock(staging_mutex_);
-  return staging_controller_config_.joint_impedance;
+  return to_public(staging_controller_config_.joint_impedance);
 }
 
 // --------------------------------- Tactile ----------------------------------
@@ -492,11 +493,11 @@ HandState HandCore::state() const
     throw_if_error(hand_side_, hand_destroyed());
   }
   std::lock_guard<std::mutex> lock(observation_mutex_);
-  HandState latest{};
+  HandSnapshot latest{};
   if (state_buffer_.read(latest)) {
     last_state_ = latest;
   }
-  return last_state_;
+  return to_public(last_state_);
 }
 
 TactileState HandCore::tactile_bias() const
@@ -505,9 +506,9 @@ TactileState HandCore::tactile_bias() const
     throw_if_error(hand_side_, hand_destroyed());
   }
   std::lock_guard<std::mutex> lock(observation_mutex_);
-  TactileState latest{};
+  TactileSnapshot latest{};
   if (tactile_bias_buffer_.read(latest)) last_tactile_bias_ = latest;
-  return last_tactile_bias_;
+  return to_public(last_tactile_bias_);
 }
 
 Diagnostics HandCore::diagnostics() const
@@ -515,7 +516,7 @@ Diagnostics HandCore::diagnostics() const
   if (request_destroy_.load()) {
     throw_if_error(hand_side_, hand_destroyed());
   }
-  return read_diagnostics();
+  return to_public(read_diagnostics());
 }
 
 HandInfo HandCore::hand_info() const
@@ -533,12 +534,12 @@ CommandMode HandCore::command_mode() const
   return to_command_mode(staging_command_.controller);
 }
 
-Diagnostics HandCore::read_diagnostics() const
+DiagnosticsSnapshot HandCore::read_diagnostics() const
 {
-  Diagnostics diagnostics{};
+  DiagnosticsSnapshot diagnostics{};
   {
     std::lock_guard<std::mutex> lock(observation_mutex_);
-    Diagnostics latest{};
+    DiagnosticsSnapshot latest{};
     if (diagnostics_buffer_.read(latest)) last_diagnostics_ = latest;
     diagnostics = last_diagnostics_;
   }
@@ -555,7 +556,7 @@ Diagnostics HandCore::read_diagnostics() const
   return diagnostics;
 }
 
-void HandCore::add_recorded_values(Diagnostics& diagnostics) const noexcept
+void HandCore::add_recorded_values(DiagnosticsSnapshot& diagnostics) const noexcept
 {
   diagnostics.homing_state = homing_state_.load();
   diagnostics.rejected_command_count = count_rejected_command_.load(std::memory_order_relaxed);
@@ -565,7 +566,7 @@ void HandCore::add_recorded_values(Diagnostics& diagnostics) const noexcept
   }
 }
 
-Alert HandCore::compute_alert(const Diagnostics& diagnostics, const AlertContext& context)
+Alert HandCore::compute_alert(const DiagnosticsSnapshot& diagnostics, const AlertContext& context)
 {
   if (diagnostics.lifecycle == HandLifecycle::Disconnected) return Alert::None;
   if (diagnostics.lifecycle == HandLifecycle::Faulted) return Alert::Error;
@@ -614,7 +615,7 @@ Status HandCore::check_allowed(HandAction action, bool require_homed) const
                                : allowed.code == error_code::kErrorClearFailed ? ActuatorIssue::ErrorClearFailed
                                                                                : ActuatorIssue::None;
   if (marked != ActuatorIssue::None && !allowed.message.empty() && allowed.message.back() == ')') {
-    const Diagnostics latest = read_diagnostics();
+    const DiagnosticsSnapshot latest = read_diagnostics();
     std::string list;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       const ActuatorHealth& actuator = latest.actuator_health[i];
@@ -740,7 +741,7 @@ Status HandCore::enable_control()
       break;
   }
   // An actuator with an error is left to the fault reset, so only the error-free ones timed out
-  const Diagnostics latest = read_diagnostics();
+  const DiagnosticsSnapshot latest = read_diagnostics();
   const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     const ActuatorHealth& actuator = latest.actuator_health[i];
@@ -886,7 +887,7 @@ Status HandCore::clear_actuator_errors()
   }
 
   // What the hand policy lets run() and home() clear on the way may stay, with a warning
-  const Diagnostics latest = read_diagnostics();
+  const DiagnosticsSnapshot latest = read_diagnostics();
   std::array<bool, kActuatorCount> skipped = disabled;
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     if (tolerated_error(hand_safety_policy_, latest.actuator_health[i].actuator_error_code)) skipped[i] = true;
@@ -1037,7 +1038,7 @@ Status HandCore::wait_settled(const char* operation, std::uint64_t epoch)
 
 Status HandCore::check_start(const char* operation)
 {
-  const Diagnostics latest = read_diagnostics();
+  const DiagnosticsSnapshot latest = read_diagnostics();
 
   if (connection_mode_ == ConnectionMode::HandAndTactile && tactile_safety_policy_ != SafetyPolicy::LooseSafe) {
     if (const std::uint16_t lost = lost_tactile_frames(latest.link_health); lost != 0) {
@@ -1160,7 +1161,7 @@ void HandCore::reset_command_to_idle()
 // The hand backs out of the push pose to kMinTargetCount and holds there, off the stop at count 0
 void HandCore::set_command_to_home_hold()
 {
-  ActuatorPositionCommand hold{};
+  ActuatorPositionTarget hold{};
   hold.target.fill(kMinTargetCount);
   std::lock_guard<std::mutex> lock(staging_mutex_);
   staging_command_.controller = hold;
@@ -1168,9 +1169,9 @@ void HandCore::set_command_to_home_hold()
   active_hold_.store(true, std::memory_order_relaxed);
 }
 
-void HandCore::set_command_to_position_hold(const HandState& hand_state)
+void HandCore::set_command_to_position_hold(const HandSnapshot& hand_state)
 {
-  ActuatorPositionCommand hold{};
+  ActuatorPositionTarget hold{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     hold.target[i] = hand_state.actuators.position_count[i];
   }
@@ -1275,7 +1276,7 @@ std::uint16_t lost_tactile_frames(const LinkHealth& link)
   return lost;
 }
 
-std::array<bool, kActuatorCount> silent_actuators(const Diagnostics& diagnostics)
+std::array<bool, kActuatorCount> silent_actuators(const DiagnosticsSnapshot& diagnostics)
 {
   std::array<bool, kActuatorCount> silent{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) {

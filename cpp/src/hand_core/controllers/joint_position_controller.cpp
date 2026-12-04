@@ -61,9 +61,9 @@ void JointPositionController::reset()
 }
 
 // Active joint target(rad) → deadband → low-pass → IK → CSP frames.
-void JointPositionController::compute(const JointPositionCommand& command,
+void JointPositionController::compute(const JointPositionTarget& command,
                                       const JointPositionConfig& config,
-                                      const HandState& state, canfd::CommandFrames& frames)
+                                      const HandSnapshot& state, canfd::CommandFrames& frames)
 {
   if (config.cutoff_freq != cutoff_freq_) {
     cutoff_freq_ = config.cutoff_freq;

@@ -68,7 +68,7 @@ class HandComms {
   [[nodiscard]] bool start_homing();
 
   // Drains RX, decodes it and fills the observation, false while not active
-  [[nodiscard]] bool read(HandState& hand_state, ActuatorStatus& actuator_status);
+  [[nodiscard]] bool read(HandSnapshot& hand_state, ActuatorStatus& actuator_status);
 
   // The control word comes from the internal state machine in the given mode
   // False while not active or when a frame was not sent, with last_transmit_errno() telling why

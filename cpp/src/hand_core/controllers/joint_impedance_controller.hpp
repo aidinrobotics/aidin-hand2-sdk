@@ -9,6 +9,7 @@
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "hand_core/kinematics/kinematics.hpp"
 #include "types/actuator_constants.hpp"
+#include "types/hand_command.hpp"
 
 namespace aidin_hand2::controllers
 {
@@ -41,8 +42,8 @@ class JointImpedanceController
                            const ActuatorConstants& actuator);
 
   // Fills mode_of_operation and target_effort in frames
-  void compute(const JointImpedanceCommand& command,
-               const JointImpedanceConfig& config, const HandState& state,
+  void compute(const JointImpedanceTarget& command,
+               const JointImpedanceSettings& config, const HandSnapshot& state,
                const std::array<double, kActuatorCount>& max_effort, canfd::CommandFrames& frames);
 
   // Next entry starts the target from the measured pose and the stiffness at its setting
@@ -52,7 +53,7 @@ class JointImpedanceController
   // rad, the command target through the low-pass, the velocity limit and the hard stop margin
   std::array<double, kActiveJointCount> filtered_target(
       const std::array<double, kActiveJointCount>& command_target,
-      const JointImpedanceConfig& config,
+      const JointImpedanceSettings& config,
       const std::array<double, kActiveJointCount>& measured);
 
   const kinematics::Solver& solver_;

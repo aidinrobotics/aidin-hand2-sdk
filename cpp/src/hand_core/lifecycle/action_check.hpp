@@ -10,6 +10,7 @@
 #include <aidin_hand2/types/error.hpp>
 
 #include <aidin_hand2/types/state.hpp>
+#include "types/hand_snapshot.hpp"
 #include "types/realtime_event.hpp"
 #include "types/status.hpp"
 
@@ -66,7 +67,7 @@ enum class HandAction {
 [[nodiscard]] std::string actuator_list(const std::array<bool, kActuatorCount>& marked);
 
 // Builds "<index> <name>, <index> <name>" from the actuators reporting an error, empty when none
-[[nodiscard]] std::string actuator_error_list(const Diagnostics& diagnostics,
+[[nodiscard]] std::string actuator_error_list(const DiagnosticsSnapshot& diagnostics,
                                               const std::array<bool, kActuatorCount>& disabled);
 
 // Builds "<name> (0x<code>)", the name for people and the hex for the drive manual, "None" for 0
@@ -83,7 +84,7 @@ enum class HandAction {
 
 // The Diagnostics block of a fault record and of a failed call's Debug record
 // counted holds this run's counted errors in count order, its row left out when empty
-[[nodiscard]] std::string diagnostics_text(const Diagnostics& diagnostics,
+[[nodiscard]] std::string diagnostics_text(const DiagnosticsSnapshot& diagnostics,
                                            const std::array<bool, kActuatorCount>& disabled,
                                            const std::vector<std::string>& counted);
 

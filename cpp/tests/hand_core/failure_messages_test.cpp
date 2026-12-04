@@ -36,7 +36,7 @@ struct HandCoreTestPeer {
     core.stop_pending_.store(false);
     {
       std::lock_guard<std::mutex> lock(core.staging_mutex_);
-      core.staging_command_.controller = ActuatorEffortCommand{};
+      core.staging_command_.controller = ActuatorEffortTarget{};
     }
     set_lifecycle(core, HandLifecycle::Running, HandLifecycle::Running);
   }

@@ -22,12 +22,12 @@ namespace aidin_hand2::test
 // Reaches the private conversion, a friend in hand_core.hpp
 struct HandCoreTestPeer {
   static canfd::CommandFrames command_to_frames(
-      HandCore& core, const HandCommand& command, const HandState& state,
+      HandCore& core, const HandCommand& command, const HandSnapshot& state,
       const ActuatorStatus& status, const ControllerConfig& config = ControllerConfig{})
   {
     return core.command_to_frames(command, config, state, status);
   }
-  static void fill_joint_state(HandCore& core, HandState& state)
+  static void fill_joint_state(HandCore& core, HandSnapshot& state)
   {
     core.fill_joint_state(state);
   }
@@ -51,9 +51,9 @@ HandConfig make_config()
   return HandConfig{"can0", HandSide::Right, HandModel::Gen2};
 }
 
-HandState healthy_state()
+HandSnapshot healthy_state()
 {
-  return HandState{};
+  return HandSnapshot{};
 }
 
 ActuatorStatus all_enabled_status()
@@ -88,7 +88,7 @@ void test_joint_position_roundtrip(HandCore& core)
 
   for (double encoder_scalar : {0.0, 800.0, 1600.0, 2400.0, 3200.0, 4000.0}) {
     // (a) reference encoder count, FK, active_ref in rad
-    HandState s0 = healthy_state();
+    HandSnapshot s0 = healthy_state();
     s0.actuators.position_count.fill(encoder_scalar);
     HandCoreTestPeer::fill_joint_state(core, s0);
 
@@ -102,7 +102,7 @@ void test_joint_position_roundtrip(HandCore& core)
 
     // (b) active_ref in rad, command_to_frames (IK), encoder_rt
     HandCommand command{};
-    JointPositionCommand joint_position{};
+    JointPositionTarget joint_position{};
     joint_position.target = active_ref;
     command.controller = joint_position;
     command.max_effort_pct.fill(30000.0);
@@ -113,7 +113,7 @@ void test_joint_position_roundtrip(HandCore& core)
       frames = HandCoreTestPeer::command_to_frames(core, command, healthy_state(), all_enabled_status());
 
     // (c) encoder_rt, FK, active_rt in rad, compared with the original
-    HandState s1 = healthy_state();
+    HandSnapshot s1 = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i)
       s1.actuators.position_count[i] = static_cast<double>(frames.target_position[i]);
     HandCoreTestPeer::fill_joint_state(core, s1);
@@ -138,12 +138,12 @@ void test_fault_mask(HandCore& core)
 {
   // CSP (ActuatorPosition): an actuator with an error code holds its position, the rest follow
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     state.actuators.position_count[3] = 1234.0;
     ActuatorStatus status = all_enabled_status();
     status.error_code[3] = ActuatorErrorCode::OverCurrentError;
     HandCommand command{};
-    ActuatorPositionCommand actuator_position{};
+    ActuatorPositionTarget actuator_position{};
     actuator_position.target.fill(5000.0);
     command.controller = actuator_position;
     command.max_effort_pct.fill(500.0);
@@ -153,12 +153,12 @@ void test_fault_mask(HandCore& core)
   }
   // CSP: an actuator not enabled holds its position
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     state.actuators.position_count[5] = 777.0;
     ActuatorStatus status = all_enabled_status();
     status.enabled[5] = false;
     HandCommand command{};
-    ActuatorPositionCommand actuator_position{};
+    ActuatorPositionTarget actuator_position{};
     actuator_position.target.fill(5000.0);
     command.controller = actuator_position;
     const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
@@ -166,11 +166,11 @@ void test_fault_mask(HandCore& core)
   }
   // CST (ActuatorEffort): an actuator with an error code gets 0 torque
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     ActuatorStatus status = all_enabled_status();
     status.error_code[7] = ActuatorErrorCode::HallSensorError;
     HandCommand command{};
-    ActuatorEffortCommand actuator_effort{};
+    ActuatorEffortTarget actuator_effort{};
     actuator_effort.target.fill(300.0);
     command.controller = actuator_effort;
     command.max_effort_pct.fill(500.0);
@@ -183,9 +183,9 @@ void test_fault_mask(HandCore& core)
 // Test 3: effort clamp
 void test_effort_clamp(HandCore& core)
 {
-  HandState state = healthy_state();
+  HandSnapshot state = healthy_state();
   HandCommand command{};
-  ActuatorEffortCommand actuator_effort{};
+  ActuatorEffortTarget actuator_effort{};
   actuator_effort.target = {10000.0, -10000.0, 300.0};  // the rest 0
   command.controller = actuator_effort;
   command.max_effort_pct = {500.0, 500.0, 0.0};  // the rest 0

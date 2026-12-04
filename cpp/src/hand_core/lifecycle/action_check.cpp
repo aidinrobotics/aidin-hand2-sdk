@@ -240,7 +240,7 @@ std::string actuator_list(const std::array<bool, kActuatorCount>& marked)
   return list.empty() ? "none" : list;
 }
 
-std::string actuator_error_list(const Diagnostics& diagnostics,
+std::string actuator_error_list(const DiagnosticsSnapshot& diagnostics,
                                 const std::array<bool, kActuatorCount>& disabled)
 {
   std::string list;
@@ -281,7 +281,7 @@ std::string block_row(std::string key, const std::string& value)
 }
 
 // Rows for the hand, then a table of the actuators and one of the frames
-std::string diagnostics_text(const Diagnostics& diagnostics, const std::array<bool, kActuatorCount>& disabled,
+std::string diagnostics_text(const DiagnosticsSnapshot& diagnostics, const std::array<bool, kActuatorCount>& disabled,
                              const std::vector<std::string>& counted)
 {
   const auto number = [](double value, const char* format) {

@@ -21,7 +21,7 @@ using namespace aidin_hand2;
 namespace aidin_hand2::test
 {
 struct HandCoreTestPeer {
-  static void fill_commanded(CommandedState& echo, const HandCommand& command,
+  static void fill_commanded(CommandedSnapshot& echo, const HandCommand& command,
                              const canfd::CommandFrames& frames, CommandSource source)
   {
     HandCore::fill_commanded(echo, command, frames, source);
@@ -42,7 +42,7 @@ void check(bool ok, const std::string& what)
 
 HandCommand joint_position_command(double value)
 {
-  JointPositionCommand command{};
+  JointPositionTarget command{};
   command.target.fill(value);
   HandCommand hand_command{};
   hand_command.controller = command;
@@ -51,7 +51,7 @@ HandCommand joint_position_command(double value)
 
 HandCommand actuator_effort_command(double value)
 {
-  ActuatorEffortCommand command{};
+  ActuatorEffortTarget command{};
   command.target.fill(value);
   HandCommand hand_command{};
   hand_command.controller = command;
@@ -85,7 +85,7 @@ bool all_nan(const std::array<double, kActuatorCount>& values)
 // An applied cycle keeps the received target and the sent setpoint
 void test_applied()
 {
-  CommandedState echo{};
+  CommandedSnapshot echo{};
   HandCoreTestPeer::fill_commanded(echo, joint_position_command(0.3), position_frames(1234),
                                    CommandSource::Command);
   check(echo.source == CommandSource::Command, "applied: source");
@@ -98,7 +98,7 @@ void test_applied()
 // An effort setpoint has setpoint_mode ActuatorEffort and the frame's target_effort
 void test_applied_effort()
 {
-  CommandedState echo{};
+  CommandedSnapshot echo{};
   HandCoreTestPeer::fill_commanded(echo, actuator_effort_command(150.0), effort_frames(150),
                                    CommandSource::Command);
   check(echo.command_mode == CommandMode::ActuatorEffort, "effort: command_mode");
@@ -110,7 +110,7 @@ void test_applied_effort()
 // A cycle not applied keeps the command kind, every value NaN and setpoint_mode None
 void test_not_applied(CommandSource source, const std::string& name)
 {
-  CommandedState echo{};
+  CommandedSnapshot echo{};
   HandCoreTestPeer::fill_commanded(echo, joint_position_command(0.3), position_frames(1234), source);
   check(echo.source == source, name + ": source");
   check(echo.command_mode == CommandMode::JointPosition, name + ": command_mode keeps the kind");
@@ -122,7 +122,7 @@ void test_not_applied(CommandSource source, const std::string& name)
 // Nothing of the previous cycle remains, a cycle not applied after an applied one reads NaN
 void test_not_applied_after_applied()
 {
-  CommandedState echo{};
+  CommandedSnapshot echo{};
   HandCoreTestPeer::fill_commanded(echo, joint_position_command(0.3), position_frames(1234),
                                    CommandSource::Command);
   HandCoreTestPeer::fill_commanded(echo, joint_position_command(0.3), position_frames(1234),
@@ -134,7 +134,7 @@ void test_not_applied_after_applied()
 // An applied Idle has command_mode Idle, a NaN target and an effort 0 setpoint
 void test_idle_applied()
 {
-  CommandedState echo{};
+  CommandedSnapshot echo{};
   HandCommand command{};
   command.controller = Idle{};
   HandCoreTestPeer::fill_commanded(echo, command, effort_frames(0), CommandSource::Command);

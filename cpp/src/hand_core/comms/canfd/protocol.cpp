@@ -237,7 +237,7 @@ void Protocol::encode(const CommandFrames& frames, TxFrames& tx) const
   write_int8_array  (tx.homing_method.data,     frames.homing_method);
 }
 
-void Protocol::frames_to_hand_state(const StateFrames& frames, HandState& state) const
+void Protocol::frames_to_hand_state(const StateFrames& frames, HandSnapshot& state) const
 {
   // decode already put these in SDK index order, so this only moves them across
   auto& act = state.actuators;
@@ -245,21 +245,17 @@ void Protocol::frames_to_hand_state(const StateFrames& frames, HandState& state)
   act.velocity_rpm   = frames.actual_velocity;
   act.current_mA     = frames.actual_current;
 
-  // Five fingers of 17 taxels, in order, copied element by element from uint16 into int32
-  auto& fingers = state.tactile.fingers;
-  std::copy(frames.tactile_thumb.begin(),  frames.tactile_thumb.end(),  fingers[0].begin());
-  std::copy(frames.tactile_index.begin(),  frames.tactile_index.end(),  fingers[1].begin());
-  std::copy(frames.tactile_middle.begin(), frames.tactile_middle.end(), fingers[2].begin());
-  std::copy(frames.tactile_ring.begin(),   frames.tactile_ring.end(),   fingers[3].begin());
-  std::copy(frames.tactile_baby.begin(),   frames.tactile_baby.end(),   fingers[4].begin());
-
-  // Three palm pads flattened into 58 cells: 20 upper, 20 lower, 18 palm2
-  for (std::size_t i = 0; i < kPalm1UpperCount; ++i)
-    state.tactile.palm[i] = frames.palm1_upper[i];
-  for (std::size_t i = 0; i < kPalm1LowerCount; ++i)
-    state.tactile.palm[kPalm1UpperCount + i] = frames.palm1_lower[i];
-  for (std::size_t i = 0; i < kPalm2Count; ++i)
-    state.tactile.palm[kPalm1UpperCount + kPalm1LowerCount + i] = frames.palm2[i];
+  // Five fingers of 17 taxels then three palm pads (20 upper, 20 lower, 18 palm2) in one run,
+  // copied element by element from uint16 into int32
+  auto taxel = state.tactile.values.begin();
+  taxel = std::copy(frames.tactile_thumb.begin(),  frames.tactile_thumb.end(),  taxel);
+  taxel = std::copy(frames.tactile_index.begin(),  frames.tactile_index.end(),  taxel);
+  taxel = std::copy(frames.tactile_middle.begin(), frames.tactile_middle.end(), taxel);
+  taxel = std::copy(frames.tactile_ring.begin(),   frames.tactile_ring.end(),   taxel);
+  taxel = std::copy(frames.tactile_baby.begin(),   frames.tactile_baby.end(),   taxel);
+  taxel = std::copy(frames.palm1_upper.begin(),    frames.palm1_upper.end(),    taxel);
+  taxel = std::copy(frames.palm1_lower.begin(),    frames.palm1_lower.end(),    taxel);
+  std::copy(frames.palm2.begin(), frames.palm2.end(), taxel);
 }
 
 void Protocol::frames_to_actuator_status(const StateFrames& frames, ActuatorStatus& status) const

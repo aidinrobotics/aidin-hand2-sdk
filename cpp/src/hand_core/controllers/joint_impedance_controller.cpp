@@ -10,7 +10,7 @@ namespace aidin_hand2::controllers
 namespace
 {
 
-using Config = JointImpedanceConfig;
+using Config = JointImpedanceSettings;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -115,7 +115,7 @@ std::array<double, kActiveJointCount> off_hard_stop(const kinematics::Solver& so
 }
 
 // rad/s from the drives' velocity_rpm
-std::array<double, kActiveJointCount> joint_velocity(const ActuatorConstants& actuator, const HandState& state,
+std::array<double, kActiveJointCount> joint_velocity(const ActuatorConstants& actuator, const HandSnapshot& state,
                                                       const JointJacobian& joint_per_count)
 {
   std::array<double, kActiveJointCount> velocity{};
@@ -221,9 +221,9 @@ std::array<double, kActiveJointCount> JointImpedanceController::filtered_target(
   return target_;
 }
 
-void JointImpedanceController::compute(const JointImpedanceCommand& command,
-                                       const JointImpedanceConfig& config,
-                                       const HandState& state,
+void JointImpedanceController::compute(const JointImpedanceTarget& command,
+                                       const JointImpedanceSettings& config,
+                                       const HandSnapshot& state,
                                        const std::array<double, kActuatorCount>& max_effort,
                                        canfd::CommandFrames& frames)
 {

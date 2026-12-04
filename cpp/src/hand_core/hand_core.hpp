@@ -24,6 +24,7 @@
 #include "types/actuator_constants.hpp"
 #include "types/actuator_status.hpp"
 #include "types/hand_command.hpp"
+#include "types/hand_snapshot.hpp"
 #include "types/realtime_buffer.hpp"
 #include "types/realtime_event_ring.hpp"
 #include "types/status.hpp"
@@ -257,20 +258,20 @@ class HandCore {
   void set_command_to_home_hold();
 
   // Hold the measured pose when run() enables the drives
-  void set_command_to_position_hold(const HandState& hand_state);
+  void set_command_to_position_hold(const HandSnapshot& hand_state);
 
   // ------------------------------ Observation -------------------------------
 
   // diagnostics() without the destroy check, for the SDK's own reads
-  [[nodiscard]] Diagnostics read_diagnostics() const;
+  [[nodiscard]] DiagnosticsSnapshot read_diagnostics() const;
 
   // The values the RT loop does not publish: the homing state, the rejected commands and the
   // recorded issues, which outrank what the loop sees
-  void add_recorded_values(Diagnostics& diagnostics) const noexcept;
+  void add_recorded_values(DiagnosticsSnapshot& diagnostics) const noexcept;
 
   // Diagnostics::alert from the rest of Diagnostics, ignoring its alert field
   // The side the connection mode leaves out is not read
-  [[nodiscard]] static Alert compute_alert(const Diagnostics& diagnostics, const AlertContext& context);
+  [[nodiscard]] static Alert compute_alert(const DiagnosticsSnapshot& diagnostics, const AlertContext& context);
 
   // ------------------------ Control loop [RT thread] ------------------------
 
@@ -303,7 +304,7 @@ class HandCore {
     bool          period_slow{false};
 
     // What the last cycle published, which the fault record shows once the loop ends in Faulted
-    Diagnostics   last_diagnostics{};
+    DiagnosticsSnapshot last_diagnostics{};
 
     // Actuator errors and enable losses counted in this run against kErrorLimit, and what an
     // enable loss is judged against
@@ -335,17 +336,17 @@ class HandCore {
                      bool quick_stop, std::int32_t mask = 0);
 
   // FK, updates last_valid_joint_rad_
-  void fill_joint_state(HandState& hand_state);
+  void fill_joint_state(HandSnapshot& hand_state);
 
   // Takes or clears tactile_bias_ on request and logs that cycle, then subtracts it
-  void apply_tactile_bias(HandState& hand_state, std::uint64_t cycle);
+  void apply_tactile_bias(HandSnapshot& hand_state, std::uint64_t cycle);
 
   [[nodiscard]] canfd::CommandFrames command_to_frames(
       const HandCommand& command, const ControllerConfig& controller_config,
-      const HandState& hand_state, const ActuatorStatus& actuator_status);
+      const HandSnapshot& hand_state, const ActuatorStatus& actuator_status);
 
-  // Fills HandState.commanded, NaN target and setpoint unless the source is Command
-  static void fill_commanded(CommandedState& echo, const HandCommand& command,
+  // Fills HandSnapshot.commanded, NaN target and setpoint unless the source is Command
+  static void fill_commanded(CommandedSnapshot& echo, const HandCommand& command,
                              const canfd::CommandFrames& frames, CommandSource source);
 
   // Returns whether the hand frames are still arriving, and moves to Faulted on a drop
@@ -439,7 +440,7 @@ class HandCore {
   RealtimeReport realtime_report_{};
 
   // [RT] subtracted from every tactile reading, kept across connects until reset
-  TactileState tactile_bias_{};
+  TactileSnapshot tactile_bias_{};
 
   // [user] one lifecycle call at a time, from connect to close
   std::mutex transition_mutex_;
@@ -458,10 +459,10 @@ class HandCore {
 
   // [user] one reader at a time, since an RT -> user buffer allows a single consumer and an app
   // thread may read while a call of another thread reads inside it
-  mutable std::mutex   observation_mutex_;
-  mutable HandState    last_state_{};
-  mutable Diagnostics  last_diagnostics_{};
-  mutable TactileState last_tactile_bias_{};
+  mutable std::mutex          observation_mutex_;
+  mutable HandSnapshot        last_state_{};
+  mutable DiagnosticsSnapshot last_diagnostics_{};
+  mutable TactileSnapshot     last_tactile_bias_{};
   std::thread rt_thread_;
   std::thread event_logging_thread_;
 
@@ -498,13 +499,13 @@ class HandCore {
   RealtimeBuffer<ControllerConfig> controller_config_buffer_;
 
   // [RT -> user]
-  mutable RealtimeBuffer<HandState>    state_buffer_;
-  mutable RealtimeBuffer<Diagnostics>  diagnostics_buffer_;
-  mutable RealtimeBuffer<TactileState> tactile_bias_buffer_;
+  mutable RealtimeBuffer<HandSnapshot>        state_buffer_;
+  mutable RealtimeBuffer<DiagnosticsSnapshot> diagnostics_buffer_;
+  mutable RealtimeBuffer<TactileSnapshot>     tactile_bias_buffer_;
 
   // [RT -> logging]
   RealtimeEventRing event_ring_;
-  RealtimeBuffer<Diagnostics> fault_diagnostics_buffer_;
+  RealtimeBuffer<DiagnosticsSnapshot> fault_diagnostics_buffer_;
 
   // ------------- Cross thread: atomic [RT <-> user <-> logging] -------------
 

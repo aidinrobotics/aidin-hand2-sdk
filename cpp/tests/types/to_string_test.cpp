@@ -220,14 +220,14 @@ void test_to_command_mode()
   // Each alternative of the ControllerCommand variant and its CommandMode
   check(to_command_mode(ControllerCommand{Idle{}}) == CommandMode::Idle,
         "Idle gives CommandMode::Idle");
-  check(to_command_mode(ControllerCommand{JointPositionCommand{}}) == CommandMode::JointPosition,
-        "JointPositionCommand gives CommandMode::JointPosition");
-  check(to_command_mode(ControllerCommand{JointImpedanceCommand{}}) == CommandMode::JointImpedance,
-        "JointImpedanceCommand gives CommandMode::JointImpedance");
-  check(to_command_mode(ControllerCommand{ActuatorPositionCommand{}}) == CommandMode::ActuatorPosition,
-        "ActuatorPositionCommand gives CommandMode::ActuatorPosition");
-  check(to_command_mode(ControllerCommand{ActuatorEffortCommand{}}) == CommandMode::ActuatorEffort,
-        "ActuatorEffortCommand gives CommandMode::ActuatorEffort");
+  check(to_command_mode(ControllerCommand{JointPositionTarget{}}) == CommandMode::JointPosition,
+        "JointPositionTarget gives CommandMode::JointPosition");
+  check(to_command_mode(ControllerCommand{JointImpedanceTarget{}}) == CommandMode::JointImpedance,
+        "JointImpedanceTarget gives CommandMode::JointImpedance");
+  check(to_command_mode(ControllerCommand{ActuatorPositionTarget{}}) == CommandMode::ActuatorPosition,
+        "ActuatorPositionTarget gives CommandMode::ActuatorPosition");
+  check(to_command_mode(ControllerCommand{ActuatorEffortTarget{}}) == CommandMode::ActuatorEffort,
+        "ActuatorEffortTarget gives CommandMode::ActuatorEffort");
 }
 
 // The names of the largest enum are non-empty and distinct from each other

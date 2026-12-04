@@ -37,7 +37,7 @@ constexpr double kCountPerRad = 1024.0 / (2.0 * 3.14159265358979323846);
 constexpr double kRatedMotorTorqueNm = 3.62e-3 * 0.4;
 constexpr long kPeriodNs = 2'000'000;  // 500 Hz
 
-using Config = JointImpedanceConfig;
+using Config = JointImpedanceSettings;
 using Active = std::array<double, kActiveJointCount>;
 
 // Every expected number is Gen2's
@@ -198,9 +198,9 @@ void test_joint_impedance_torque()
 }
 
 // The count in the actuators and its FK in the joints, the same path as the real loop
-HandState state_from_counts(const std::array<int, kActuatorCount>& count)
+HandSnapshot state_from_counts(const std::array<int, kActuatorCount>& count)
 {
-  HandState state{};
+  HandSnapshot state{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = count[i];
   std::array<double, kinematics::JOINT_NUM> joint{};
   std::array<double, kinematics::TASK_NUM> task{};
@@ -210,7 +210,7 @@ HandState state_from_counts(const std::array<int, kActuatorCount>& count)
 }
 
 // The state from the IK count of pose q
-HandState state_at(const Active& q)
+HandSnapshot state_at(const Active& q)
 {
   std::array<int, kActuatorCount> count{};
   kGen2.solver.ik_joint_to_actuator(q, count);
@@ -218,7 +218,7 @@ HandState state_at(const Active& q)
 }
 
 // The 16 of the 21 FK angles without the passive q4
-Active active_of(const HandState& state)
+Active active_of(const HandSnapshot& state)
 {
   Active active{};
   for (std::size_t k = 0; k < 4; ++k) active[k] = state.joints.position_rad[k];
@@ -239,10 +239,10 @@ Config thumb_j0_gains()
 }
 
 // The last frame of 100 cycles on a fixed state, the time the target needs for 50 deg at 250 deg/s
-canfd::CommandFrames run_settled(const Active& target, const Config& config, const HandState& state, double max_effort)
+canfd::CommandFrames run_settled(const Active& target, const Config& config, const HandSnapshot& state, double max_effort)
 {
   controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
-  JointImpedanceCommand command{};
+  JointImpedanceTarget command{};
   command.target = target;
   std::array<double, kActuatorCount> limit{};
   limit.fill(max_effort);
@@ -262,7 +262,7 @@ bool all_cst(const canfd::CommandFrames& frames)
 // Test 3: compute()
 void test_compute()
 {
-  const HandState state = state_at(reference_pose());
+  const HandSnapshot state = state_at(reference_pose());
   const Active pose = active_of(state);
 
   // a. Thumb j0 1 deg error gives 324.30, truncated to int16
@@ -275,7 +275,7 @@ void test_compute()
         "compute: thumb j0 1 deg gives 323..325 on d0 only, CST");
 
   // b. Error 0, d0 at 6000 rpm, damping ratio 0.62 gives -158.87
-  HandState moving = state;
+  HandSnapshot moving = state;
   moving.actuators.velocity_rpm[0] = 6000;
   const auto damped = run_settled(pose, thumb_j0_gains(), moving, 30000.0);
   check(damped.target_effort[0] >= -160 && damped.target_effort[0] <= -158, "compute: damping from the drive rpm");
@@ -286,7 +286,7 @@ void test_compute()
   check(run_settled(far, thumb_j0_gains(), state, 1000.0).target_effort[0] == 1000, "compute: clamped to max_effort");
 
   // d. A NaN joint gives effort 0
-  HandState unknown = state;
+  HandSnapshot unknown = state;
   unknown.joints.position_rad.fill(std::nan(""));
   const auto blind = run_settled(target, thumb_j0_gains(), unknown, 1000.0);
   bool zero = all_cst(blind);
@@ -294,7 +294,7 @@ void test_compute()
   check(zero, "compute: a NaN pose sends zero effort");
 
   // e. Home pose (count 0, joint 0) and thumb j0 1 deg give a finite effort within max_effort
-  HandState home{};
+  HandSnapshot home{};
   Active home_target{};
   home_target[0] = 1.0 * kDeg;
   const auto edge = run_settled(home_target, thumb_j0_gains(), home, 1000.0);
@@ -308,7 +308,7 @@ void test_compute()
     Config filtered = thumb_j0_gains();
     filtered.filter_enabled = true;
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
-    JointImpedanceCommand command{};
+    JointImpedanceTarget command{};
     command.target = target;
     std::array<double, kActuatorCount> limit{};
     limit.fill(30000.0);
@@ -324,7 +324,7 @@ void test_compute()
   //    and 1 deg (324.30) on the second
   {
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
-    JointImpedanceCommand command{};
+    JointImpedanceTarget command{};
     command.target = target;
     std::array<double, kActuatorCount> limit{};
     limit.fill(30000.0);
@@ -341,7 +341,7 @@ void test_compute()
   {
     Config ramp = thumb_j0_gains();
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
-    JointImpedanceCommand command{};
+    JointImpedanceTarget command{};
     command.target = target;
     std::array<double, kActuatorCount> limit{};
     limit.fill(30000.0);
@@ -358,7 +358,7 @@ void test_compute()
 
   // i. A -1 deg target is raised to d0 1000 (0.486 deg)
   {
-    const HandState at_2deg = state_from_counts(near_stop);
+    const HandSnapshot at_2deg = state_from_counts(near_stop);
     Active below = active_of(at_2deg);
     below[0] = -1.0 * kDeg;
     std::array<int, kActuatorCount> margin_count = near_stop;
@@ -376,19 +376,19 @@ void test_compute()
     auto at = [&](int d0, double rpm) {
       std::array<int, kActuatorCount> count = near_stop;
       count[0] = d0;
-      HandState s = state_from_counts(count);
+      HandSnapshot s = state_from_counts(count);
       s.actuators.velocity_rpm[0] = rpm;
       return s;
     };
-    const HandState zone = at(500, 30000);
+    const HandSnapshot zone = at(500, 30000);
     check(run_settled(active_of(zone), thumb_j0_gains(), zone, 1000.0).target_effort[0] == -500,
           "compute: the effort toward the stop tapers below count 1000");
-    const HandState resting = at(500, 0);
+    const HandSnapshot resting = at(500, 0);
     Active out = active_of(resting);
     out[0] += 10.0 * kDeg;
     check(run_settled(out, thumb_j0_gains(), resting, 1000.0).target_effort[0] == 1000,
           "compute: the effort away from the stop keeps max_effort");
-    const HandState beyond = at(-200, 30000);
+    const HandSnapshot beyond = at(-200, 30000);
     check(run_settled(active_of(beyond), thumb_j0_gains(), beyond, 1000.0).target_effort[0] == 0,
           "compute: past the stop nothing pushes toward it");
   }

@@ -81,6 +81,7 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/model/gen2.cpp
   src/hand_core/model/gen2b.cpp
   src/logging/logging.cpp
+  src/types/public_conversion.cpp
 )
 
 target_compile_features(aidin_hand2_objects PUBLIC cxx_std_17)
@@ -169,6 +170,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     state_machine/homing_sequence
     state_machine/homing_sequence_extra
     types/error
+    types/hand_snapshot
     types/realtime_buffer
     types/realtime_event_ring
     types/to_string
@@ -245,6 +247,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/model/gen2.cpp
     src/hand_core/model/gen2b.cpp
     src/logging/logging.cpp
+    src/types/public_conversion.cpp
   )
   foreach(test_name IN ITEMS liveness concurrency)
     add_executable(${test_name}_test tests/liveness/${test_name}_test.cpp ${AIDIN_HAND2_MOCK_SOURCES})

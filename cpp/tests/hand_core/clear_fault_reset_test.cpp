@@ -45,7 +45,7 @@ struct HandCoreTestPeer {
   }
   static void stage_position_command(HandCore& core)
   {
-    ActuatorPositionCommand command{};
+    ActuatorPositionTarget command{};
     command.target.fill(0.5);
     core.staging_command_.controller = command;
     core.command_buffer_.write(core.staging_command_);
@@ -103,7 +103,7 @@ void test_control_request_starts_from_idle()
 {
   HandCore core{make_config()};
   HandCoreTestPeer::stage_position_command(core);
-  check(std::holds_alternative<ActuatorPositionCommand>(HandCoreTestPeer::staged(core).controller),
+  check(std::holds_alternative<ActuatorPositionTarget>(HandCoreTestPeer::staged(core).controller),
         "premise: a position command is staged");
 
   // Connected, where a successful clear_fault() ends, with the command from before the fault

@@ -1,7 +1,7 @@
 // fk_actuator_to_joint_velocity and fk_actuator_to_joint_effort against the public FK
 //   velocity   central difference of fk_actuator_to_joint over the encoder step rpm makes, every joint
 //   effort     virtual work, joint power equals motor power
-//   HandState  fill_joint_state puts the same velocity on every joint and the same effort on the
+//   HandSnapshot  fill_joint_state puts the same velocity on every joint and the same effort on the
 //              active joints, NaN effort on the passive
 // Hand model Gen2; Gen2B differs in the thumb d1·d2 Jacobian only
 
@@ -23,7 +23,7 @@ namespace aidin_hand2::test
 {
 // Reaches HandCore::fill_joint_state, a friend in hand_core.hpp
 struct HandCoreTestPeer {
-  static void fill_joint_state(HandCore& core, HandState& state) { core.fill_joint_state(state); }
+  static void fill_joint_state(HandCore& core, HandSnapshot& state) { core.fill_joint_state(state); }
 };
 }  // namespace aidin_hand2::test
 
@@ -45,7 +45,7 @@ constexpr HandModel kModel = HandModel::Gen2;
 const ModelComposition& kGen2 = kGen2Composition;
 
 // A pose inside the workspace, away from the home stops
-HandState state_at_pose(const std::array<std::int32_t, kActuatorCount>& rpm)
+HandSnapshot state_at_pose(const std::array<std::int32_t, kActuatorCount>& rpm)
 {
   std::array<double, kActiveJointCount> pose{30 * kDeg, 20 * kDeg, 5 * kDeg, 30 * kDeg};
   for (std::size_t f = 0; f < 4; ++f) {
@@ -54,7 +54,7 @@ HandState state_at_pose(const std::array<std::int32_t, kActuatorCount>& rpm)
     pose[6 + 3 * f] = 30 * kDeg;
   }
   const auto encoder = ik_joint_to_actuator(kModel, pose);
-  HandState state{};
+  HandSnapshot state{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = encoder[i];
   state.actuators.velocity_rpm = rpm;
   state.joints.position_rad = fk_actuator_to_joint(kModel, encoder);
@@ -70,7 +70,7 @@ std::array<std::int32_t, kActuatorCount> test_rpm()
   return rpm;
 }
 
-void set_test_current(HandState& state)
+void set_test_current(HandSnapshot& state)
 {
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     state.actuators.current_mA[i] = static_cast<std::int16_t>((i % 3 == 0 ? -1 : 1) * (50 + 15 * static_cast<int>(i)));
@@ -93,7 +93,7 @@ void test_velocity()
 {
   // One rpm moves rpm counts in 60 / 1024 s, so +-rpm counts span twice that
   const auto rpm = test_rpm();
-  const HandState state = state_at_pose(rpm);
+  const HandSnapshot state = state_at_pose(rpm);
   std::array<int, kActuatorCount> plus{}, minus{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     plus[i]  = state.actuators.position_count[i] + rpm[i];
@@ -119,7 +119,7 @@ void test_velocity()
 void test_virtual_work()
 {
   const auto rpm = test_rpm();
-  HandState state = state_at_pose(rpm);
+  HandSnapshot state = state_at_pose(rpm);
   set_test_current(state);
   // The passive joints take no effort, so the power balance runs over the active ones
   const auto velocity = active_of(kinematics::fk_actuator_to_joint_velocity(kGen2.solver, kGen2.actuator, state));
@@ -135,7 +135,7 @@ void test_virtual_work()
 
 void test_hand_state()
 {
-  HandState state = state_at_pose(test_rpm());
+  HandSnapshot state = state_at_pose(test_rpm());
   set_test_current(state);
   HandCore core(HandConfig{"can0", HandSide::Right, kModel});
   test::HandCoreTestPeer::fill_joint_state(core, state);
@@ -146,7 +146,7 @@ void test_hand_state()
   bool same = true;
   for (std::size_t j = 0; j < kJointCount; ++j) same = same && state.joints.velocity_rad_s[j] == expected_velocity[j];
   for (std::size_t j = 0; j < kActiveJointCount; ++j) same = same && effort[j] == expected_effort[j];
-  check(same, "HandState joint velocity and effort match the Jacobian mapping");
+  check(same, "HandSnapshot joint velocity and effort match the Jacobian mapping");
 
   // The passive j4 against the FK difference over the same encoder step as test_velocity
   const auto rpm = test_rpm();
@@ -168,8 +168,8 @@ void test_hand_state()
     effort_nan = effort_nan && std::isnan(state.joints.effort_Nm[joint]);
   }
   std::printf("  passive velocity vs FK difference, worst %.2e rad/s of %.2e\n", worst, largest);
-  check(std::isfinite(worst) && worst < 0.01 * largest, "HandState passive joint velocity follows the FK difference");
-  check(effort_nan, "HandState joint effort is NaN on the passive joints");
+  check(std::isfinite(worst) && worst < 0.01 * largest, "HandSnapshot passive joint velocity follows the FK difference");
+  check(effort_nan, "HandSnapshot joint effort is NaN on the passive joints");
 }
 
 }  // namespace

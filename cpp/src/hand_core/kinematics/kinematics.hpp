@@ -3,9 +3,9 @@
 #include <array>
 
 #include <aidin_hand2/types/description.hpp>
-#include <aidin_hand2/types/state.hpp>
 
 #include "types/actuator_constants.hpp"
+#include "types/hand_snapshot.hpp"
 
 // Solver: one hand model's kinematics as a table of functions, filled in kinematics/<model>/
 // model/ picks the Solver at run time, and the rest of the tree calls through it
@@ -75,11 +75,11 @@ struct Solver {
 
 // rad/s per joint, velocity_rpm through the Jacobian at the pose in state, the passive q4 included
 std::array<double, JOINT_NUM> fk_actuator_to_joint_velocity(
-    const Solver& solver, const ActuatorConstants& actuator, const HandState& state);
+    const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state);
 
 // Nm per active joint, current_mA through the transposed Jacobian at the pose in state
 // Effort leaves out gear losses
 std::array<double, ACTIVE_JOINT_NUM> fk_actuator_to_joint_effort(
-    const Solver& solver, const ActuatorConstants& actuator, const HandState& state);
+    const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state);
 
 }  // namespace aidin_hand2::kinematics

@@ -11,23 +11,48 @@
 namespace aidin_hand2
 {
 
+// The realtime path's commands, fixed-size copies of the public ones
+
+struct JointPositionTarget {
+  std::array<double, kActiveJointCount> target{};
+};
+
+struct JointImpedanceTarget {
+  std::array<double, kActiveJointCount> target{};
+};
+
+struct ActuatorPositionTarget {
+  std::array<double, kActuatorCount> target{};
+};
+
+struct ActuatorEffortTarget {
+  std::array<double, kActuatorCount> target{};
+};
+
 using ControllerCommand =
-    std::variant<Idle, JointPositionCommand, JointImpedanceCommand,
-                 ActuatorPositionCommand, ActuatorEffortCommand>;
+    std::variant<Idle, JointPositionTarget, JointImpedanceTarget,
+                 ActuatorPositionTarget, ActuatorEffortTarget>;
 
 inline CommandMode to_command_mode(const ControllerCommand& command)
 {
   return std::visit(
       [](const auto& active) -> CommandMode {
         using T = std::decay_t<decltype(active)>;
-        if constexpr (std::is_same_v<T, JointPositionCommand>) return CommandMode::JointPosition;
-        else if constexpr (std::is_same_v<T, JointImpedanceCommand>) return CommandMode::JointImpedance;
-        else if constexpr (std::is_same_v<T, ActuatorPositionCommand>) return CommandMode::ActuatorPosition;
-        else if constexpr (std::is_same_v<T, ActuatorEffortCommand>) return CommandMode::ActuatorEffort;
+        if constexpr (std::is_same_v<T, JointPositionTarget>) return CommandMode::JointPosition;
+        else if constexpr (std::is_same_v<T, JointImpedanceTarget>) return CommandMode::JointImpedance;
+        else if constexpr (std::is_same_v<T, ActuatorPositionTarget>) return CommandMode::ActuatorPosition;
+        else if constexpr (std::is_same_v<T, ActuatorEffortTarget>) return CommandMode::ActuatorEffort;
         else return CommandMode::Idle;
       },
       command);
 }
+
+// JointImpedanceConfig with a fixed-size stiffness, starting from the public defaults
+struct JointImpedanceSettings {
+  std::array<double, kActiveJointCount> stiffness = JointImpedanceConfig{}.stiffness;
+  bool filter_enabled = JointImpedanceConfig{}.filter_enabled;
+  double cutoff_freq = JointImpedanceConfig{}.cutoff_freq;
+};
 
 // One RT buffer slot, so the controller command and the effort cap reach the loop together
 struct HandCommand {
@@ -37,8 +62,8 @@ struct HandCommand {
 
 // One RT buffer slot, so both controller configs reach the loop together
 struct ControllerConfig {
-  JointPositionConfig  joint_position{};
-  JointImpedanceConfig joint_impedance{};
+  JointPositionConfig    joint_position{};
+  JointImpedanceSettings joint_impedance{};
 };
 
 }  // namespace aidin_hand2

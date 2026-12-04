@@ -11,9 +11,10 @@
 #include <aidin_hand2/types/state.hpp>
 
 #include "types/actuator_status.hpp"
+#include "types/hand_snapshot.hpp"
 
 // This hand's CAN rules: it gives meaning to the frames transport moved, and builds the ones to send
-//   RX: canfd_frame --decode--> StateFrames --frames_to_hand_state--> HandState
+//   RX: canfd_frame --decode--> StateFrames --frames_to_hand_state--> HandSnapshot
 //   TX: command --(command_to_frames)--> CommandFrames --encode--> TxFrames --> bus
 // One object holds the left and right CAN ids and the payload endianness and scaling
 // Wire slot order is SDK actuator order, so decode and encode gather and scatter in sequence
@@ -170,7 +171,7 @@ class Protocol {
   void encode(const CommandFrames& frames, TxFrames& tx) const;
 
   // Signal to observation
-  void frames_to_hand_state(const StateFrames& frames, HandState& state) const;
+  void frames_to_hand_state(const StateFrames& frames, HandSnapshot& state) const;
 
   // Signal to per-actuator enable and error code
   void frames_to_actuator_status(const StateFrames& frames, ActuatorStatus& status) const;

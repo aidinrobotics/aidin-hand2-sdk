@@ -18,7 +18,7 @@
 #include <cstring>
 
 #include <aidin_hand2/types/diagnostics.hpp>  // ActuatorErrorCode
-#include <aidin_hand2/types/state.hpp>        // HandState
+#include "types/hand_snapshot.hpp"
 
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "types/actuator_status.hpp"
@@ -202,29 +202,31 @@ void test_frames_to_hand_state()
   sf.actual_velocity[2] = 321;
   sf.actual_current[9]  = -50;
 
-  HandState state{};
+  HandSnapshot state{};
   protocol.frames_to_hand_state(sf, state);
+  const auto& taxels = state.tactile.values;
 
-  // Five finger tactile mapping: fingers[f][i] == finger_base[f] + i
+  // Five finger tactile mapping: finger f taxel i at f * 17 + i, == finger_base[f] + i
   bool finger_ok = true;
   for (std::size_t fdx = 0; fdx < kFingerCount; ++fdx)
     for (std::size_t i = 0; i < kTactileTaxelsPerFinger; ++i)
-      finger_ok &= (state.tactile.fingers[fdx][i] == static_cast<double>(finger_base[fdx] + i));
+      finger_ok &= (taxels[fdx * kTactileTaxelsPerFinger + i] == static_cast<double>(finger_base[fdx] + i));
   check(finger_ok, "frames_to_hand_state: tactile 5-finger mapping (thumb,index,middle,ring,baby)");
 
-  // The palm flattening index arithmetic against an independent oracle:
-  //   [0 .. 19]   <- palm1_upper[i]          (== 10000+i)
-  //   [20 .. 39]  <- palm1_lower[i]          (== 20000+i)
-  //   [40 .. 57]  <- palm2[i]                (== 30000+i)
+  // The palm flattening index arithmetic against an independent oracle, after the 85 finger taxels:
+  //   [85 .. 104]   <- palm1_upper[i]          (== 10000+i)
+  //   [105 .. 124]  <- palm1_lower[i]          (== 20000+i)
+  //   [125 .. 142]  <- palm2[i]                (== 30000+i)
+  const std::size_t palm = kFingerCount * kTactileTaxelsPerFinger;
   bool palm_ok = (kPalmTactileCount == kPalm1UpperCount + kPalm1LowerCount + kPalm2Count);
   check(palm_ok, "frames_to_hand_state: palm total = 20+20+18 = 58");
   bool upper_ok = true, lower_ok = true, palm2_ok = true;
   for (std::size_t i = 0; i < kPalm1UpperCount; ++i)
-    upper_ok &= (state.tactile.palm[i] == static_cast<double>(10000 + i));
+    upper_ok &= (taxels[palm + i] == static_cast<double>(10000 + i));
   for (std::size_t i = 0; i < kPalm1LowerCount; ++i)
-    lower_ok &= (state.tactile.palm[kPalm1UpperCount + i] == static_cast<double>(20000 + i));
+    lower_ok &= (taxels[palm + kPalm1UpperCount + i] == static_cast<double>(20000 + i));
   for (std::size_t i = 0; i < kPalm2Count; ++i)
-    palm2_ok &= (state.tactile.palm[kPalm1UpperCount + kPalm1LowerCount + i] == static_cast<double>(30000 + i));
+    palm2_ok &= (taxels[palm + kPalm1UpperCount + kPalm1LowerCount + i] == static_cast<double>(30000 + i));
   check(upper_ok, "frames_to_hand_state: palm[0..19] <- palm1_upper");
   check(lower_ok, "frames_to_hand_state: palm[20..39] <- palm1_lower");
   check(palm2_ok, "frames_to_hand_state: palm[40..57] <- palm2");
@@ -234,11 +236,11 @@ void test_frames_to_hand_state()
     StateFrames high = sf;
     high.tactile_baby[kTactileTaxelsPerFinger - 1] = 0xFFFF;
     high.palm2[kPalm2Count - 1] = 0xFFFF;
-    HandState s{};
+    HandSnapshot s{};
     protocol.frames_to_hand_state(high, s);
-    check(s.tactile.fingers[4][kTactileTaxelsPerFinger - 1] == 65535,
+    check(s.tactile.values[palm - 1] == 65535,
           "frames_to_hand_state: finger 0xFFFF -> 65535");
-    check(s.tactile.palm[kPalmTactileCount - 1] == 65535,
+    check(s.tactile.values[kTaxelCapacity - 1] == 65535,
           "frames_to_hand_state: palm 0xFFFF -> 65535");
   }
 

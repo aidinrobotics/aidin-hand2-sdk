@@ -209,7 +209,7 @@ void HandCore::log_pending_events()
         const std::vector<std::string> counted(counted_errors_.begin(), counted_errors_.begin() + listed);
 
         // The buffer holds the latest fault, which is this one unless another followed it
-        Diagnostics recorded{};
+        DiagnosticsSnapshot recorded{};
         write_fault(fault_diagnostics_buffer_.read(recorded)
                         ? "\n" + diagnostics_text(recorded, comms_.disabled_actuators(), counted)
                         : std::string());

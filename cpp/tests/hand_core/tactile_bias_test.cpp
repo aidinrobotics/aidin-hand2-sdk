@@ -12,6 +12,7 @@
 #include <aidin_hand2/types/state.hpp>
 
 #include "hand_core/hand_core.hpp"
+#include "types/public_conversion.hpp"
 
 using namespace aidin_hand2;
 
@@ -26,7 +27,7 @@ struct HandCoreTestPeer {
   {
     core.request_tactile_bias_.store(HandCore::TactileBiasRequest::Reset);
   }
-  static void apply(HandCore& core, HandState& state, std::uint64_t cycle)
+  static void apply(HandCore& core, HandSnapshot& state, std::uint64_t cycle)
   {
     core.apply_tactile_bias(state, cycle);
   }
@@ -52,23 +53,29 @@ HandConfig make_config()
   return HandConfig{"ah2_no_such_iface", HandSide::Right, HandModel::Gen2};
 }
 
+// Finger f taxel t and palm taxel t in the flat snapshot
+std::size_t finger_taxel(std::size_t f, std::size_t t) { return f * kTactileTaxelsPerFinger + t; }
+std::size_t palm_taxel(std::size_t t) { return kFingerCount * kTactileTaxelsPerFinger + t; }
+
 // A different value per taxel shows a mixed index, with the end values 0 and 65535 included
-HandState raw_state()
+HandSnapshot raw_state()
 {
-  HandState state{};
+  HandSnapshot state{};
   for (std::size_t f = 0; f < kFingerCount; ++f)
     for (std::size_t t = 0; t < kTactileTaxelsPerFinger; ++t)
-      state.tactile.fingers[f][t] = static_cast<std::int32_t>(1000 * (f + 1) + t);
+      state.tactile.values[finger_taxel(f, t)] = static_cast<std::int32_t>(1000 * (f + 1) + t);
   for (std::size_t t = 0; t < kPalmTactileCount; ++t)
-    state.tactile.palm[t] = static_cast<std::int32_t>(20000 + t);
-  state.tactile.fingers[0][0] = 0;
-  state.tactile.palm[kPalmTactileCount - 1] = 65535;
+    state.tactile.values[palm_taxel(t)] = static_cast<std::int32_t>(20000 + t);
+  state.tactile.values[finger_taxel(0, 0)] = 0;
+  state.tactile.values[palm_taxel(kPalmTactileCount - 1)] = 65535;
   return state;
 }
 
-bool tactile_equal(const TactileState& a, const TactileState& b)
+// The public bias against the raw values it was taken from
+bool tactile_equal(const TactileState& a, const TactileSnapshot& b)
 {
-  return a.fingers == b.fingers && a.palm == b.palm;
+  const TactileState expected = to_public(b);
+  return a.fingers == expected.fingers && a.palm == expected.palm;
 }
 
 bool tactile_all(const TactileState& s, std::int32_t value)
@@ -81,15 +88,22 @@ bool tactile_all(const TactileState& s, std::int32_t value)
   return true;
 }
 
+bool tactile_all(const TactileSnapshot& s, std::int32_t value)
+{
+  for (std::int32_t taxel : s.values)
+    if (taxel != value) return false;
+  return true;
+}
+
 // (a)
 void test_no_request_passes_raw()
 {
   HandCore core{make_config()};
-  HandState state = raw_state();
+  HandSnapshot state = raw_state();
   HandCoreTestPeer::apply(core, state, 1);
   RealtimeEvent event{};
   check(!HandCoreTestPeer::pop_event(core, event), "(a) no request pushes no event");
-  check(tactile_equal(state.tactile, raw_state().tactile), "(a) no request passes the raw values through");
+  check(state.tactile.values == raw_state().tactile.values, "(a) no request passes the raw values through");
   check(tactile_all(core.tactile_bias(), 0), "(a) the bias is 0");
 }
 
@@ -100,7 +114,7 @@ void test_set_then_reset()
 
   // (b) the set cycle
   HandCoreTestPeer::request_set(core);
-  HandState state = raw_state();
+  HandSnapshot state = raw_state();
   HandCoreTestPeer::apply(core, state, 100);
   RealtimeEvent event{};
   check(HandCoreTestPeer::pop_event(core, event) && event.kind == RealtimeEventKind::TactileBiasSet &&
@@ -111,28 +125,29 @@ void test_set_then_reset()
   check(tactile_equal(core.tactile_bias(), raw_state().tactile), "(b) a second read gives the same bias");
 
   // (c)(d) the next cycle, the raw values change with no request
-  HandState next = raw_state();
-  next.tactile.fingers[2][5] += 37;
-  next.tactile.fingers[4][16] -= 120;
-  next.tactile.palm[3] -= 20003;                     // raw 0, bias 20003
-  next.tactile.palm[kPalmTactileCount - 1] = 0;      // raw 0, bias 65535
+  HandSnapshot next = raw_state();
+  auto& taxels = next.tactile.values;
+  taxels[finger_taxel(2, 5)] += 37;
+  taxels[finger_taxel(4, 16)] -= 120;
+  taxels[palm_taxel(3)] -= 20003;                     // raw 0, bias 20003
+  taxels[palm_taxel(kPalmTactileCount - 1)] = 0;      // raw 0, bias 65535
   HandCoreTestPeer::apply(core, next, 101);
   check(!HandCoreTestPeer::pop_event(core, event), "(d) the request is consumed once, no event next cycle");
   check(tactile_equal(core.tactile_bias(), raw_state().tactile), "(d) the bias stays the next cycle");
-  check(next.tactile.fingers[2][5] == 37, "(c) positive difference");
-  check(next.tactile.fingers[4][16] == -120, "(c) negative difference");
-  check(next.tactile.palm[3] == -20003, "(c) negative difference on the palm");
-  check(next.tactile.palm[kPalmTactileCount - 1] == -65535, "(c) the largest negative difference -65535");
-  check(next.tactile.fingers[1][0] == 0, "(c) an unchanged taxel reads 0");
+  check(taxels[finger_taxel(2, 5)] == 37, "(c) positive difference");
+  check(taxels[finger_taxel(4, 16)] == -120, "(c) negative difference");
+  check(taxels[palm_taxel(3)] == -20003, "(c) negative difference on the palm");
+  check(taxels[palm_taxel(kPalmTactileCount - 1)] == -65535, "(c) the largest negative difference -65535");
+  check(taxels[finger_taxel(1, 0)] == 0, "(c) an unchanged taxel reads 0");
 
   // (e) the reset cycle
   HandCoreTestPeer::request_reset(core);
-  HandState after = raw_state();
+  HandSnapshot after = raw_state();
   HandCoreTestPeer::apply(core, after, 200);
   check(HandCoreTestPeer::pop_event(core, event) && event.kind == RealtimeEventKind::TactileBiasReset &&
             event.cycle == 200,
         "(e) TactileBiasReset is pushed with the cycle that took the reset");
-  check(tactile_equal(after.tactile, raw_state().tactile), "(e) the raw values return from the reset cycle");
+  check(after.tactile.values == raw_state().tactile.values, "(e) the raw values return from the reset cycle");
   check(tactile_all(core.tactile_bias(), 0), "(e) the bias is 0 after the reset");
 }
 

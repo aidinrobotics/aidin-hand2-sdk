@@ -8,6 +8,7 @@
 #include <aidin_hand2/types/state.hpp>
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "hand_core/kinematics/kinematics.hpp"
+#include "types/hand_command.hpp"
 
 namespace aidin_hand2::controllers
 {
@@ -20,8 +21,8 @@ class JointPositionController
  public:
   JointPositionController(long period_nanoseconds, const kinematics::Solver& solver);
 
-  void compute(const JointPositionCommand& command,
-               const JointPositionConfig& config, const HandState& state,
+  void compute(const JointPositionTarget& command,
+               const JointPositionConfig& config, const HandSnapshot& state,
                canfd::CommandFrames& frames);
 
   // Next entry starts from the measured pose

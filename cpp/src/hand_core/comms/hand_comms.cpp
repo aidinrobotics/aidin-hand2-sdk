@@ -217,7 +217,7 @@ bool HandComms::drives_enabled() const noexcept
                                      actuator_disabled_);
 }
 
-bool HandComms::read(HandState& hand_state, ActuatorStatus& actuator_status)
+bool HandComms::read(HandSnapshot& hand_state, ActuatorStatus& actuator_status)
 {
   if (!is_active()) {
     return false;

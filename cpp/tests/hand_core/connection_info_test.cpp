@@ -22,7 +22,7 @@ struct HandCoreTestPeer {
   }
   static void set_error(HandCore& core, std::size_t actuator)
   {
-    Diagnostics diagnostics{};
+    DiagnosticsSnapshot diagnostics{};
     diagnostics.actuator_health[actuator].actuator_error_code = ActuatorErrorCode::OverCurrentError;
     core.diagnostics_buffer_.write(diagnostics);
   }

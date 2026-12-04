@@ -18,7 +18,7 @@ namespace aidin_hand2::test
 struct HandCoreTestPeer {
   using AlertContext = HandCore::AlertContext;
 
-  static Alert compute_alert(const Diagnostics& diagnostics, const AlertContext& context)
+  static Alert compute_alert(const DiagnosticsSnapshot& diagnostics, const AlertContext& context)
   {
     return HandCore::compute_alert(diagnostics, context);
   }
@@ -31,7 +31,7 @@ using namespace aidin_hand2;
 using test::HandCoreTestPeer;
 using AlertContext = HandCoreTestPeer::AlertContext;
 
-Alert compute_alert(const Diagnostics& diagnostics, const AlertContext& context)
+Alert compute_alert(const DiagnosticsSnapshot& diagnostics, const AlertContext& context)
 {
   return HandCoreTestPeer::compute_alert(diagnostics, context);
 }
@@ -46,9 +46,9 @@ void check(bool ok, const char* what)
 }
 
 // Connected and settled, every frame on its own period, no actuator problem
-Diagnostics healthy(HandLifecycle lifecycle = HandLifecycle::Connected)
+DiagnosticsSnapshot healthy(HandLifecycle lifecycle = HandLifecycle::Connected)
 {
-  Diagnostics d{};
+  DiagnosticsSnapshot d{};
   d.lifecycle = lifecycle;
   LinkHealth& link = d.link_health;
   link.position = link.velocity = link.current = link.status_word = 2.0f;
@@ -76,7 +76,7 @@ void test_lifecycle()
   check(compute_alert(healthy(HandLifecycle::Faulted), context()) == Alert::Error, "Faulted is Error");
 
   // Disconnected holds the values of the moment it closed and is still None
-  Diagnostics d = healthy(HandLifecycle::Disconnected);
+  DiagnosticsSnapshot d = healthy(HandLifecycle::Disconnected);
   d.actuator_health[3].issue = ActuatorIssue::NoResponse;
   d.link_health.position = -1.0f;
   check(compute_alert(d, context()) == Alert::None, "Disconnected is None");
@@ -85,13 +85,13 @@ void test_lifecycle()
 void test_actuator_issue()
 {
   for (int value = 1; value <= 10; ++value) {
-    Diagnostics d = healthy();
+    DiagnosticsSnapshot d = healthy();
     d.actuator_health[5].issue = static_cast<ActuatorIssue>(value);
     check(compute_alert(d, context()) == Alert::Error, "an actuator issue is Error");
   }
 
   // A disabled actuator is not read
-  Diagnostics d = healthy();
+  DiagnosticsSnapshot d = healthy();
   d.actuator_health[5].issue = ActuatorIssue::NoResponse;
   AlertContext c = context();
   c.disabled[5] = true;
@@ -100,14 +100,14 @@ void test_actuator_issue()
 
 void test_actuator_error_code()
 {
-  Diagnostics d = healthy(HandLifecycle::Running);
+  DiagnosticsSnapshot d = healthy(HandLifecycle::Running);
   d.actuator_health[2].actuator_error_code = ActuatorErrorCode::UnderVoltageError;
   check(compute_alert(d, context()) == Alert::Warn, "an error code with no issue is Warn");
 
   d.actuator_health[2].issue = ActuatorIssue::ErrorLimitReached;
   check(compute_alert(d, context()) == Alert::Error, "an error code with an issue is Error");
 
-  Diagnostics disabled = healthy(HandLifecycle::Running);
+  DiagnosticsSnapshot disabled = healthy(HandLifecycle::Running);
   disabled.actuator_health[2].actuator_error_code = ActuatorErrorCode::HallSensorError;
   AlertContext c = context();
   c.disabled[2] = true;
@@ -116,7 +116,7 @@ void test_actuator_error_code()
 
 void test_enabled_while_running()
 {
-  Diagnostics d = healthy(HandLifecycle::Running);
+  DiagnosticsSnapshot d = healthy(HandLifecycle::Running);
   d.actuator_health[7].enabled = false;
   check(compute_alert(d, context()) == Alert::Error, "not enabled while Running is Error");
 
@@ -124,7 +124,7 @@ void test_enabled_while_running()
   c.disabled[7] = true;
   check(compute_alert(d, c) == Alert::None, "only a disabled actuator not enabled while Running is None");
 
-  Diagnostics connected = healthy(HandLifecycle::Connected);
+  DiagnosticsSnapshot connected = healthy(HandLifecycle::Connected);
   connected.actuator_health[7].enabled = false;
   check(compute_alert(connected, context()) == Alert::None, "not enabled while Connected is None");
 }
@@ -134,11 +134,11 @@ void test_hand_frames()
   float LinkHealth::*const hand_frames[] = {&LinkHealth::position, &LinkHealth::velocity,
                                             &LinkHealth::current, &LinkHealth::status_word};
   for (float LinkHealth::*frame : hand_frames) {
-    Diagnostics lost = healthy();
+    DiagnosticsSnapshot lost = healthy();
     lost.link_health.*frame = -1.0f;
     check(compute_alert(lost, context()) == Alert::Error, "a lost hand frame is Error");
 
-    Diagnostics never = healthy();
+    DiagnosticsSnapshot never = healthy();
     never.link_health.*frame = 0.0f;
     check(compute_alert(never, context()) == Alert::Error, "a hand frame still missing after settling is Error");
     check(compute_alert(never, context(ConnectionMode::HandAndTactile, false)) == Alert::None,
@@ -155,11 +155,11 @@ void test_tactile_frames()
                                                &LinkHealth::baby,        &LinkHealth::palm1_upper,
                                                &LinkHealth::palm1_lower, &LinkHealth::palm2};
   for (float LinkHealth::*frame : tactile_frames) {
-    Diagnostics lost = healthy();
+    DiagnosticsSnapshot lost = healthy();
     lost.link_health.*frame = -1.0f;
     check(compute_alert(lost, context()) == Alert::Warn, "a lost tactile frame is Warn");
 
-    Diagnostics never = healthy();
+    DiagnosticsSnapshot never = healthy();
     never.link_health.*frame = 0.0f;
     check(compute_alert(never, context()) == Alert::Warn, "a tactile frame still missing after settling is Warn");
     check(compute_alert(never, context(ConnectionMode::HandAndTactile, false)) == Alert::None,
@@ -171,7 +171,7 @@ void test_tactile_frames()
 
 void test_tactile_only_ignores_actuators()
 {
-  Diagnostics d = healthy(HandLifecycle::Connected);
+  DiagnosticsSnapshot d = healthy(HandLifecycle::Connected);
   d.actuator_health[0].issue = ActuatorIssue::NoResponse;
   d.actuator_health[1].actuator_error_code = ActuatorErrorCode::OverCurrentError;
   check(compute_alert(d, context(ConnectionMode::TactileOnly)) == Alert::None,
@@ -180,7 +180,7 @@ void test_tactile_only_ignores_actuators()
 
 void test_loop_period()
 {
-  Diagnostics slow = healthy();
+  DiagnosticsSnapshot slow = healthy();
   slow.loop_health.period_ms = 3.0;
   check(compute_alert(slow, context()) == Alert::Warn, "a mean loop period of 3 ms is Warn");
   slow.loop_health.period_ms = 2.9;
@@ -189,7 +189,7 @@ void test_loop_period()
 
 void test_error_wins()
 {
-  Diagnostics d = healthy(HandLifecycle::Running);
+  DiagnosticsSnapshot d = healthy(HandLifecycle::Running);
   d.loop_health.period_ms = 5.0;
   d.link_health.thumb = -1.0f;
   d.actuator_health[4].actuator_error_code = ActuatorErrorCode::OverTemperatureError;

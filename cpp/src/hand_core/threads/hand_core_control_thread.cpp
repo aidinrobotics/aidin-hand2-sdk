@@ -148,7 +148,7 @@ void HandCore::run_control_loop()
     }
 
     // 2) Observe the hand
-    HandState hand_state{};
+    HandSnapshot hand_state{};
     ActuatorStatus actuator_status{};
     (void)comms_.read(hand_state, actuator_status);
     fill_joint_state(hand_state);
@@ -222,7 +222,7 @@ void HandCore::run_control_loop()
     const double compute_ms = static_cast<double>(cycle_end - cycle_start) / 1000000.0;
     if ((cycle_end - cycle_start) > kPeriodNanoseconds) ++loop.deadline_misses;
     ++cycle_count;
-    Diagnostics diagnostics{};
+    DiagnosticsSnapshot diagnostics{};
     diagnostics.loop_health.cycles          = cycle_count;
     diagnostics.loop_health.deadline_misses = loop.deadline_misses;
     diagnostics.loop_health.period_ms       = loop.mean_period_ms;
@@ -257,7 +257,7 @@ void HandCore::run_control_loop()
 
   // The values the loop ended in Faulted with, as diagnostics() shows them, for the fault record
   if (lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Faulted) {
-    Diagnostics recorded = loop.last_diagnostics;
+    DiagnosticsSnapshot recorded = loop.last_diagnostics;
     add_recorded_values(recorded);
     recorded.alert      = Alert::Error;
     recorded.lifecycle  = HandLifecycle::Faulted;
@@ -589,7 +589,7 @@ void HandCore::push_event(RealtimeEvent event) noexcept
 
 // Before homing the encoders mean no pose yet, so FK returns NaN
 // A joint that did not solve keeps its last valid angle, because a NaN would seed a controller
-void HandCore::fill_joint_state(HandState& hand_state)
+void HandCore::fill_joint_state(HandSnapshot& hand_state)
 {
   std::array<int, kActuatorCount> encoder{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
@@ -597,7 +597,7 @@ void HandCore::fill_joint_state(HandState& hand_state)
   }
   std::array<double, kinematics::JOINT_NUM> joint_rad{};
 
-  // Fingertip positions are not carried in HandState
+  // Fingertip positions are not carried in HandSnapshot
   std::array<double, kinematics::TASK_NUM>  task{};
   solver_.fk_actuator_to_joint(encoder, joint_rad, task);
   for (std::size_t i = 0; i < kJointCount; ++i) {
@@ -618,13 +618,13 @@ void HandCore::fill_joint_state(HandState& hand_state)
   }
 }
 
-void HandCore::apply_tactile_bias(HandState& hand_state, std::uint64_t cycle)
+void HandCore::apply_tactile_bias(HandSnapshot& hand_state, std::uint64_t cycle)
 {
   const TactileBiasRequest request = request_tactile_bias_.exchange(TactileBiasRequest::None);
   if (request == TactileBiasRequest::Set) {
     tactile_bias_ = hand_state.tactile;
   } else if (request == TactileBiasRequest::Reset) {
-    tactile_bias_ = TactileState{};
+    tactile_bias_ = TactileSnapshot{};
   }
   if (request != TactileBiasRequest::None) {
     tactile_bias_buffer_.write(tactile_bias_);
@@ -633,19 +633,14 @@ void HandCore::apply_tactile_bias(HandState& hand_state, std::uint64_t cycle)
     push_event({kind, cycle, -1, 0});
   }
 
-  for (std::size_t finger = 0; finger < kFingerCount; ++finger) {
-    for (std::size_t taxel = 0; taxel < kTactileTaxelsPerFinger; ++taxel) {
-      hand_state.tactile.fingers[finger][taxel] -= tactile_bias_.fingers[finger][taxel];
-    }
-  }
-  for (std::size_t taxel = 0; taxel < kPalmTactileCount; ++taxel) {
-    hand_state.tactile.palm[taxel] -= tactile_bias_.palm[taxel];
+  for (std::size_t taxel = 0; taxel < kTaxelCapacity; ++taxel) {
+    hand_state.tactile.values[taxel] -= tactile_bias_.values[taxel];
   }
 }
 
 canfd::CommandFrames HandCore::command_to_frames(const HandCommand& command,
                                                  const ControllerConfig& controller_config,
-                                                 const HandState& hand_state,
+                                                 const HandSnapshot& hand_state,
                                                  const ActuatorStatus& actuator_status)
 {
   canfd::CommandFrames frames{};
@@ -656,20 +651,20 @@ canfd::CommandFrames HandCore::command_to_frames(const HandCommand& command,
   }
 
   // Actuator and idle commands pass through, joint commands need IK and controller state
-  if (const auto* c = std::get_if<ActuatorPositionCommand>(&command.controller)) {
+  if (const auto* c = std::get_if<ActuatorPositionTarget>(&command.controller)) {
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       frames.mode_of_operation[i] = canfd::mode_of_operation::kCSP;
       frames.target_position[i]   = static_cast<std::int32_t>(c->target[i]);
     }
-  } else if (const auto* c = std::get_if<ActuatorEffortCommand>(&command.controller)) {
+  } else if (const auto* c = std::get_if<ActuatorEffortTarget>(&command.controller)) {
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       frames.mode_of_operation[i] = canfd::mode_of_operation::kCST;
       frames.target_effort[i]     = static_cast<std::int16_t>(
           std::clamp(c->target[i], -command.max_effort_pct[i], command.max_effort_pct[i]));
     }
-  } else if (const auto* c = std::get_if<JointPositionCommand>(&command.controller)) {
+  } else if (const auto* c = std::get_if<JointPositionTarget>(&command.controller)) {
     joint_position_controller_.compute(*c, controller_config.joint_position, hand_state, frames);
-  } else if (const auto* c = std::get_if<JointImpedanceCommand>(&command.controller)) {
+  } else if (const auto* c = std::get_if<JointImpedanceTarget>(&command.controller)) {
     joint_impedance_controller_.compute(*c, controller_config.joint_impedance, hand_state,
                                         command.max_effort_pct, frames);
   } else {
@@ -681,8 +676,8 @@ canfd::CommandFrames HandCore::command_to_frames(const HandCommand& command,
   }
 
   // An inactive controller must restart clean on re-entry
-  if (!std::holds_alternative<JointPositionCommand>(command.controller))  joint_position_controller_.reset();
-  if (!std::holds_alternative<JointImpedanceCommand>(command.controller)) joint_impedance_controller_.reset();
+  if (!std::holds_alternative<JointPositionTarget>(command.controller))  joint_position_controller_.reset();
+  if (!std::holds_alternative<JointImpedanceTarget>(command.controller)) joint_impedance_controller_.reset();
 
   // Masked actuators hold the measured position, because falling back to 0 would swing the hand
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
@@ -724,7 +719,7 @@ void HandCore::handle_control_loop_failure(const char* reason, std::uint64_t cyc
   }
 }
 
-void HandCore::fill_commanded(CommandedState& echo, const HandCommand& command,
+void HandCore::fill_commanded(CommandedSnapshot& echo, const HandCommand& command,
                               const canfd::CommandFrames& frames, CommandSource source)
 {
   const double unset = std::numeric_limits<double>::quiet_NaN();
