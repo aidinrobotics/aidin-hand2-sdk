@@ -115,7 +115,6 @@ int main(int argc, char** argv)
 
     // 6) A joint target, so there is something other than the SDK's fill-in to lose.
     JointPositionCommand flex(hand.get_description());
-    flex.target.assign(flex.target.size(), 0.0);
     // Active joint 5, one of the index finger's flexion joints. The command's index space is
     // the active-joint one: 4 entries for the thumb, then 3 per long finger.
     flex.target[5] = 30.0 * 3.14159265358979323846 / 180.0;  // rad

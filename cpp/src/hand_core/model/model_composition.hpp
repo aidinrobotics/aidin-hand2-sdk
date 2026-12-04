@@ -6,6 +6,7 @@
 
 #include "hand_core/kinematics/kinematics.hpp"
 #include "types/actuator_constants.hpp"
+#include "types/capacity.hpp"
 
 namespace aidin_hand2
 {

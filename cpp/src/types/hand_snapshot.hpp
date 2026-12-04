@@ -8,6 +8,8 @@
 #include <aidin_hand2/types/diagnostics.hpp>
 #include <aidin_hand2/types/state.hpp>
 
+#include "types/capacity.hpp"
+
 namespace aidin_hand2
 {
 

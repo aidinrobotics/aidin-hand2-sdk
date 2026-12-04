@@ -104,7 +104,6 @@ int main(int argc, char** argv)
     // 2) Back to the open pose between the two passes, so the impedance pass starts from a
     //    position error rather than from where the position controller already parked.
     JointPositionCommand open(description);
-    open.target.assign(open.target.size(), 0.0);
     hand.set_command(open);
     std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 

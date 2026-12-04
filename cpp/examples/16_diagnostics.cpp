@@ -19,7 +19,6 @@
 // Run as: 16_diagnostics [right|left] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand, and moves nothing. Ctrl-C prints the record and finishes.
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -58,6 +57,7 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
 
     std::printf("[example] monitoring — pull the CAN cable to watch the lifecycle fault. Ctrl-C to finish.\n\n");
@@ -101,7 +101,7 @@ int main(int argc, char** argv)
       // 4) An issue or an error code on any actuator, printed on its own line so it scrolls into
       //    the history instead of being overwritten. issue is what the SDK holds against the
       //    actuator, and actuator_error_code is what the actuator reports about itself.
-      for (std::size_t a = 0; a < kActuatorCount; ++a) {
+      for (std::size_t a = 0; a < description.actuator_count; ++a) {
         const ActuatorHealth& health = diagnostics.actuator_health[a];
         if (health.issue != ActuatorIssue::None || health.actuator_error_code != ActuatorErrorCode::None) {
           std::printf("\n  [example] actuator %2zu: issue %s, error code %s, enabled = %s\n", a,
@@ -142,7 +142,7 @@ int main(int argc, char** argv)
 
     // The ms between frames of each CAN frame, a mean over the last second, named by frame_names.
     // 0 is a frame that never arrived and -1 one that stopped for 100 ms, so neither is a fast link.
-    const std::vector<std::string>& frames = hand.get_description().frame_names;
+    const std::vector<std::string>& frames = description.frame_names;
     std::printf("  link_health ms  ");
     for (std::size_t i = 0; i < frames.size(); ++i) {
       std::printf(" %s %.2f", frames[i].c_str(), diagnostics.link_health[i]);
@@ -151,7 +151,7 @@ int main(int argc, char** argv)
 
     // 6) The measurements, per actuator, with the actuator's health beside them.
     std::printf("  actuators        idx  position_cnt  velocity_rpm   current_mA  en issue / error code\n");
-    for (std::size_t a = 0; a < kActuatorCount; ++a) {
+    for (std::size_t a = 0; a < description.actuator_count; ++a) {
       const ActuatorHealth& health = diagnostics.actuator_health[a];
       std::printf("                   %3zu  %12d  %12d  %11d  %2s %s / %s\n", a,
                   state.actuators.position_count[a], state.actuators.velocity_rpm[a],
@@ -162,7 +162,7 @@ int main(int argc, char** argv)
 
     // 7) Joint positions, all 21 of them.
     std::printf("  joints rad      ");
-    for (std::size_t j = 0; j < kJointCount; ++j) {
+    for (std::size_t j = 0; j < description.joint_count; ++j) {
       std::printf(" %+.4f", state.joints.position_rad[j]);
       if (j % 7 == 6) std::printf("\n                  ");
     }

@@ -16,7 +16,6 @@
 // Needs a real hand. home() drives every finger into its hard stop, and the index finger then
 // steps away from its homed count and back.
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -58,6 +57,7 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
 
     // 1) The cap earns its keep here. Nothing between this command and the drives checks
@@ -78,8 +78,8 @@ int main(int argc, char** argv)
     // 3) Build the command from those counts. Every actuator is told to stay where it is, and
     //    then one of them is offset — the rest have to be filled in, because the command is
     //    the whole 16-entry array every time rather than a change to some of it.
-    ActuatorPositionCommand command;
-    for (std::size_t a = 0; a < kActuatorCount; ++a) {
+    ActuatorPositionCommand command(description);
+    for (std::size_t a = 0; a < description.actuator_count; ++a) {
       command.target[a] = homed.actuators.position_count[a];
     }
 

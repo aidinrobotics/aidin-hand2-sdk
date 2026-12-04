@@ -16,7 +16,6 @@
 // Needs a real hand. home() drives every finger into its hard stop, and the index finger then
 // flexes so the command echo has something in it.
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -61,6 +60,7 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
 
     // 1) Before connect() there is no loop, so the snapshot is the default one. timestamp is 0,
     //    which is how "no cycle has stamped this yet" is spelled — there is no separate flag.
@@ -87,14 +87,14 @@ int main(int argc, char** argv)
     hand.run();
     hand.home();
 
-    JointPositionCommand flex(hand.get_description());
-    flex.target.assign(flex.target.size(), 0.0);
+    JointPositionCommand flex(description);
     flex.target[kActive] = 35.0 * 3.14159265358979323846 / 180.0;  // rad, index finger flexion
     hand.set_command(flex);
 
     // 4) The measurements, live. actuators is what the drives reported and joints is the
     //    forward kinematics of it, which is why one array is 16 long and the other is 21.
-    std::printf("[example] actuators (%zu) and joints (%zu), live:\n", kActuatorCount, kJointCount);
+    std::printf("[example] actuators (%zu) and joints (%zu), live:\n", description.actuator_count,
+                description.joint_count);
     for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
       const HandState state = hand.get_state();
       std::printf("\r\033[K  [example] actuator %zu %8d cnt  %+7d rpm  %+7d mA   |   joint %zu %+.4f rad",

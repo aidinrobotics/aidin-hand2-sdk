@@ -14,7 +14,6 @@
 // clear the space around the hand before running. Ctrl-C leaves the loop and the HandManager
 // destructor confirms the quick stop on the way out
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>

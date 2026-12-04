@@ -16,7 +16,6 @@
 // then put it back. The example keeps trying until it does, or until Ctrl-C
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -96,20 +95,16 @@ int main(int argc, char** argv)
     hand.set_max_effort(600.0);
 
     // 3) The command the loop holds, and the same one a recovery has to send again
-    //    Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]
     //    The abduction joints stay at 0
-    constexpr std::array<bool, kActiveJointCount> is_abduction = {
-        false, false, true,  false,   // thumb:  j0 j1 [j2=abd] j3
-        true,  false, false,          // index:  [j1=abd] j2 j3
-        true,  false, false,          // middle: [j1=abd] j2 j3
-        true,  false, false,          // ring:   [j1=abd] j2 j3
-        true,  false, false};         // baby:   [j1=abd] j2 j3
     constexpr double kHoldRad = 15.0 * 3.14159265358979323846 / 180.0;
 
-    JointPositionCommand cmd(hand.get_description());
-    cmd.target.assign(cmd.target.size(), 0.0);
-    for (std::size_t j = 0; j < kActiveJointCount; ++j)
-      if (!is_abduction[j]) cmd.target[j] = kHoldRad;
+    const HandDescription& description = hand.get_description();
+    JointPositionCommand cmd(description);
+    for (std::size_t j = 0; j < description.active_joint_count; ++j) {
+      // The abduction joints are the ones that move both ways from 0
+      const bool abduction = description.joint_lower_rad[description.active_joints[j]] < 0.0;
+      if (!abduction) cmd.target[j] = kHoldRad;
+    }
 
     // 4) Hold that pose for 10 s of healthy ticks, 100 ms each, counted across recoveries
     constexpr int kTicks = 100;

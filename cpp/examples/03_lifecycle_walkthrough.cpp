@@ -290,7 +290,6 @@ int main(int argc, char** argv)
         0.0, 1.0, 1.0};      // baby
 
     JointPositionCommand zero(hand.get_description());
-    zero.target.assign(zero.target.size(), 0.0);
 
     std::printf("\n[example] Every number is accepted whatever the state is. What the SDK does with it —\n");
     std::printf("[example] the transition or the refusal — is printed above the block below, which keeps\n");

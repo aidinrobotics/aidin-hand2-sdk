@@ -209,6 +209,12 @@ if(AIDIN_HAND2_BUILD_TESTS)
       -DALLOWED=${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/public_symbols.txt
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/exported_symbols.cmake)
 
+  # Fails when a public header names a count constant
+  add_test(NAME public_headers
+    COMMAND ${CMAKE_COMMAND}
+      -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/public_headers.cmake)
+
   # spdlog and fmt are compiled in, so that one build runs on every supported distribution
   add_test(NAME needed_libraries
     COMMAND ${CMAKE_COMMAND}

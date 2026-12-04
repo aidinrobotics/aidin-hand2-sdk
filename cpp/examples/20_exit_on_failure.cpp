@@ -58,7 +58,6 @@ int main(int argc, char** argv)
     hand.run();                   // returns once homing is done and the drives are enabled
 
     JointPositionCommand open(hand.get_description());
-    open.target.assign(open.target.size(), 0.0);
 
     JointPositionCommand close;
     close.target = {

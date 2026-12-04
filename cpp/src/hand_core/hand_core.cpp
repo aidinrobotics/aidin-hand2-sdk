@@ -347,8 +347,8 @@ Status HandCore::set_command(const Idle& command)
   return {};
 }
 
-// The length goes first, so that a wrong one is reported in any lifecycle and is never counted as
-// rejected. The checks and the conversion work on fixed-size copies, so a call allocates nothing
+// The length is checked first, so a wrong one is refused in any lifecycle and never counted as rejected
+// The checks and the conversion use fixed-size copies, so a call allocates nothing
 
 Status HandCore::set_command(const JointPositionCommand& command)
 {

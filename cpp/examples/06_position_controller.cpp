@@ -68,7 +68,6 @@ int main(int argc, char** argv)
     hand.home();
 
     JointPositionCommand command(hand.get_description());
-    command.target.assign(command.target.size(), 0.0);
 
     // 1) Three settings for the same 30 deg step. filter_enabled false skips both the deadband
     //    and the filter, so it is the raw inverse kinematics result.

@@ -9,7 +9,6 @@
 // Run as: basic_control [right|left] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand, and the fingers move during home() and the sweep
 
-#include <array>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -45,18 +44,14 @@ int main(int argc, char** argv)
     // 4) Move one joint at a time to 50 deg, hold, then return to 0
     //    Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]
     //    The abduction joints are skipped
-    constexpr std::array<bool, kActiveJointCount> is_abduction = {
-        false, false, true,  false,   // thumb:  j0 j1 [j2=abd] j3
-        true,  false, false,          // index:  [j1=abd] j2 j3
-        true,  false, false,          // middle: [j1=abd] j2 j3
-        true,  false, false,          // ring:   [j1=abd] j2 j3
-        true,  false, false};         // baby:   [j1=abd] j2 j3
     constexpr double kTargetRad = 50.0 * 3.14159265358979323846 / 180.0;
 
-    JointPositionCommand cmd(hand.get_description());
+    const HandDescription& description = hand.get_description();
+    JointPositionCommand cmd(description);
 
-    for (std::size_t j = 0; j < kActiveJointCount; ++j) {
-      if (is_abduction[j]) continue;
+    for (std::size_t j = 0; j < description.active_joint_count; ++j) {
+      // The abduction joints are the ones that move both ways from 0
+      if (description.joint_lower_rad[description.active_joints[j]] < 0.0) continue;
 
       cmd.target.assign(cmd.target.size(), 0.0);
       cmd.target[j] = kTargetRad;

@@ -33,6 +33,8 @@
 #include <aidin_hand2/hand/hand_kinematics.hpp>
 #include <aidin_hand2/types/description.hpp>
 
+#include "types/capacity.hpp"
+
 using namespace aidin_hand2;
 
 namespace

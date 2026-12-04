@@ -78,7 +78,6 @@ int main(int argc, char** argv)
     // 2) The target. It is a joint angle in rad, the same as a position command takes, and the
     //    controller is chosen by the command type rather than by a mode setting.
     JointImpedanceCommand command(hand.get_description());
-    command.target.assign(command.target.size(), 0.0);
     command.target[kJoint] = 35.0 * kDegToRad;
 
     // 3) Raise the stiffness level on this one joint across three passes. Every other joint

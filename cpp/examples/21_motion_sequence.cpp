@@ -15,6 +15,7 @@
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -33,7 +34,7 @@ constexpr auto kStep        = std::chrono::microseconds(1000000 / kControlRate);
 struct Waypoint {
   const char* label;
   double      dwell_sec;
-  std::array<double, kActiveJointCount> target_deg;
+  std::vector<double> target_deg;
 };
 
 // label, seconds to travel from this pose to the next, then the 16 active joints in degrees,
@@ -43,7 +44,7 @@ struct Waypoint {
 //   middle  j1 j2 j3
 //   ring    j1 j2 j3
 //   baby    j1 j2 j3
-constexpr std::array<Waypoint, 64> kMotion = {{
+const std::array<Waypoint, 64> kMotion = {{
     {"stretch",       0.50,
      {  5.00,  10.00,   0.00,  15.00,
       -25.42,  10.77,   0.48,
@@ -442,6 +443,16 @@ int main(int argc, char** argv)
     return 1;
   }
 
+  // The motion is written for one joint angle per active joint of the hand model
+  const HandDescription& description = get_description(*hand_model);
+  for (std::size_t i = 0; i < kMotion.size(); ++i) {
+    if (kMotion[i].target_deg.size() != description.active_joint_count) {
+      std::fprintf(stderr, "[example] waypoint %zu (%s) has %zu joint angles, the hand has %zu active joints\n", i,
+                   kMotion[i].label, kMotion[i].target_deg.size(), description.active_joint_count);
+      return 1;
+    }
+  }
+
   HandManager manager;
   int         exit_code = 0;
 
@@ -464,6 +475,7 @@ int main(int argc, char** argv)
     hand.home();
 
     auto next = std::chrono::steady_clock::now();
+    JointPositionCommand command(description);
 
     for (int lap = 1; !g_shutdown.load(); ++lap) {
       for (std::size_t i = 0; i < kMotion.size() && !g_shutdown.load(); ++i) {
@@ -478,8 +490,7 @@ int main(int argc, char** argv)
         for (int step = 1; step <= steps && !g_shutdown.load(); ++step) {
           const double alpha = static_cast<double>(step) / steps;
 
-          JointPositionCommand command;
-          for (std::size_t j = 0; j < kActiveJointCount; ++j) {
+          for (std::size_t j = 0; j < description.active_joint_count; ++j) {
             const double deg = from.target_deg[j] + (to.target_deg[j] - from.target_deg[j]) * alpha;
             command.target[j] = deg * kDegToRad;
           }

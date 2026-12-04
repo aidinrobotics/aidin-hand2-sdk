@@ -15,6 +15,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -58,6 +59,13 @@ static_assert(value_of(Finger::Index) == 1);
 static_assert(value_of(Finger::Middle) == 2);
 static_assert(value_of(Finger::Ring) == 3);
 static_assert(value_of(Finger::Baby) == 4);
+
+static_assert(value_of(TactileArea::Thumb) == 0);
+static_assert(value_of(TactileArea::Index) == 1);
+static_assert(value_of(TactileArea::Middle) == 2);
+static_assert(value_of(TactileArea::Ring) == 3);
+static_assert(value_of(TactileArea::Baby) == 4);
+static_assert(value_of(TactileArea::Palm) == 5);
 
 static_assert(value_of(HandModel::Gen2) == 0);
 static_assert(value_of(HandModel::Gen2B) == 1);
@@ -142,6 +150,8 @@ static_assert(error_code::kMaxEffortInvalid == 105);
 static_assert(error_code::kJointPositionConfigInvalid == 106);
 static_assert(error_code::kImpedanceStiffnessInvalid == 107);
 static_assert(error_code::kImpedanceCutoffInvalid == 108);
+static_assert(error_code::kArrayLengthInvalid == 109);
+static_assert(error_code::kTaxelIndexInvalid == 110);
 
 static_assert(error_code::kAlreadyConnected == 201);
 static_assert(error_code::kNotConnected == 202);
@@ -184,6 +194,8 @@ static_assert(error_code::kInternalError == 902);
 
 static_assert(same(to_string(HandLifecycle::Faulted), "Faulted"));
 static_assert(same(to_string(HomingState::InProgress), "InProgress"));
+static_assert(same(to_string(Finger::Baby), "Baby"));
+static_assert(same(to_string(TactileArea::Palm), "Palm"));
 static_assert(same(to_string(HandModel::Gen2B), "gen2b"));
 static_assert(same(to_string(ConnectionMode::HandAndTactile), "hand_and_tactile"));
 static_assert(same(to_string(SafetyPolicy::StrictSafe), "strict_safe"));
@@ -222,18 +234,31 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(kVersionPatch);
   use(std::string(kVersionString));
 
-  use(kActuatorCount);
-  use(kJointCount);
-  use(kActiveJointCount);
-  use(kPassiveJointCount);
-  use(kTaskCount);
-  use(kOrientedTaskCount);
-  use(kFingerCount);
-  use(kTactileTaxelsPerFinger);
-  use(kPalmTactileCount);
-  use(kPalm1UpperCount);
-  use(kPalm1LowerCount);
-  use(kPalm2Count);
+  // Description
+  const HandDescription& d = get_description(HandModel::Gen2);
+  use(d.model);
+  use(d.actuator_count);
+  use(d.joint_count);
+  use(d.active_joint_count);
+  use(d.finger_count);
+  use(d.taxel_count);
+  use(d.task_count);
+  use(d.oriented_task_count);
+  use(d.actuator_names[0]);
+  use(d.joint_names[0]);
+  use(d.frame_names[0]);
+  use(d.fingers[0]);
+  use(d.actuator_finger[0]);
+  use(d.joint_finger[0]);
+  use(d.active_joints[0]);
+  use(d.passive_joints[0]);
+  use(d.tactile_areas[0]);
+  use(d.tactile_area_sizes[0]);
+  use(d.count_per_revolution);
+  use(d.rated_current_A);
+  use(d.joint_lower_rad[0]);
+  use(d.joint_upper_rad[0]);
+  use(d.control_period_ms);
 
   // Logging
   set_log_level(LogLevel::Info);
@@ -329,6 +354,7 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   impedance_config.filter_enabled = false;
   impedance_config.cutoff_freq = 5.0;
   hand.set_controller_config(impedance_config);
+  hand.set_controller_config(JointImpedanceConfig(description));
 
   // Tactile
   hand.set_tactile_bias();
@@ -384,6 +410,14 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(ik_joint_to_actuator(HandModel::Gen2, {}));
   use(ik_task_to_joint(HandModel::Gen2, {}));
   use(ik_oriented_task_to_joint(HandModel::Gen2, {}));
+  std::vector<double> joint;
+  std::vector<double> task;
+  std::vector<int> encoder;
+  fk_actuator_to_joint(HandModel::Gen2, encoder, joint);
+  fk_actuator_to_task(HandModel::Gen2, encoder, task);
+  ik_joint_to_actuator(HandModel::Gen2, joint, encoder);
+  ik_task_to_joint(HandModel::Gen2, task, joint);
+  ik_oriented_task_to_joint(HandModel::Gen2, task, joint);
 
   // Errors made by hand
   const Exception plain(error_code::kInternalError, "message");

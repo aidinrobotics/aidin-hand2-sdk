@@ -19,7 +19,6 @@
 // Runs without a hand: the conversion half needs no connection, and the comparison half says
 // so and stops if there is nothing to connect to. Nothing moves either way.
 
-#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -51,6 +50,8 @@ int main(int argc, char** argv)
     return 1;
   }
   const HandModel hand_model = *parsed;
+  // The counts and the index order come from the model's description, which needs no hand.
+  const HandDescription& description = get_description(hand_model);
 
   // 1) A pose in joint space, the same 16 active joints a command carries.
   const std::vector<double> pose = {
@@ -64,8 +65,8 @@ int main(int argc, char** argv)
   //    into a CAN frame, and there are 16 of them — one per actuator.
   const std::vector<int> encoder = ik_joint_to_actuator(hand_model, pose);
 
-  std::printf("[example] ik_joint_to_actuator, %zu counts:\n ", kActuatorCount);
-  for (std::size_t a = 0; a < kActuatorCount; ++a) {
+  std::printf("[example] ik_joint_to_actuator, %zu counts:\n ", description.actuator_count);
+  for (std::size_t a = 0; a < description.actuator_count; ++a) {
     std::printf(" a%zu %7d", a, encoder[a]);
     if (a == 3 || a == 6 || a == 9 || a == 12) std::printf("\n ");
   }
@@ -75,8 +76,8 @@ int main(int argc, char** argv)
   //    of each digit comes out too, and it was never an input.
   const std::vector<double> joints = fk_actuator_to_joint(hand_model, encoder);
 
-  std::printf("[example] fk_actuator_to_joint, %zu angles in rad:\n ", kJointCount);
-  for (std::size_t j = 0; j < kJointCount; ++j) {
+  std::printf("[example] fk_actuator_to_joint, %zu angles in rad:\n ", description.joint_count);
+  for (std::size_t j = 0; j < description.joint_count; ++j) {
     std::printf(" j%zu %+.4f", j, joints[j]);
     if (j % 5 == 4) std::printf("\n ");
   }
@@ -85,18 +86,13 @@ int main(int argc, char** argv)
   // 4) The two index spaces do not line up. The passive joint is the last slot of each finger
   //    group, so the 21-entry array carries one extra entry per digit and every active joint
   //    after the thumb sits further along than its own index. This is the mapping between them.
-  constexpr std::array<std::size_t, kActiveJointCount> active_to_joint = {
-      0,  1,  2,  3,   // thumb   active 0-3  -> joint 0-3,   joint 4  is passive
-      5,  6,  7,       // index   active 4-6  -> joint 5-7,   joint 8  is passive
-      9,  10, 11,      // middle  active 7-9  -> joint 9-11,  joint 12 is passive
-      13, 14, 15,      // ring    active 10-12 -> joint 13-15, joint 16 is passive
-      17, 18, 19};     // baby    active 13-15 -> joint 17-19, joint 20 is passive
+  const std::vector<std::size_t>& active_joints = description.active_joints;
 
   // 5) The round trip, read through that mapping. The active angles come back to where they
   //    started, and what bounds the deviation is the rounding to integer counts.
   double worst = 0.0;
-  for (std::size_t j = 0; j < kActiveJointCount; ++j) {
-    worst = std::fmax(worst, std::fabs(joints[active_to_joint[j]] - pose[j]));
+  for (std::size_t j = 0; j < description.active_joint_count; ++j) {
+    worst = std::fmax(worst, std::fabs(joints[active_joints[j]] - pose[j]));
   }
   std::printf("[example] round trip through the mapping, worst deviation %.2e rad\n", worst);
 
@@ -104,15 +100,15 @@ int main(int argc, char** argv)
   //    from the index finger onwards, and the number says how wrong: this is what truncating
   //    a forward result costs, and it is far too large to mistake for rounding.
   double truncated_worst = 0.0;
-  for (std::size_t j = 0; j < kActiveJointCount; ++j) {
+  for (std::size_t j = 0; j < description.active_joint_count; ++j) {
     truncated_worst = std::fmax(truncated_worst, std::fabs(joints[j] - pose[j]));
   }
   std::printf("[example] round trip against the first %zu entries, worst deviation %.2e rad — wrong\n\n",
-              kActiveJointCount, truncated_worst);
+              description.active_joint_count, truncated_worst);
 
   // 7) The passive angles, which have no input to come back to, so they are output only.
   std::printf("[example] passive joints:");
-  for (const std::size_t j : {4u, 8u, 12u, 16u, 20u}) std::printf("  j%zu %+.4f", j, joints[j]);
+  for (const std::size_t j : description.passive_joints) std::printf("  j%zu %+.4f", j, joints[j]);
   std::printf("\n\n");
 
   // 8) So a forward result cannot fill a command target. set_command() refuses it with E109
@@ -134,17 +130,10 @@ int main(int argc, char** argv)
 
     const HandState state = hand.get_state();
 
-    // 10) position_count is double, because it is a measurement, and the conversion takes int.
-    //     Round rather than truncate, so a count of 8191.6 does not become 8191.
-    std::vector<int> measured(hand.get_description().actuator_count);
-    for (std::size_t a = 0; a < kActuatorCount; ++a) {
-      measured[a] = static_cast<int>(std::lround(state.actuators.position_count[a]));
-    }
+    // 10) position_count is already the encoder count the conversion takes.
+    const std::vector<double> computed = fk_actuator_to_joint(hand_model, state.actuators.position_count);
 
-    const std::vector<double> computed = fk_actuator_to_joint(hand_model, measured);
-
-    // 11) The SDK filled state.joints with this call, so the two columns agree except where a
-    //     cycle landed between the read and the rounding.
+    // 11) The SDK filled state.joints with this call from the same counts, so the two columns agree.
     std::printf("[example] SDK joints against the same call made here:\n");
     for (std::size_t j = 0; j < 5; ++j) {
       std::printf("  j%zu  state %+.6f   computed %+.6f   diff %+.2e rad\n",

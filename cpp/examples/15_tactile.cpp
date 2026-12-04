@@ -77,7 +77,7 @@ int main(int argc, char** argv)
     // 3) Contact threshold chosen for this example, the SDK does not provide one
     constexpr int kContactThreshold = 200;
 
-    std::printf("[example] touch a fingertip or the palm — Ctrl-C to finish\n");
+    std::printf("[example] touch a fingertip or the palm, Ctrl-C to finish\n");
     std::printf("[example] each column is one area: peak deviation, then which taxel, then contact\n\n");
 
     const HandDescription& description = hand.get_description();

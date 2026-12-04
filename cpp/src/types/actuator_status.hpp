@@ -2,8 +2,9 @@
 
 #include <array>
 
-#include <aidin_hand2/types/description.hpp>
 #include <aidin_hand2/types/diagnostics.hpp>
+
+#include "types/capacity.hpp"
 
 namespace aidin_hand2
 {

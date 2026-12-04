@@ -15,9 +15,9 @@
 // Needs a real hand. home() drives every finger into its hard stop, so clear the space around
 // the hand and keep your hands off it until the run finishes.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
@@ -55,13 +55,12 @@ void print_section(const char* title)
   print_rule('-');
 }
 
-// position_count is a double because it is a measurement, but what the drive reports is a whole
-// count, so the table prints it as one. A dotted rule separates the a0-a7 block from the
-// a8-a15 one, so the two index rows do not read as one wrapped row.
-void print_count_table(const HandState& state)
+// A dotted rule separates the a0-a7 block from the a8-a15 one, so the two index rows do not
+// read as one wrapped row.
+void print_count_table(const HandDescription& description, const HandState& state)
 {
-  for (std::size_t base = 0; base < kActuatorCount; base += kColumnsPerRow) {
-    const std::size_t end = base + kColumnsPerRow;
+  for (std::size_t base = 0; base < description.actuator_count; base += kColumnsPerRow) {
+    const std::size_t end = std::min(base + kColumnsPerRow, description.actuator_count);
     if (base > 0) print_rule('.');
     for (std::size_t a = base; a < end; ++a) {
       char index_label[8];
@@ -70,8 +69,7 @@ void print_count_table(const HandState& state)
     }
     std::putchar('\n');
     for (std::size_t a = base; a < end; ++a) {
-      std::printf("%*lld", kFieldWidth,
-                  static_cast<long long>(std::lround(state.actuators.position_count[a])));
+      std::printf("%*d", kFieldWidth, state.actuators.position_count[a]);
     }
     std::putchar('\n');
   }
@@ -95,6 +93,7 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
 
     // 1) Cap the current before anything moves. Homing pushes into a hard stop on purpose, and
@@ -108,8 +107,7 @@ int main(int argc, char** argv)
     //    The SDK still refuses the target, and the number says why: E205 is the call order
     //    being wrong, not the target.
     hand.run();
-    JointPositionCommand zero_pose(hand.get_description());
-    zero_pose.target.assign(zero_pose.target.size(), 0.0);  // rad
+    JointPositionCommand zero_pose(description);
     try {
       hand.set_command(zero_pose);
       std::printf("[example] the command was accepted, which the SDK is not supposed to allow yet\n");
@@ -124,7 +122,7 @@ int main(int argc, char** argv)
     // 4) The counts before homing. They are whatever the drives happened to power up with.
     const HandState before = hand.get_state();
     print_section("counts before homing — no reference yet, so these mean nothing");
-    print_count_table(before);
+    print_count_table(description, before);
 
     // 5) home() blocks until every finger has reached its hard stop and the zero has been
     //    written. It takes a few seconds, and it enables the drives itself when they are off,
@@ -139,7 +137,7 @@ int main(int argc, char** argv)
     //    instant. The SDK then holds them 1000 counts off it.
     const HandState after = hand.get_state();
     print_section("counts after homing, the hard stop itself, so every one reads about 0");
-    print_count_table(after);
+    print_count_table(description, after);
 
     // 7) The same command as step 2, unchanged. Homing is the only thing that happened in
     //    between, and homing also left a command holding 1000 counts, so this replaces it.
@@ -158,7 +156,7 @@ int main(int argc, char** argv)
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     print_section("settled off the hard stop, every count reads about 1000");
-    print_count_table(hand.get_state());
+    print_count_table(description, hand.get_state());
 
     // 9) A failed homing is E504, whose message names the actuators, and a fault later on costs
     //    the reference: clear_fault() from Faulted reopens the link and puts homing_state back

@@ -16,7 +16,6 @@
 // Needs a real hand. home() drives every finger into its hard stop, and the fingers then flex
 // and extend repeatedly, so clear the space around the hand.
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -74,18 +73,13 @@ int main(int argc, char** argv)
         -0.08, 0.75, 0.60};       // baby
 
     JointPositionCommand open(description);
-    open.target.assign(open.target.size(), 0.0);
 
     // 2) Reading the result back means crossing index spaces. The command is indexed by active
     //    joint and state.joints is indexed by joint, and the two differ because the passive
     //    joint of each finger takes the last slot of its group. So active 5 is joint 6, and
     //    comparing entry 5 against entry 5 would be comparing two different axes.
-    constexpr std::array<std::size_t, kActiveJointCount> active_to_joint = {
-        0,  1,  2,  3,   // thumb   active 0-3  -> joint 0-3
-        5,  6,  7,       // index   active 4-6  -> joint 5-7
-        9,  10, 11,      // middle  active 7-9  -> joint 9-11
-        13, 14, 15,      // ring    active 10-12 -> joint 13-15
-        17, 18, 19};     // baby    active 13-15 -> joint 17-19
+    //    description.active_joints holds the joint index of each active joint.
+    const std::vector<std::size_t>& active_joints = description.active_joints;
 
     // 3) Alternate between the two poses twice, printing how the joints follow. The reached
     //    column is the forward kinematics result the SDK computed from the encoders, so it is
@@ -97,8 +91,8 @@ int main(int argc, char** argv)
         for (int i = 0; i < 15 && !g_shutdown.load(); ++i) {
           const HandState state = hand.get_state();
           std::printf("\r\033[K  [example] active 5 asked %+.3f reached %+.3f  |  active 8 asked %+.3f reached %+.3f rad",
-                      pose->target[5], state.joints.position_rad[active_to_joint[5]],
-                      pose->target[8], state.joints.position_rad[active_to_joint[8]]);
+                      pose->target[5], state.joints.position_rad[active_joints[5]],
+                      pose->target[8], state.joints.position_rad[active_joints[8]]);
           std::fflush(stdout);
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -126,7 +120,7 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     const HandState clamped_state = hand.get_state();
     std::printf("[example] sent 3.0 rad unclamped, active 5 reached %+.3f rad\n\n",
-                clamped_state.joints.position_rad[active_to_joint[5]]);
+                clamped_state.joints.position_rad[active_joints[5]]);
 
     // 6) The value check. A NaN in the target is not clamped and does not throw: the command is
     //    dropped and the previous one keeps going out every cycle. The hand holds the clamped
@@ -134,7 +128,6 @@ int main(int argc, char** argv)
     const std::uint64_t before = hand.get_diagnostics().rejected_command_count;
 
     JointPositionCommand broken(description);
-    broken.target.assign(broken.target.size(), 0.0);
     broken.target[5] = std::nan("");
     hand.set_command(broken);  // returns normally
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -144,7 +137,7 @@ int main(int argc, char** argv)
                 static_cast<unsigned long long>(before),
                 static_cast<unsigned long long>(diagnostics.rejected_command_count));
     std::printf("[example] the hand still holds the previous pose, active 5 at %+.3f rad\n",
-                hand.get_state().joints.position_rad[active_to_joint[5]]);
+                hand.get_state().joints.position_rad[active_joints[5]]);
     std::printf("[example] so check a computed target for finiteness, or watch that counter\n\n");
 
     // 7) The clamp is a reachability check and nothing more. Self-collision, the objects

@@ -91,7 +91,6 @@ int main(int argc, char** argv)
     hand.home();
 
     JointPositionCommand flex(hand.get_description());
-    flex.target.assign(flex.target.size(), 0.0);
     // Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]. The abduction joints
     // stay at 0, so only the flexion joints below are asked to move.
     for (const std::size_t j : {0u, 1u, 3u, 5u, 6u, 8u, 9u, 11u, 12u, 14u, 15u}) {

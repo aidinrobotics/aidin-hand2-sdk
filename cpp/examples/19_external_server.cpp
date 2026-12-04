@@ -18,7 +18,6 @@
 #include <netinet/in.h>
 #include <unistd.h>
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -34,14 +33,6 @@ using namespace aidin_hand2;
 
 namespace
 {
-// grip drives the flexion joints only; thumb j2 and every other finger's j1 are abduction
-constexpr std::array<bool, kActiveJointCount> kIsAbduction = {
-    false, false, true,  false,   // thumb   j0 j1 j2 j3
-    true,  false, false,          // index   j1 j2 j3
-    true,  false, false,          // middle
-    true,  false, false,          // ring
-    true,  false, false};         // baby
-
 std::atomic<bool> g_shutdown{false};
 std::string       g_rx;
 
@@ -106,9 +97,13 @@ void apply_command(Hand& hand, const std::string& line)
 
   if (verb == "grip" && space != std::string::npos) {
     const double angle = std::atof(line.c_str() + space + 1);
-    JointPositionCommand command;
-    for (std::size_t joint = 0; joint < kActiveJointCount; ++joint) {
-      command.target[joint] = kIsAbduction[joint] ? 0.0 : angle;
+    const HandDescription& description = hand.get_description();
+    JointPositionCommand command(description);
+    // grip drives the flexion joints only
+    // The abduction joints are the ones that move both ways from 0
+    for (std::size_t joint = 0; joint < description.active_joint_count; ++joint) {
+      const bool abduction = description.joint_lower_rad[description.active_joints[joint]] < 0.0;
+      command.target[joint] = abduction ? 0.0 : angle;
     }
     hand.set_command(command);
     return;
