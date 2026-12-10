@@ -3,22 +3,17 @@
 
 // AIDIN Hand Gen2 SDK, calling the lifecycle by hand to see which calls the state accepts
 //
-// There are four states: Disconnected, Connected, Running and Faulted. Pick a transition by
-// number and watch what happens. Every call is offered from every state, so the refusals are as
-// much the point as the transitions: run() before connect(), clear_fault() while running,
-// set_command() before homing. The reason the SDK gives is printed as it comes back.
+// Pick a call by number from any of the four states and see whether it is taken or refused.
+// The keys and the live state stay pinned to the bottom of the terminal, and the SDK log and
+// each refusal print above them. Pull the CAN cable to watch the hand turn Faulted on its own.
 //
-// A single keypress is the whole input — no Enter — and the key guide and state stay pinned to
-// the bottom of the terminal, redrawn about ten times a second, so the state is live even while
-// nothing is typed. Pull the CAN cable out and it turns to Faulted on its own about 100 ms after
-// RX stops. From there clear_fault() brings it back to Connected and disconnect() closes it, and
-// every other call is refused with the number of the cause.
-//
-// Run as: 03_lifecycle_walkthrough [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Needs a real hand. run() and home() enable the drives — keep the surroundings clear, and
-// remember that home() drives every finger into its hard stop. Keys 8 and 9 move the fingers.
+// Run as: 03_lifecycle_walkthrough [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand. home() drives every finger into its hard stop, and keys 8 and 9 move the
+// fingers. Key 0 or Ctrl-C ends.
 
 #include <atomic>
+#include <chrono>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
@@ -36,17 +31,19 @@ using namespace aidin_hand2;
 
 namespace
 {
-// A signal only asks the loop below to stop. The HandManager destructor is what confirms the
-// quick stop and closes the link, so the point is to leave the loop and reach that destructor.
+// A signal only asks the loop below to stop, so the HandManager destructor still stops the hand.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example03]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
 
 // ---------------------------------- Terminal ---------------------------------
 
-// ICANON off is what makes a single keypress arrive without Enter, and ECHO off keeps the key
-// itself from being printed into the middle of the status block. ISIG stays on, so Ctrl-C still
-// reaches the handler above. The destructor puts the terminal back however the loop ends —
-// including on the way out of an exception — which matters because a shell left in this mode is
-// unusable. Piped or redirected stdin is left alone: there is no terminal to put into raw mode.
+// Single keypresses without Enter or echo, restored on the way out. Piped stdin is left alone.
 class RawKeys
 {
 public:
@@ -59,7 +56,7 @@ public:
     raw.c_cc[VMIN]  = 0;
     raw.c_cc[VTIME] = 0;
     ::tcsetattr(STDIN_FILENO, TCSANOW, &raw);
-    std::printf("\033[?25l");  // hide the cursor: there is no prompt left for it to sit at
+    std::printf("\033[?25l");  // hide the cursor
   }
 
   ~RawKeys()
@@ -80,33 +77,235 @@ private:
 
 // ----------------------------------- Logging ---------------------------------
 
-// The SDK's console sink writes to stderr from whichever thread logged, and the control thread
-// logs on its own schedule — a fault is detected and reported without anyone asking. A line
-// arriving between the block being drawn and being rewound to would put the cursor arithmetic
-// below out by however many lines it took, so the console sink is turned off and every line is
-// taken through set_log_callback() instead.
-//
-// Where a line then goes depends on whether the block is up. While it is, the line is queued
-// here and the main loop prints it once it has taken the block down. While a call is running the
-// block is already down and the cursor is in ordinary scrolling territory, so the line is printed
-// straight away instead — which is the only way to watch a long call talk. home() takes seconds
-// and reports each finger as it reaches its stop, and queueing that would mean reading the whole
-// story after it was over.
+// SDK log lines arrive through set_log_callback(). They are queued while the block is up and
+// printed straight away while a call is running, so a long call such as home() is seen live.
 std::mutex               g_log_mutex;
 std::vector<std::string> g_log_lines;
 std::atomic<bool>        g_log_direct{false};
 
-// The cap applies to the queue only: a hand that faults every cycle can log faster than the loop
-// below drains, and an example is not worth an unbounded queue.
+// Caps the queue for a hand that logs faster than the loop below drains.
 constexpr std::size_t kMaxQueuedLogs = 200;
 
-// Called on whichever thread logged, the control thread included, so the work here is one string
-// and one short lock. The direct branch does reach printf, which is what the SDK's own console
-// sink does from those same threads, and stdout locks per call so a line cannot come out shredded.
-//
-// The line is tagged with the record's logger, such as [aidin_hand2.left], because this is SDK
-// content being carried through a callback, not something this example wrote. Every line the
-// example prints on its own is tagged [example] instead, so the two never look alike.
+// Called on whichever thread logged, so the work here is one string and one short lock.
+// The line carries the record's logger, which keeps it apart from the example's own lines.
+void queue_log_line(const LogRecord& record);
+
+// Direct printing is on for exactly as long as a call is running.
+class DirectLogs
+{
+public:
+  DirectLogs() { g_log_direct.store(true); }
+  ~DirectLogs() { g_log_direct.store(false); }
+
+  DirectLogs(const DirectLogs&)            = delete;
+  DirectLogs& operator=(const DirectLogs&) = delete;
+};
+
+// --------------------------------- Status block -------------------------------
+
+// The number of lines draw_status() prints, so the redraw can rewind over them.
+constexpr int kStatusLines = 7;
+
+constexpr const char* kRule = "───────────────────────────────────────────────────";
+
+constexpr const char* kDim   = "\033[90m";
+constexpr const char* kBold  = "\033[1m";
+constexpr const char* kReset = "\033[0m";
+
+// A colour per lifecycle state: green while running, red once faulted.
+const char* color_of(HandLifecycle lifecycle);
+const char* color_of(HomingState state);
+// Rewinds over the block and clears from there down.
+void erase_status(bool& drawn);
+// Redraws the block in place, clearing each line before it is rewritten.
+void draw_status(const Diagnostics& diagnostics, bool& drawn);
+// Takes the block down and prints whatever the SDK logged since the last pass.
+void flush_queued_logs(bool& drawn);
+}  // namespace
+
+int main(int argc, char** argv)
+{
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
+
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
+  const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
+  if (!hand_model) {
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
+    return 1;
+  }
+
+  try {
+    // The SDK log goes through the callback instead of the console, so it cannot write through
+    // the block. The callback gets Debug and up, so Info and up is kept here.
+    set_log_to_console(false);
+    set_log_callback([](const LogRecord& record) {
+      if (record.level >= LogLevel::Info) queue_log_line(record);
+    });
+
+    HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
+    config.auto_home = false;  // home() is on the menu
+
+    HandManager manager;
+    Hand hand = manager.create(config);
+
+    // Key 8 curls the long fingers to 1.0 rad without spreading them. Key 9 is all joints 0.
+    JointPositionCommand curl(hand.get_description());
+    curl.target = {
+        0.0, 0.5, 0.0, 0.5,  // thumb   j0 j1 j2 j3
+        0.0, 1.0, 1.0,       // index   j1 j2 j3
+        0.0, 1.0, 1.0,       // middle
+        0.0, 1.0, 1.0,       // ring
+        0.0, 1.0, 1.0};      // baby
+
+    JointPositionCommand zero(hand.get_description());
+
+    print_line("info", "every key is taken in every state, and what the SDK does prints above the keys");
+    print_line("info", "one keypress, no enter, 0 or ctrl-c to quit");
+    std::printf("\n");
+
+    const RawKeys raw_keys;
+
+    // stdin is polled, so the block is redrawn while nothing is typed.
+    struct pollfd stdin_poll = {STDIN_FILENO, POLLIN, 0};
+
+    bool status_drawn = false;
+    Diagnostics diagnostics(hand.get_description());
+
+    while (!g_shutdown.load()) {
+      // Logs since the last pass come out first, above the block.
+      flush_queued_logs(status_drawn);
+
+      hand.get_diagnostics(diagnostics);
+      draw_status(diagnostics, status_drawn);
+
+      if (poll(&stdin_poll, 1, 100) <= 0) continue;  // nothing typed: redraw and wait again
+
+      // One read swallows the whole escape sequence of an arrow or function key.
+      char       buffer[8] = {0};
+      const auto count     = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+      if (count <= 0) break;  // Ctrl-D, or stdin closed
+      const char choice = buffer[0];
+
+      if (choice == '\033') continue;                                   // arrow or function key
+      if (choice == '\n' || choice == '\r' || choice == ' ') continue;  // Enter is not needed
+      if (choice == '0' || choice == 'q') break;
+
+      erase_status(status_drawn);       // hand the screen over to this round's output
+      flush_queued_logs(status_drawn);  // and clear the queue before direct printing starts
+
+      // Printed after the call's own log lines.
+      std::string outcome;
+      const char* outcome_level = "info";
+
+      const DirectLogs direct_logs;  // for the length of the call, log lines print themselves
+
+      try {
+        switch (choice) {
+          case '1':
+            // Disconnected only. A no-op in Connected, refused in Running.
+            hand.connect();
+            break;
+
+          case '2':
+            // Connected only, a no-op in Running. Blocks until the drives are enabled.
+            hand.run();
+            break;
+
+          case '3':
+            // Running, a no-op in Connected. Blocks until the stop is confirmed.
+            hand.stop();
+            break;
+
+          case '4':
+            // Connected or Running, enabling the drives if needed.
+            hand.home();
+            break;
+
+          case '5':
+            // Faulted or Connected. From Faulted, homing_state goes back to NotRun.
+            hand.clear_fault();
+            break;
+
+          case '6':
+            // Any state, a no-op in Disconnected. A running hand is stopped first.
+            hand.disconnect();
+            break;
+
+          case '7':
+            // Running and homed. Idle sends an effort of 0 while the drives stay on.
+            outcome = hand.set_command(Idle{}) ? "set_command(Idle) returned true"
+                                               : "set_command(Idle) returned false, refused";
+            break;
+
+          case '8':
+          case '9': {
+            // Running and homed. True means the command was stored, and the fingers then move.
+            const bool                  is_curl = (choice == '8');
+            const JointPositionCommand& pose    = is_curl ? curl : zero;
+            outcome = hand.set_command(pose)
+                          ? std::string("set_command(JointPositionCommand) returned true, ") +
+                                (is_curl ? "curling in" : "opening back out")
+                          : std::string("set_command(JointPositionCommand) returned false, refused");
+            break;
+          }
+
+          default:
+            outcome       = std::string("no such command: '") + choice + "'";
+            outcome_level = "warn";
+            break;
+        }
+      } catch (const Exception& error) {
+        // A refused lifecycle call throws, and the SDK does not log it on the console.
+        outcome       = error.what();
+        outcome_level = "error";
+      }
+
+      flush_queued_logs(status_drawn);  // whatever the SDK logged while the call was running
+      if (!outcome.empty()) print_line(outcome_level, "%s", outcome.c_str());
+      std::printf("\n");  // a blank line between this round and the block that returns below
+    }
+
+    flush_queued_logs(status_drawn);
+    erase_status(status_drawn);
+    print_line("info", "leaving, the manager stops the hand and closes the link");
+
+    // The console gets the log back before the manager logs its stop on the way out.
+    set_log_callback(nullptr);
+    set_log_to_console(true);
+  } catch (const Exception& error) {
+    // Only create() throws out here. Refusals inside the loop are caught above.
+    print_line("error", "%s", error.what());
+    return 1;
+  }
+
+  return 0;
+}
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
 void queue_log_line(const LogRecord& record)
 {
   const LogLevel level = record.level;
@@ -120,7 +319,7 @@ void queue_log_line(const LogRecord& record)
     case LogLevel::Critical: tag = "critical"; break;
     case LogLevel::Off: return;
   }
-  // Warnings and errors get a colour, since those are the ones worth looking up from the keys.
+  // Warnings and errors get a colour.
   const char* color = (level >= LogLevel::Error) ? "\033[31m" : (level == LogLevel::Warn ? "\033[33m" : "\033[90m");
 
   const std::string code = record.code == 0 ? std::string() : "[E" + std::to_string(record.code) + "] ";
@@ -137,42 +336,13 @@ void queue_log_line(const LogRecord& record)
   g_log_lines.push_back(line);
 }
 
-// Direct printing is switched on for exactly as long as a call is running. Anything queued
-// before it goes out first, so turning it on cannot jump a new line ahead of an older one.
-class DirectLogs
-{
-public:
-  DirectLogs() { g_log_direct.store(true); }
-  ~DirectLogs() { g_log_direct.store(false); }
-
-  DirectLogs(const DirectLogs&)            = delete;
-  DirectLogs& operator=(const DirectLogs&) = delete;
-};
-
-// --------------------------------- Status block -------------------------------
-
-// The block is a fixed number of lines so it can be rewound to and rewritten in place. Change
-// what draw_status() prints and this has to change with it, or the redraw lands in the wrong
-// place.
-constexpr int kStatusLines = 7;
-
-// Dim rules rather than a closed box: nothing here has to line up with a right-hand edge, so
-// the wording below can be changed without the padding having to be counted out again.
-constexpr const char* kRule = "───────────────────────────────────────────────────";
-
-constexpr const char* kDim   = "\033[90m";
-constexpr const char* kBold  = "\033[1m";
-constexpr const char* kReset = "\033[0m";
-
-// A colour per lifecycle state, so which one is up reads before the word does: green while
-// control is running, red the moment something faults.
 const char* color_of(HandLifecycle lifecycle)
 {
   switch (lifecycle) {
-    case HandLifecycle::Disconnected: return "\033[90m";  // grey — nothing open yet
-    case HandLifecycle::Connected: return "\033[36m";     // cyan — link up, drives off
-    case HandLifecycle::Running: return "\033[1;32m";     // green — control loop live
-    case HandLifecycle::Faulted: return "\033[1;31m";     // red — clear_fault() or disconnect()
+    case HandLifecycle::Disconnected: return "\033[90m";  // grey: nothing open yet
+    case HandLifecycle::Connected: return "\033[36m";     // cyan: link up, drives off
+    case HandLifecycle::Running: return "\033[1;32m";     // green: control loop live
+    case HandLifecycle::Faulted: return "\033[1;31m";     // red: clear_fault() or disconnect()
   }
   return kReset;
 }
@@ -188,8 +358,6 @@ const char* color_of(HomingState state)
   return kReset;
 }
 
-// Rewind over the block and clear from there down, so whatever gets printed next starts on a
-// clean line instead of landing on top of half a stale status line.
 void erase_status(bool& drawn)
 {
   if (!drawn) return;
@@ -197,14 +365,11 @@ void erase_status(bool& drawn)
   drawn = false;
 }
 
-// Redraw the block in place. \033[<n>A walks the cursor back to the first of its lines and
-// \033[K clears each one before it is rewritten, so a shorter line does not leave a tail behind.
 void draw_status(const Diagnostics& diagnostics, bool& drawn)
 {
   if (drawn) std::printf("\033[%dA", kStatusLines);
 
-  // deadline_misses and rejected_command_count are only worth the eye's attention once they move
-  // off zero, so they stay grey until they do.
+  // Misses and rejected commands stay grey until they move off zero.
   const LoopHealth& loop     = diagnostics.loop_health;
   const char* miss_color     = loop.deadline_misses > 0 ? "\033[33m" : kDim;
   const char* rejected_color = diagnostics.rejected_command_count > 0 ? "\033[33m" : kDim;
@@ -232,9 +397,6 @@ void draw_status(const Diagnostics& diagnostics, bool& drawn)
   drawn = true;
 }
 
-// Take the block down, print whatever the control thread logged since the last pass, and leave
-// the block to be drawn again at the top of the loop. Called before anything else is printed,
-// so a log line and a refusal always come out in the order they happened.
 void flush_queued_logs(bool& drawn)
 {
   std::vector<std::string> lines;
@@ -247,200 +409,3 @@ void flush_queued_logs(bool& drawn)
   for (const std::string& line : lines) std::printf("%s\n", line.c_str());
 }
 }  // namespace
-
-int main(int argc, char** argv)
-{
-  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
-    std::signal(signal_number, [](int) { g_shutdown.store(true); });
-  }
-
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
-  const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
-  if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
-    return 1;
-  }
-
-  try {
-    // Both halves matter: the console sink has to go, or it writes to stderr from the control
-    // thread straight through the block, and the callback has to be set, or the fault the
-    // example is built around is never explained. The callback sink is fed from Debug up
-    // whatever the console level is, so Debug and Trace are dropped here rather than there.
-    set_log_to_console(false);
-    set_log_callback([](const LogRecord& record) {
-      if (record.level >= LogLevel::Info) queue_log_line(record);
-    });
-
-    HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
-    config.auto_home = false;  // home() is on the menu, so run() should not do it for you
-
-    HandManager manager;
-    Hand hand = manager.create(config);
-
-    // Key 8. The 16 entries are the active joints, in the order the whole SDK uses: the thumb's
-    // four first, then three per long finger, whose first entry is its abduction joint. So this
-    // is every abduction at 0 and every long-finger flexion at 1.0 rad — the fingers curl in
-    // without spreading. Key 9 is the same command with every entry at 0, which is the open
-    // hand, and going back and forth between the two is the cheapest way to see that control is
-    // really running.
-    JointPositionCommand curl(hand.get_description());
-    curl.target = {
-        0.0, 0.5, 0.0, 0.5,  // thumb   j0 j1 j2 j3
-        0.0, 1.0, 1.0,       // index   j1 j2 j3
-        0.0, 1.0, 1.0,       // middle
-        0.0, 1.0, 1.0,       // ring
-        0.0, 1.0, 1.0};      // baby
-
-    JointPositionCommand zero(hand.get_description());
-
-    std::printf("\n[example] Every number is accepted whatever the state is. What the SDK does with it —\n");
-    std::printf("[example] the transition or the refusal — is printed above the block below, which keeps\n");
-    std::printf("[example] the keys and the live state in view. One keypress is enough; no Enter.\n");
-    std::printf("[example] 0 leaves, and so does Ctrl-C.\n\n");
-
-    const RawKeys raw_keys;
-
-    // stdin is polled instead of read straight through, so the block below can be redrawn while
-    // nothing is being typed. That is what makes a fault show up without a keypress.
-    struct pollfd stdin_poll = {STDIN_FILENO, POLLIN, 0};
-
-    bool status_drawn = false;
-
-    while (!g_shutdown.load()) {
-      // Anything the control thread logged since the last pass comes out first, so a fault is
-      // explained above the block that is about to show Faulted.
-      flush_queued_logs(status_drawn);
-
-      // Read the state fresh every pass: it moves on its own when the control loop faults.
-      draw_status(hand.get_diagnostics(), status_drawn);
-
-      if (poll(&stdin_poll, 1, 100) <= 0) continue;  // nothing typed — redraw and wait again
-
-      // One read takes whatever the key produced. Arrows and function keys arrive as a two- or
-      // three-byte escape sequence, and swallowing the whole burst here keeps the tail bytes
-      // from being mistaken for menu numbers on the next passes.
-      char       buffer[8] = {0};
-      const auto count     = ::read(STDIN_FILENO, buffer, sizeof(buffer));
-      if (count <= 0) break;  // Ctrl-D, or stdin closed
-      const char choice = buffer[0];
-
-      if (choice == '\033') continue;                                   // arrow or function key
-      if (choice == '\n' || choice == '\r' || choice == ' ') continue;  // Enter is not needed
-      if (choice == '0' || choice == 'q') break;
-
-      erase_status(status_drawn);       // hand the screen over to this round's output
-      flush_queued_logs(status_drawn);  // and clear the queue before direct printing starts
-
-      // The outcome is held back rather than printed where it is decided. The call below logs
-      // as it goes and those lines print themselves, so the one line saying how the call ended
-      // belongs after them — a home() that reports five fingers and then succeeded reads in
-      // that order, rather than announcing the result before the story.
-      std::string outcome;
-
-      const DirectLogs direct_logs;  // for the length of the call, log lines print themselves
-
-      try {
-        switch (choice) {
-          case '1':
-            // Disconnected only. Called in Connected it is a no-op that logs what it skipped;
-            // in Running it is refused, because a rebuild has to go through disconnect() first.
-            hand.connect();
-            outcome = "connect() returned";
-            break;
-
-          case '2':
-            // Connected only, and a no-op in Running. It blocks until the drives report
-            // Operation Enabled, so a return means the hardware got there, and the drives hold
-            // the measured pose until the first set_command().
-            hand.run();
-            outcome = "run() returned, the actuators confirmed the enable and hold where they are";
-            break;
-
-          case '3':
-            // Running. It blocks until the drives confirm the quick stop, resets the stored
-            // command to Idle and returns to Connected. In Connected it is a no-op that logs
-            // what it skipped.
-            hand.stop();
-            outcome = "stop() returned, the actuators confirmed the quick stop and the hand is Connected";
-            break;
-
-          case '4':
-            // Connected or Running. It enables the drives if they are not already, so there is
-            // no need to call run() first. Every finger travels to its hard stop.
-            hand.home();
-            outcome = "home() returned, homing_state is now Succeeded";
-            break;
-
-          case '5':
-            // Faulted or Connected. From Faulted it reopens the link and clears the actuator
-            // errors, landing in Connected with homing_state back at NotRun, so home() is needed
-            // again before a command. From Connected it clears the actuator errors only. It is
-            // refused in Running, where stop() comes first, and in Disconnected.
-            hand.clear_fault();
-            outcome = "clear_fault() returned, the hand is Connected and control has to be asked for again";
-            break;
-
-          case '6':
-            // Any state, and a no-op in Disconnected. A running hand is quick stopped before the
-            // link closes. A quick stop that is not confirmed still closes the link and throws,
-            // so the caller hears that the hand may still hold torque.
-            hand.disconnect();
-            outcome = "disconnect() returned";
-            break;
-
-          case '7':
-            // Running only, and every command other than Idle also needs homing_state to be
-            // Succeeded. Idle sends an effort of 0 while the drives stay on, so a joint moved
-            // by hand still meets some resistance.
-            hand.set_command(Idle{});
-            outcome = "set_command(Idle) returned";
-            break;
-
-          case '8':
-          case '9': {
-            // Running and homed, which is the pair of conditions key 7 does not have to meet:
-            // try either of these straight after run() and the refusal names the homing state.
-            // The return says only that the command was stored — the control loop sends it from
-            // the next cycle on, and the fingers are still on their way when this prints.
-            const bool                  is_curl = (choice == '8');
-            const JointPositionCommand& pose    = is_curl ? curl : zero;
-            hand.set_command(pose);
-            outcome = std::string("set_command(JointPositionCommand) returned, ") +
-                      (is_curl ? "curling in" : "opening back out");
-            break;
-          }
-
-          default:
-            outcome = std::string("no such command: '") + choice + "'";
-            break;
-        }
-      } catch (const Exception& error) {
-        // This is the interesting half. The number says where to look and the message says why.
-        // The SDK does not log a failure it throws, so this line is the only place it shows.
-        outcome = std::string("refused: ") + error.what();
-      }
-
-      flush_queued_logs(status_drawn);  // whatever the SDK logged while the call was running
-      std::printf("  [example] %s\n", outcome.c_str());
-      std::printf("\n");  // a blank line between this round and the block that returns below
-    }
-
-    flush_queued_logs(status_drawn);
-    erase_status(status_drawn);
-    std::printf("[example] leaving — the manager destructor stops the hand and closes the link\n");
-
-    // The block is down for good, so the console sink can have the terminal back. It has to
-    // get it back before this scope ends: the manager is destroyed on the way out and logs
-    // while it stops the hand and closes the link, and with the queue no longer being drained
-    // none of that would be seen.
-    set_log_callback(nullptr);
-    set_log_to_console(true);
-  } catch (const Exception& error) {
-    // Only create() throws out here. Everything inside the loop is caught above so that a
-    // refusal does not end the session.
-    std::printf("\n[example] failed to start: %s\n", error.what());
-    return 1;
-  }
-
-  return 0;
-}

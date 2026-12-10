@@ -7,11 +7,12 @@
 // difference from the bias per tactile area until Ctrl-C. reset_tactile_bias() at the end brings
 // the raw values back. Stays in Connected, so nothing moves.
 //
-// Run as: 15_tactile [right|left] [interface=can0] [hand_model=gen2|gen2b]
+// Run as: 15_tactile [left|right] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand. Keep your hands off it until the bias is taken.
 
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -25,9 +26,17 @@ using namespace aidin_hand2;
 
 namespace
 {
-// A signal only asks the display loop to stop. The HandManager destructor is what closes the
-// link, so the point is to leave the loop and reach that destructor.
+// A signal only asks the display loop to stop, so the HandManager destructor still runs.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example15]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
 }  // namespace
 
 int main(int argc, char** argv)
@@ -36,10 +45,10 @@ int main(int argc, char** argv)
     std::signal(signal_number, [](int) { g_shutdown.store(true); });
   }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
 
@@ -53,43 +62,41 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
     // 1) Raw values before the bias, read from a HandState kept in a variable
-    const HandState first = hand.get_state();
-    std::printf("[example] raw values, index finger taxels 0-5:");
+    const HandDescription& description = hand.get_description();
+    HandState state(description);
+    hand.get_state(state);
+    print_line("info", "raw values, taxels 0-5");
+    std::printf("index");
     for (std::size_t t = 0; t < 6; ++t) {
-      std::printf(" %7d", first.tactile[TactileArea::Index][t]);
+      std::printf(" %7d", state.tactile[TactileArea::Index][t]);
+    }
+    std::printf("\npalm ");
+    for (std::size_t t = 0; t < 6; ++t) {
+      std::printf(" %7d", state.tactile[TactileArea::Palm][t]);
     }
     std::printf("\n");
-    std::printf("[example] raw values, palm taxels 0-5:        ");
-    for (std::size_t t = 0; t < 6; ++t) {
-      std::printf(" %7d", first.tactile[TactileArea::Palm][t]);
-    }
-    std::printf("\n\n[example] none of those say whether anything is touching the hand\n\n");
+    print_line("info", "raw values do not show contact");
 
     // 2) Take the bias with nothing in contact. It applies from the next cycle, so wait one
-    std::printf("[example] taking the bias — keep your hands off the hand\n");
+    print_line("info", "taking the bias, keep your hands off the hand");
     hand.set_tactile_bias();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     const TactileState bias = hand.get_tactile_bias();
-    std::printf("[example] bias taken, index finger taxels 0-5:   ");
+    print_line("info", "bias, taxels 0-5");
+    std::printf("index");
     for (std::size_t t = 0; t < 6; ++t) {
       std::printf(" %7d", bias[TactileArea::Index][t]);
     }
-    std::printf("\n\n");
+    std::printf("\n");
 
-    // 3) Contact threshold chosen for this example, the SDK does not provide one
-    constexpr int kContactThreshold = 200;
-
-    std::printf("[example] touch a fingertip or the palm, Ctrl-C to finish\n");
-    std::printf("[example] each column is one area: peak deviation, then which taxel, then contact\n\n");
-
-    const HandDescription& description = hand.get_description();
-    HandState state(description);
+    print_line("info", "touch a fingertip or the palm, ctrl-c to finish");
+    print_line("info", "per area: largest difference from the bias, then its taxel");
 
     while (!g_shutdown.load()) {
       hand.get_state(state);
 
-      // 4) Per area this hand has, the taxel with the largest difference
-      std::printf("\r\033[K[example] ");
+      // 3) Per area this hand has, the taxel with the largest difference
+      std::string line;
       for (TactileArea area : description.tactile_areas) {
         int         peak       = 0;
         std::size_t peak_taxel = 0;
@@ -101,28 +108,66 @@ int main(int argc, char** argv)
             peak_taxel = t;
           }
         }
-        std::printf("%s %6d t%-2zu %s  ", to_string(area), peak, peak_taxel,
-                    peak > kContactThreshold ? "**" : "  ");
+        char entry[48];
+        std::snprintf(entry, sizeof(entry), "%s %6d t%-2zu  ", to_string(area), peak, peak_taxel);
+        line += entry;
       }
-      std::fflush(stdout);
+      print_live("%s", line.c_str());
 
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    std::printf("\n\n");
+    std::printf("\n");
 
-    // 5) Back to raw values, the bias otherwise stays until reset
+    // 4) Back to raw values, the bias otherwise stays until reset
     hand.reset_tactile_bias();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    const HandState raw = hand.get_state();
-    std::printf("[example] bias reset, raw again, index finger taxels 0-5:");
+    hand.get_state(state);
+    print_line("info", "raw values again, taxels 0-5");
+    std::printf("index");
     for (std::size_t t = 0; t < 6; ++t) {
-      std::printf(" %7d", raw.tactile[TactileArea::Index][t]);
+      std::printf(" %7d", state.tactile[TactileArea::Index][t]);
     }
-    std::printf("\n[example] done — call set_tactile_bias() again whenever nothing is in contact\n");
+    std::printf("\n");
+    print_line("info", "done");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s\n", error.what());
+    print_line("error", "%s", error.what());
     return 1;
   }
 
   return 0;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace

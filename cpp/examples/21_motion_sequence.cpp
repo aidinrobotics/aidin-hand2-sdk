@@ -3,13 +3,16 @@
 
 // AIDIN Hand Gen2 SDK, playing a recorded motion through the joint position controller
 //
-// Run as: 21_motion_sequence [right|left] [interface=can0] [hand_model=gen2|gen2b]
+// Interpolates between the waypoints below at the control rate and repeats until Ctrl-C.
+//
+// Run as: 21_motion_sequence [left|right] [interface=can0] [hand_model=gen2|gen2b]
 // Needs a real hand. home() drives every finger into its hard stop and the motion then swings
 // every finger through most of its range, so clear the space around the hand.
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
@@ -23,6 +26,15 @@ using namespace aidin_hand2;
 
 namespace
 {
+constexpr const char* kName = "[example21]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
+
 std::atomic<bool> g_shutdown{false};
 
 constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
@@ -438,10 +450,10 @@ int main(int argc, char** argv)
     std::signal(signal_number, [](int) { g_shutdown.store(true); });
   }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
 
@@ -449,8 +461,8 @@ int main(int argc, char** argv)
   const HandDescription& description = get_description(*hand_model);
   for (std::size_t i = 0; i < kMotion.size(); ++i) {
     if (kMotion[i].target_deg.size() != description.active_joint_count) {
-      std::fprintf(stderr, "[example] waypoint %zu (%s) has %zu joint angles, the hand has %zu active joints\n", i,
-                   kMotion[i].label, kMotion[i].target_deg.size(), description.active_joint_count);
+      print_line("error", "waypoint %zu (%s) has %zu joint angles, the hand has %zu active joints", i,
+                 kMotion[i].label, kMotion[i].target_deg.size(), description.active_joint_count);
       return 1;
     }
   }
@@ -485,9 +497,7 @@ int main(int argc, char** argv)
         const Waypoint& to   = kMotion[(i + 1) % kMotion.size()];
         const int steps = static_cast<int>(from.dwell_sec * kControlRate + 0.5);
 
-        std::printf("\r\033[K  [example] lap %d  %-14s  %4.0f ms  %d steps", lap, from.label,
-                    from.dwell_sec * 1000.0, steps);
-        std::fflush(stdout);
+        print_live("lap %d  %-14s  %4.0f ms  %d steps", lap, from.label, from.dwell_sec * 1000.0, steps);
 
         for (int step = 1; step <= steps && !g_shutdown.load(); ++step) {
           const double alpha = static_cast<double>(step) / steps;
@@ -505,12 +515,47 @@ int main(int argc, char** argv)
     }
     std::printf("\n");
 
-    hand.set_command(Idle{});
     hand.stop();
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s\n", error.what());
+    std::printf("\n");
+    print_line("error", "failed: %s", error.what());
     exit_code = 1;
   }
 
   return exit_code;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace

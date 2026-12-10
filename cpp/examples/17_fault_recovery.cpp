@@ -5,20 +5,19 @@
 //
 // create -> connect -> home -> run -> command loop, and on a failure that connecting again may
 // fix: wait -> clear_fault() -> home -> run -> command loop again
-// Every failure arrives as one type, Exception, whose code() is the number in error_codes.hpp;
-// can_reconnect() says whether reconnecting may fix it, and clear_fault() is the way out of
-// Faulted, which costs the homing and the command
+// A failed lifecycle call throws Exception, and a fault in the loop shows as set_command()
+// returning false. can_reconnect() says whether trying again may fix either
 //
-// Run as: 17_fault_recovery [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Needs a real hand, and home() drives every finger into its hard stop, so clear the space
-// around the hand before running. Nothing here provokes a fault on purpose: to watch the
-// recovery path, unplug the CAN cable or switch the hand power off while the loop is running,
-// then put it back. The example keeps trying until it does, or until Ctrl-C
+// Run as: 17_fault_recovery [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand, and home() drives every finger into its hard stop. To watch a recovery,
+// unplug the CAN cable or switch the hand power off while the loop runs, then put it back
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <csignal>
 #include <string>
@@ -30,39 +29,16 @@ using namespace aidin_hand2;
 
 namespace
 {
-// A signal only asks the loops to stop. The HandManager destructor is what confirms the quick
-// stop and closes the link, so the point is to leave the loop and reach that destructor
+constexpr const char* kName = "[example17]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+
+// A signal only asks the loops to stop, so the HandManager destructor can close the link
 std::atomic<bool> g_shutdown{false};
 }  // namespace
-
-// The hundreds digit of the number, as error_codes.hpp groups them, so a caught error says
-// where to look first
-const char* what_to_check(const Exception& error)
-{
-  switch (error.code() / 100) {
-    // The calling code is wrong
-    case 1:
-      return "this program: fix the argument";
-    case 2:
-      return "this program: fix the call order";
-
-    // The environment, which connecting again may fix once it is put right
-    case 3:
-      return "the PC: CAN interface, its setup and permissions";
-    case 4:
-      return "the link: CAN cable and hand power";
-
-    // The actuators, which a person has to look at before the hand runs again
-    case 5:
-      return "the actuators: actuator_health in Diagnostics and the log";
-
-    // A fault in the SDK itself: the loop or an unforeseen path failed, not the caller
-    case 6:
-    case 9:
-      return "the SDK: report it with the log";
-  }
-  return "the SDK: report it with the log";
-}
 
 int main(int argc, char** argv)
 {
@@ -70,19 +46,18 @@ int main(int argc, char** argv)
     std::signal(signal_number, [](int) { g_shutdown.store(true); });
   }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
   HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
 
-  // Off, because home() is called explicitly below; with true it is run() that homes
+  // Off, because home() is called explicitly below
   config.auto_home = false;
 
-  // The wait before trying again doubles from 1 s up to 10 s, so a link that stays down is
-  // not hammered, and goes back to 1 s once a connect succeeds
+  // The wait before trying again doubles from 1 s up to 10 s, and resets after a connect
   constexpr std::chrono::seconds kFirstRetryDelay{1};
   constexpr std::chrono::seconds kMaxRetryDelay{10};
 
@@ -91,115 +66,133 @@ int main(int argc, char** argv)
     HandManager manager;
     Hand hand = manager.create(config);
 
-    // 2) Effort limit, percent of rated current
-    //    Every new link reissues it, connect() and clear_fault() alike, which is why it is not
-    //    set again below
+    // 2) Effort limit, 0.1 % of rated current. Every new link reissues it
     hand.set_max_effort(600.0);
 
-    // 3) The command the loop holds, and the same one a recovery has to send again
-    //    The abduction joints stay at 0
+    // 3) The command the loop holds, with the abduction joints at 0
     constexpr double kHoldRad = 15.0 * 3.14159265358979323846 / 180.0;
 
     const HandDescription& description = hand.get_description();
     JointPositionCommand command(description);
     for (std::size_t j = 0; j < description.active_joint_count; ++j) {
-      // The abduction joints are the ones that move both ways from 0
-      const bool abduction = description.joint_lower_rad[description.active_joints[j]] < 0.0;
+      // The abduction joint is joint2 on the thumb and joint1 on the other fingers
+      const std::size_t joint = description.active_joints[j];
+      const bool thumb = description.joint_finger[joint] == Finger::Thumb;
+      const bool abduction = description.joint_names[joint].find(thumb ? "_joint2" : "_joint1") != std::string::npos;
       if (!abduction) command.target[j] = kHoldRad;
     }
 
-    // 4) Hold that pose for 10 s of healthy ticks, 100 ms each, counted across recoveries
+    // 4) Hold that pose for 100 healthy ticks of 100 ms, counted across recoveries
     constexpr int kTicks = 100;
     int tick = 0;
     int recoveries = 0;
     std::chrono::seconds retry_delay = kFirstRetryDelay;
+    Diagnostics diagnostics(description);
+
+    // Waits and returns true when can_reconnect() allows another try, otherwise returns false
+    const auto wait_to_retry = [&](std::uint16_t code, const std::string& text) {
+      if (!can_reconnect(code)) {
+        print_line("error", "failed: %s", text.c_str());
+        flush_log();
+        return false;
+      }
+
+      print_line("warn", "%s, trying again in %lld s", text.c_str(),
+                 static_cast<long long>(retry_delay.count()));
+
+      // Sleep in 100 ms steps, so Ctrl-C does not have to wait the delay out
+      const auto retry_at = std::chrono::steady_clock::now() + retry_delay;
+      while (std::chrono::steady_clock::now() < retry_at && !g_shutdown.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      retry_delay = std::min(retry_delay * 2, kMaxRetryDelay);
+      return true;
+    };
 
     while (tick < kTicks && !g_shutdown.load()) {
       try {
-        // a) Back to Connected. From Faulted only clear_fault() and disconnect() are allowed:
-        //    clear_fault() reopens the link and clears the actuator errors, and it blocks and
-        //    throws if the link is still down. From Disconnected it is connect() instead
+        // a) Back to Connected: clear_fault() from Faulted, connect() from Disconnected
         if (hand.get_lifecycle() == HandLifecycle::Faulted) {
           hand.clear_fault();
           ++recoveries;
-          const Diagnostics after = hand.get_diagnostics();
-          std::printf("      [example] fault cleared, lifecycle=%s homing_state=%s\n",
-                      to_string(after.lifecycle), to_string(after.homing_state));
         } else {
           hand.connect();
         }
         retry_delay = kFirstRetryDelay;
 
-        // b) Home again when the reference is gone: a new link may mean a rebooted drive, so
-        //    clear_fault() puts homing_state back to NotRun, and a joint target is refused
-        //    until it reads Succeeded; the fingers move here
-        if (hand.get_diagnostics().homing_state != HomingState::Succeeded) {
+        // b) Home again when the reference is gone; the fingers move here
+        hand.get_diagnostics(diagnostics);
+        if (diagnostics.homing_state != HomingState::Succeeded) {
           hand.home();
         }
 
-        // c) Enable the drives; after home() they are already enabled and this returns at once
+        // c) Enable the drives; after home() they are already enabled
         hand.run();
 
-        // d) The command loop. The command goes out again every tick, which is also how a
-        //    fault reaches this code: in Faulted set_command() throws the number of the cause,
-        //    so there is nothing to poll for
+        // d) The command loop. set_command() returns false once the hand is Faulted
         for (; tick < kTicks && !g_shutdown.load(); ++tick) {
-          hand.set_command(command);
+          if (!hand.set_command(command)) break;
 
-          // Once a second, so the healthy path stays readable
+          // Once a second
           if (tick % 10 == 0) {
-            const Diagnostics diagnostics = hand.get_diagnostics();
-            std::printf("[%3d] [example] %s homing=%s cycles=%llu misses=%llu period=%.3fms\n", tick,
-                        to_string(diagnostics.lifecycle), to_string(diagnostics.homing_state),
-                        static_cast<unsigned long long>(diagnostics.loop_health.cycles),
-                        static_cast<unsigned long long>(diagnostics.loop_health.deadline_misses),
-                        diagnostics.loop_health.period_ms);
+            hand.get_diagnostics(diagnostics);
+            print_line("info", "tick %3d %s homing=%s cycles=%llu misses=%llu period=%.3fms", tick,
+                       to_string(diagnostics.lifecycle), to_string(diagnostics.homing_state),
+                       static_cast<unsigned long long>(diagnostics.loop_health.cycles),
+                       static_cast<unsigned long long>(diagnostics.loop_health.deadline_misses),
+                       diagnostics.loop_health.period_ms);
           }
 
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-      } catch (const Exception& error) {
-        // e) Only a failure of the CAN setup or the link is worth another try. An actuator,
-        //    SDK or call order failure would fail the same way again, so a person has to look
-        if (!can_reconnect(error)) {
-          std::printf("\n[example] failed: %s\n", error.what());
-          std::printf("[example] check %s\n", what_to_check(error));
-          flush_log();
+
+        // e) A refused command in the loop is a fault, whose number Diagnostics::error_code holds
+        hand.get_diagnostics(diagnostics);
+        if (diagnostics.lifecycle == HandLifecycle::Faulted &&
+            !wait_to_retry(diagnostics.error_code, "hand faulted (E" + std::to_string(diagnostics.error_code) + ")")) {
           return 1;
         }
-
-        std::printf("[%3d] [example] %s\n", tick, error.what());
-        std::printf("      [example] check %s, trying again in %lld s\n", what_to_check(error),
-                    static_cast<long long>(retry_delay.count()));
-
-        // Sleep in 100 ms steps, so Ctrl-C does not have to wait the delay out
-        const auto retry_at = std::chrono::steady_clock::now() + retry_delay;
-        while (std::chrono::steady_clock::now() < retry_at && !g_shutdown.load()) {
-          std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-        retry_delay = std::min(retry_delay * 2, kMaxRetryDelay);
+      } catch (const Exception& error) {
+        if (!wait_to_retry(error.code(), error.what())) return 1;
       }
     }
 
-    std::printf("[example] loop ended with %d fault(s) cleared\n", recoveries);
+    print_line("info", "loop ended, %d fault(s) cleared", recoveries);
 
-    // 5) Idle drops the torque while the drives are still enabled, then end the session
-    //    A Ctrl-C during a wait leaves the hand Faulted, where only disconnect() is allowed
-    if (hand.get_lifecycle() == HandLifecycle::Running) {
-      hand.set_command(Idle{});
-      hand.stop();
-    }
+    // 5) End the session. A Ctrl-C during a wait leaves the hand Faulted, where stop() is refused
+    if (hand.get_lifecycle() == HandLifecycle::Running) hand.stop();
     hand.disconnect();
 
     manager.destroy(hand);
 
     return 0;
   } catch (const Exception& error) {
-    // Whatever failed, it arrives here as one type, and the number picks where to look;
-    // a failure this far out is outside the loop: the set-up before it or the end after it
-    std::printf("\n[example] failed: %s\n", error.what());
-    std::printf("[example] check %s\n", what_to_check(error));
+    print_line("error", "failed: %s", error.what());
     flush_log();
     return 1;
   }
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+}  // namespace
