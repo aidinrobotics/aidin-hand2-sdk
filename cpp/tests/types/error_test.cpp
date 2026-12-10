@@ -1,4 +1,4 @@
-// Exception carries a kind and a code, what() leads with the code, and the hundreds digit is the kind
+// Exception: the code, the what() prefix and can_reconnect()
 #include <cstdio>
 #include <string>
 
@@ -21,52 +21,57 @@ void check(bool ok, const char* what)
   }
 }
 
-static_assert(kind_of(0) == ErrorKind::None);
-static_assert(kind_of(101) == ErrorKind::InvalidArgument);
-static_assert(kind_of(207) == ErrorKind::WrongCallOrder);
-static_assert(kind_of(301) == ErrorKind::InterfaceUnavailable);
-static_assert(kind_of(404) == ErrorKind::CommunicationLost);
-static_assert(kind_of(503) == ErrorKind::HardwareFault);
-static_assert(kind_of(601) == ErrorKind::HandFaulted);
-static_assert(kind_of(702) == ErrorKind::ControlLoopFault);
-static_assert(kind_of(901) == ErrorKind::UnexpectedError);
-
 // Numbered without gaps, the way the error message table lists them
-static_assert(error_code::kMaxEffortInvalid == 104);
-static_assert(error_code::kImpedanceCutoffInvalid == 107);
-static_assert(error_code::kHandFaulted == 601);
-static_assert(error_code::kControlLoopTerminated == 702);
-static_assert(error_code::kEventLoggingTerminated == 703);
+static_assert(error_code::kTactileOnly == 104);
+static_assert(error_code::kImpedanceCutoffInvalid == 108);
+static_assert(error_code::kWorkspaceClampInvalid == 113);
+static_assert(error_code::kHandDestroyed == 207);
+static_assert(error_code::kAutoNoHand == 309);
+static_assert(error_code::kTransmitFailed == 404);
+static_assert(error_code::kErrorLimitReached == 507);
+static_assert(error_code::kControlLoopTerminated == 602);
+static_assert(error_code::kInternalError == 902);
 
 void test_sdk_exception()
 {
   const Exception error(401, "cannot create hands: no data received from can0 within 300 ms");
   check(error.code() == 401, "code() is the number");
-  check(error.kind() == ErrorKind::CommunicationLost, "kind() follows the hundreds digit");
   check(std::string(error.what()) == "[E401] cannot create hands: no data received from can0 within 300 ms",
         "what() leads with the code");
 }
 
-// A failure about one hand names it first, the way its log lines do
+// A failure about one hand names it first
 void test_sdk_exception_of_a_hand()
 {
   const Exception error(HandSide::Left, 401, "cannot connect hand: no data received from can0 within 300 ms");
   check(error.code() == 401, "code() is the number");
-  check(error.kind() == ErrorKind::CommunicationLost, "kind() follows the hundreds digit");
   check(std::string(error.what()) == "[left] [E401] cannot connect hand: no data received from can0 within 300 ms",
         "what() leads with the side, then the code");
 }
 
-// An application's own exception has no SDK code, so its message is left as it is
-void test_application_exception()
+// True for E3xx, E401, E403 and E404 only
+void test_can_reconnect()
 {
-  const Exception error(ErrorKind::InvalidArgument, "unknown command: jump");
-  check(error.code() == 0, "application exception has code 0");
-  check(error.kind() == ErrorKind::InvalidArgument, "application exception keeps its kind");
-  check(std::string(error.what()) == "unknown command: jump", "application message has no prefix");
+  const auto reconnect = [](std::uint16_t code) { return can_reconnect(Exception(code, "")); };
+  check(reconnect(error_code::kInterfaceNotFound) && reconnect(error_code::kAutoNoHand), "E3xx is worth a reconnect");
+  check(reconnect(error_code::kNoFirstFrame), "E401 is worth a reconnect");
+  check(reconnect(error_code::kReceiveLost), "E403 is worth a reconnect");
+  check(reconnect(error_code::kTransmitFailed), "E404 is worth a reconnect");
+  check(!reconnect(error_code::kStopUnconfirmed), "E402 is not worth a reconnect");
+  check(!reconnect(error_code::kInterfaceNameEmpty), "E1xx is not worth a reconnect");
+  check(!reconnect(error_code::kNotConnected), "E2xx is not worth a reconnect");
+  check(!reconnect(error_code::kStopTimeout), "E5xx is not worth a reconnect");
+  check(!reconnect(error_code::kControlLoopTerminated), "E6xx is not worth a reconnect");
+  check(!reconnect(error_code::kInternalError), "E9xx is not worth a reconnect");
+
+  // The same answer from the number alone, as Diagnostics::error_code holds it in Faulted
+  check(can_reconnect(error_code::kReceiveLost) && can_reconnect(error_code::kInterfaceDown),
+        "E403 and E3xx as numbers are worth a reconnect");
+  check(!can_reconnect(error_code::kErrorLimitReached) && !can_reconnect(std::uint16_t{0}),
+        "E507 and 0 as numbers are not worth a reconnect");
 }
 
-// HandConfig throws from a public header, so its numbers are written there and must match the table
+// HandConfig's codes, written in its public header, match the table
 void test_hand_config_codes()
 {
   try {
@@ -97,7 +102,7 @@ int main()
 {
   test_sdk_exception();
   test_sdk_exception_of_a_hand();
-  test_application_exception();
+  test_can_reconnect();
   test_hand_config_codes();
 
   if (g_failures == 0) std::printf("error: all checks passed\n");

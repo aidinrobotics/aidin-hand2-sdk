@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "hand_core/hand_core.hpp"
+#include "hand_core/model/model_composition.hpp"
 #include "types/status.hpp"
 
 namespace aidin_hand2
@@ -28,10 +29,16 @@ HandManager& HandManager::operator=(HandManager&& other) noexcept = default;
 Hand HandManager::create(const HandConfig& config)
 {
   return guard_boundary(config.hand_side, "create hand", [&] {
-    // interface_name, hand_side and hand_model are already checked by the HandConfig constructor
+    // interface_name, hand_side and hand_model are checked by the HandConfig constructor
+    // A hand_model changed after that throws kHandModelInvalid here, before a core is made
+    const HandDescription* description = find_description(config.hand_model);
+    if (description == nullptr) {
+      throw Exception(config.hand_side, error_code::kHandModelInvalid,
+                      std::string("cannot create hand: ") + kHandModelChoices);
+    }
     auto core = std::make_shared<HandCore>(config);
     cores_.push_back(core);
-    return Hand(core, config.hand_side);
+    return Hand(core, config.hand_side, description);
   });
 }
 

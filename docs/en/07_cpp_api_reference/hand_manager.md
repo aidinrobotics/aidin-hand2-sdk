@@ -4,22 +4,34 @@
 
 | Symbol | Kind | Description |
 |---|---|---|
-| [`HandManager`](#handmanager) | class | Move-only type that creates and owns a hand's resources |
+| [`HandManager`](#handmanager-class) | class | A factory that creates and destroys `HandCore` objects |
 
-## `HandManager`
+---
 
-The manager never opens a CAN socket itself. Connection and control go through the [`Hand`](hand.md#hand)
-that [`create()`](#handmanagercreate) returns. When the manager goes away, or you call [`destroy()`](#handmanagerdestroy), every handle to
-that `HandCore` becomes invalid.
+## `HandManager` class
+
+A `HandManager` object does not connect to CAN. You connect and control through the
+[`Hand`](hand.md#hand-class) object that the [`create()`](#handmanagercreate) function returns. When the
+`HandManager` object is destroyed or you call the [`destroy()`](#handmanagerdestroy) or
+[`destroy_all()`](#handmanagerdestroy_all) function, the `HandCore` object is destroyed, and every `Hand` object
+that pointed at the destroyed `HandCore` object becomes invalid. On an invalid `Hand` object, the `get_*()`
+functions other than the state transition functions and the `get_description()` function throw the E207
+exception, and the `set_*()` functions and the `reset_tactile_bias()` function return `false`. The
+`get_description()` function returns the same value as before the destruction.
+
+When the SDK destroys a `HandCore` object, the order is stop confirmation → closing the connection → destruction
+in the `Running` state, and closing the connection → destruction in the `Connected` and `Faulted` states.
 
 | Member | Description |
 |---|---|
-| [`HandManager()`](#handmanagerhandmanager) | Create an empty manager, or move from another |
-| [`~HandManager()`](#handmanagerhandmanager-1) | Stop and close every hand it owns |
+| [`HandManager()`](#handmanagerhandmanager) | Creates an empty `HandManager` object<br>Moves from another `HandManager` object |
+| [`~HandManager()`](#handmanagerhandmanager-1) | Destroys every `HandCore` object it owns |
 | [`operator=`](#handmanageroperator) | Move assignment |
-| [`create()`](#handmanagercreate) | Validate a config and create a hand |
-| [`destroy()`](#handmanagerdestroy) | Close one hand |
-| [`destroy_all()`](#handmanagerdestroy_all) | Close every hand it owns |
+| [`create()`](#handmanagercreate) | Creates a `HandCore` object and returns a `Hand` object |
+| [`destroy()`](#handmanagerdestroy) | Destroys one `HandCore` object |
+| [`destroy_all()`](#handmanagerdestroy_all) | Destroys every `HandCore` object it owns |
+
+---
 
 ### `HandManager::HandManager()`
 
@@ -29,8 +41,11 @@ HandManager(HandManager&& other) noexcept;
 HandManager(const HandManager&) = delete;
 ```
 
-The default constructor makes a manager with no hands. The move constructor takes over the hands
-`other` held, leaving `other` empty. Copying is disabled.
+The default constructor creates a `HandManager` object that owns no `HandCore` object. The move constructor takes over the
+ownership of the `HandCore` objects that the `other` argument owned, and the `other` argument becomes an empty
+`HandManager` object. You cannot copy a `HandManager` object.
+
+---
 
 ### `HandManager::~HandManager()`
 
@@ -38,8 +53,16 @@ The default constructor makes a manager with no hands. The move constructor take
 ~HandManager();
 ```
 
-Stops and closes every hand it owns, then releases the resources. A connected hand goes through
-the shutdown sequence.
+Destroys every `HandCore` object it owns.
+
+When the program ends without destroying the `HandCore` objects, the SDK behaves as follows.
+
+| How the program ends | What the SDK does |
+|---|---|
+| `exit()` with `HandCore` objects not yet destroyed (for example, a static `HandManager` object) | The same order as destruction: stop confirmation → disconnect |
+| An uncaught exception (`std::terminate`), `quick_exit()` | Sends a stop to the robot hands in the `Running` state → waits up to 100 ms → ends |
+
+---
 
 ### `HandManager::operator=`
 
@@ -48,9 +71,12 @@ HandManager& operator=(HandManager&& other) noexcept;
 HandManager& operator=(const HandManager&) = delete;
 ```
 
-Closes every hand it holds and takes over `other`'s, leaving `other` empty.
+Destroys every `HandCore` object it owns and takes over the ownership of the `HandCore` objects that the `other`
+argument owns. The `other` argument becomes an empty `HandManager` object.
 
 **Returns**        ｜ A reference to itself
+
+---
 
 ### `HandManager::create()`
 
@@ -58,12 +84,14 @@ Closes every hand it holds and takes over `other`'s, leaving `other` empty.
 [[nodiscard]] Hand create(const HandConfig& config);
 ```
 
-Validates the config and creates one hand. The SDK opens no CAN socket at this point; connect
-through the returned handle with [`connect()`](hand.md#handconnect).
+Creates one `HandCore` object and returns a `Hand` object that points at the created `HandCore` object. The
+[`connect()`](hand.md#handconnect) function makes the communication connection.
 
-**Parameters**     ｜ `config`: the settings for the hand to create<br>
-**Returns**        ｜ A [`Hand`](hand.md#hand) pointing at the new `HandCore`<br>
-**Throws**         ｜ `InvalidArgument`: the config holds an invalid value
+**Parameters**     ｜ `config`: the [`HandConfig`](types_config.md#handconfig-struct) struct that configures the behavior of the `Hand` class<br>
+**Returns**        ｜ A [`Hand`](hand.md#hand-class) object that points at the created `HandCore` object<br>
+**Throws**         ｜ E103 (the `hand_model` field value is a value that `HandModel` does not have)
+
+---
 
 ### `HandManager::destroy()`
 
@@ -71,12 +99,14 @@ through the returned handle with [`connect()`](hand.md#handconnect).
 void destroy(Hand& hand);
 ```
 
-Releases the hand that `hand` refers to. If it is connected, the SDK confirms the stop before it
-closes. It releases the hand without throwing even when it cannot confirm the stop, and it leaves
-a critical log at the moment the confirmation fails.
+Destroys the `HandCore` object that the `hand` argument points at. Even when the SDK cannot confirm the stop, it destroys
+the object without throwing an exception and writes a critical log at the moment the stop confirmation fails. When the
+`hand` argument is already an invalid `Hand` object, the function returns immediately.
 
-**Parameters**     ｜ `hand`: a handle to the hand to close<br>
-**Postconditions** ｜ Every [`Hand`](hand.md#hand) pointing at the same `HandCore` becomes invalid
+**Parameters**     ｜ `hand`: the [`Hand`](hand.md#hand-class) object that points at the `HandCore` object to destroy<br>
+**Postconditions** ｜ Every `Hand` object that pointed at the same `HandCore` object is invalid
+
+---
 
 ### `HandManager::destroy_all()`
 
@@ -84,8 +114,6 @@ a critical log at the moment the confirmation fails.
 void destroy_all();
 ```
 
-Closes every hand it owns and releases the resources.
+Destroys every `HandCore` object it owns.
 
-**Postconditions** ｜ The manager is empty and all existing handles are invalid
-
----
+**Postconditions** ｜ The `HandManager` object owns no `HandCore` object, and every `Hand` object that the `HandManager` object returned is invalid

@@ -4,8 +4,7 @@
 
 The SDK talks to the AIDIN Hand Gen2 over a USB to CAN FD adapter on Linux SocketCAN (1 Mbit/s
 nominal, 5 Mbit/s data phase). This document covers two adapters, the **PEAK PCAN-USB FD** and the
-**CANable 2.0 Pro**; install the firmware on the CANable 2.0 Pro as in
-[2.3.3.2 Makerbase CANable 2.0 Pro](02_hardware_setup.md#332-makerbase-canable-20-pro) before using it. Find the adapter you use, bring it up as CAN FD, and
+**CANable 2.0 Pro**, which needs its firmware installed before use. Find the adapter you use, bring it up as CAN FD, and
 configure the SDK to use that interface.
 
 ## Contents
@@ -15,6 +14,7 @@ configure the SDK to use that interface.
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Find the interface](#12-find-the-interface)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 Bring up that interface](#13-bring-up-that-interface)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 Verify the link](#14-verify-the-link)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.5 CAN IDs](#15-can-ids)<br>
 &nbsp;&nbsp;[**2. Use the interface in the SDK**](#2-use-the-interface-in-the-sdk)
 
 ## 1. Bring up the interface
@@ -42,8 +42,8 @@ include both drivers as modules and load them on connection, so no separate inst
 required. The `gs_usb` driver supports CAN FD from kernel 5.18, however, so the CANable 2.0 Pro does not work
 on the stock Ubuntu 22.04 kernel (5.15). `Module ... not found` means that kernel lacks the driver: on a stock Ubuntu
 kernel run `sudo apt install linux-modules-extra-$(uname -r)`, and on a kernel you built yourself
-enable `CONFIG_CAN_PEAK_USB` and `CONFIG_CAN_GS_USB` per [1.5 Configure the
-kernel](03_real_time_kernel_setup.md#15-configure-the-kernel). A kernel from a hardware maker,
+enable `CONFIG_CAN_PEAK_USB` and `CONFIG_CAN_GS_USB` per [3.2.5 Configure the
+kernel](03_real_time_kernel_setup.md#25-configure-the-kernel). A kernel from a hardware maker,
 such as NVIDIA Jetson Linux, also needs the `CONFIG_CAN_PEAK_USB` and `CONFIG_CAN_GS_USB` kernel
 settings. Follow the hardware maker's documentation to rebuild that kernel.
 
@@ -64,9 +64,9 @@ right AIDIN Hand Gen2 are connected, two interfaces are listed. Note each interf
 
 ### 1.3 Bring up that interface
 
-Bring the interfaces found in [1.2](#12-find-the-interface) up as CAN FD at the AIDIN Hand Gen2's
+Bring the interfaces found in [4.1.2 Find the interface](#12-find-the-interface) up as CAN FD at the AIDIN Hand Gen2's
 bitrate. The side is not needed at this step. Bring up every interface you found, then determine
-the side in [1.4](#14-verify-the-link). The example below has two, `can0` and `can1`.
+the side in [4.1.4 Verify the link](#14-verify-the-link). The example below has two, `can0` and `can1`.
 
 `can0`:
 
@@ -77,7 +77,7 @@ sudo ip link set can0 type can \
   dbitrate 5000000 dsample-point 0.875 dsjw 2 \
   fd on
 sudo ip link set can0 up
-sudo ip link set can0 txqueuelen 1000
+sudo ip link set can0 txqueuelen 10
 ```
 
 `can1`:
@@ -89,7 +89,7 @@ sudo ip link set can1 type can \
   dbitrate 5000000 dsample-point 0.875 dsjw 2 \
   fd on
 sudo ip link set can1 up
-sudo ip link set can1 txqueuelen 1000
+sudo ip link set can1 txqueuelen 10
 ```
 
 ### 1.4 Verify the link
@@ -163,10 +163,19 @@ It is normal when the four state frames (left `0x221`–`0x224`, right `0x121`�
 > reconnecting an adapter or rebooting can change which side maps to which interface name. Once the mapping changes, check it again
 > with `candump`.
 
+### 1.5 CAN IDs
+
+AIDIN Hand Gen2 uses the following standard CAN IDs (11-bit).
+
+| Hand | CAN IDs |
+|---|---|
+| Left | `0x211`–`0x215`, `0x221`–`0x224`, `0x231`–`0x238` |
+| Right | `0x111`–`0x115`, `0x121`–`0x124`, `0x131`–`0x138` |
+
 ## 2. Use the interface in the SDK
 
-Put the interface name you confirmed in section 1 and the side into
-[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig).
+Set the interface name you confirmed in section 1 and the side in the `interface_name` and `hand_side`
+fields of the [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-struct) struct.
 
 ```cpp
 ah2::HandConfig config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};   // interface name, side, hand model

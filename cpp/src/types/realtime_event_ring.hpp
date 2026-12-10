@@ -15,13 +15,14 @@ namespace aidin_hand2
 class RealtimeEventRing
 {
  public:
-  static constexpr std::size_t kCapacity = 64;
+  // Room for every actuator's event on many cycles between two logging thread drains
+  static constexpr std::size_t kCapacity = 1024;
 
   RealtimeEventRing() = default;
   RealtimeEventRing(const RealtimeEventRing&) = delete;
   RealtimeEventRing& operator=(const RealtimeEventRing&) = delete;
 
-  // Returns false when the ring is full
+  // False when the ring is full
   bool push(const RealtimeEvent& event) noexcept
   {
     const std::uint64_t write = write_index_.load(std::memory_order_relaxed);
@@ -37,7 +38,7 @@ class RealtimeEventRing
     return true;
   }
 
-  // Fills out and returns true only when an event is waiting
+  // True with out filled when an event is waiting
   bool pop(RealtimeEvent& out) noexcept
   {
     const std::uint64_t read  = read_index_.load(std::memory_order_relaxed);
@@ -56,7 +57,7 @@ class RealtimeEventRing
   }
 
  private:
-  // Indices grow monotonically, so full and empty differ by write - read alone
+  // The indices only grow, write - read being the fill level
   std::array<RealtimeEvent, kCapacity> slots_{};
   std::atomic<std::uint64_t> write_index_{0};
   std::atomic<std::uint64_t> read_index_{0};

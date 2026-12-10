@@ -1,11 +1,6 @@
 #include "hand_core/hand_core.hpp"
 
-#include <link.h>
-#include <pthread.h>
-#include <sched.h>
-#include <sys/mman.h>
 #include <time.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -20,6 +15,7 @@
 
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/util/monotonic_clock.hpp"
+#include "hand_core/util/realtime_setup.hpp"
 #include "logging/log.hpp"
 
 namespace aidin_hand2
@@ -28,25 +24,40 @@ namespace aidin_hand2
 namespace
 {
 
-// Silence longer than this is a lost link, converted to cycles when the loop starts
+// A frame not received, or the command not sent, for longer than this is a lost link
 constexpr long kCommunicationLossTimeoutMs = 100;
 
-// Below the kernel critical threads at 99, above the PREEMPT_RT IRQ threads at 50
-constexpr int kThreadPriority = 90;
+// 0x124, the drives' status words, is lost only after this
+// The hand gateway drops 0x124 alone, the link being fine, when a command frame on the bus holds its TX FIFO at
+// the tick; a loop drifting through that moment lost it for up to about 100 ms in a row (see TickSync). Aligned to
+// the tick the longest gap measured was 6 ms, and the status words still have to come
+constexpr long kStatusWordLossTimeoutMs = 500;
 
-// Stack kept in RAM below the loop's frame, far more than the loop uses
-constexpr std::uintptr_t kLockedStackBytes = 512 * 1024;
+// A stop the drives have not confirmed by then faults the hand
+constexpr long kStopTimeoutMs = 1000;
 
-// Lowest stack address to lock for the calling thread: kLockedStackBytes below `top`, above the
-// guard page
-std::uintptr_t locked_stack_floor(std::uintptr_t top);
+// A frame still empty this long after the first frames is missing, not late
+constexpr long kSettleMs = 1000;
 
-// Locks the loaded segments (code, constants, static data) of the object holding `address` for
-// the rest of the process; errno of the first failure, 0 when all are locked
-int lock_segments_holding(const void* address);
+// A master whose command arrived within this is still commanding, as long as the connect() probe
+constexpr long kOtherMasterWindowMs = 150;
 
-// Joint index of an active joint: thumb j0..j3, then j1..j3 of each long finger, skipping each j4
+// The window loop_health.period_ms is the mean over
+constexpr long kPeriodWindowMs = 1000;
+
+// Quick stop frames sent after a fault that left the link up, before the loop ends
+constexpr int kFaultQuickStopCycles = 30;
+
+// Time a running actuator has to be back in Operation Enabled without an error
+// Safe gives an UnderVoltage error the longer time
+constexpr long kRecoveryMs             = 100;
+constexpr long kUnderVoltageRecoveryMs = 1000;
+
+// Joint index of an active joint: thumb j0..j3, then j1..j3 of each long finger
 std::size_t joint_of_active(std::size_t active);
+
+// The issue a homing failure leaves on each actuator it names
+ActuatorIssue homing_issue(HomingOutcome outcome);
 
 }  // namespace
 
@@ -57,234 +68,471 @@ void HandCore::run_control_loop()
   // This frame and the ones below it stay in RAM while the loop runs
   const auto stack_top = reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0));
   const std::uintptr_t stack_floor = locked_stack_floor(stack_top);
-  apply_realtime_scheduling(stack_floor, stack_top);
+  realtime_report_ =
+      apply_realtime_scheduling(stack_floor, stack_top, this, sizeof(*this), rt_cpu_affinity_);
 
-  // Outside the try, so the failure handler can record the cycle it died on
+  // Also read by the failure handler as the cycle the loop died on
   std::uint64_t cycle_count = 0;
   try {
 
   LoopState loop{};
-  
+
   const long communication_loss_cycles =
       std::max<long>(1, kCommunicationLossTimeoutMs * 1000000L / kPeriodNanoseconds);
+  const long status_word_loss_cycles = std::max<long>(1, kStatusWordLossTimeoutMs * 1000000L / kPeriodNanoseconds);
+  const long stop_timeout_cycles = std::max<long>(1, kStopTimeoutMs * 1000000L / kPeriodNanoseconds);
+  const long settle_cycles = std::max<long>(1, kSettleMs * 1000000L / kPeriodNanoseconds);
+  const long other_master_window_cycles = std::max<long>(1, kOtherMasterWindowMs * 1000000L / kPeriodNanoseconds);
+  const long period_window_cycles = std::max<long>(1, kPeriodWindowMs * 1000000L / kPeriodNanoseconds);
 
   long next_wakeup = now_nanoseconds();
 
-  // ------------------------------ loop start ----------------------------------
+  // ------------------------------- Loop start -------------------------------
 
-  // The loop lives while the request is not Disconnected
-  // An observed Faulted ends it too, unless auto_reconnect keeps it retrying the link
+  // The loop runs while the request is not Disconnected
+  // Faulted ends it once fault_quick_stop_cycles reaches 0
   while (true) {
     const HandLifecycle requested = requested_lifecycle_.load(std::memory_order_relaxed);
     if (requested == HandLifecycle::Disconnected) break;
     HandLifecycle observed = lifecycle_.load(std::memory_order_relaxed);
-    if (observed == HandLifecycle::Faulted) {
-      // An RT exception is an SDK bug, so re-establishing the link would not help
-      if (!auto_reconnect_ || last_stop_cause_.reason == RealtimeEventKind::ControlLoopFailure) break;
-      if (!loop.auto_reconnect_started) {
-        log_info(hand_side_, "auto-reconnect started, retrying communication until it recovers");
-        loop.auto_reconnect_started = true;
-        if (auto_reconnect_timeout_ms_ > 0) {
-          loop.auto_reconnect_deadline = now_nanoseconds() +
-              static_cast<long>(auto_reconnect_timeout_ms_) * 1000000L;
-        }
-      }
-      if (loop.auto_reconnect_deadline != 0 && now_nanoseconds() > loop.auto_reconnect_deadline) {
-        log_critical(hand_side_, error_code::kAutoReconnectTimeout, "auto-reconnect timed out");
-        break;
-      }
-      if (try_reconnect_once()) {
-        // The new session starts from scratch, so the change detectors have to as well
-        loop.previous_receiving = true;
-        loop.first_frame_reported = false;
-        loop.homing_was_active = false;
-        loop.previous_fault.fill(ActuatorFault::None);
-      }
-      next_wakeup = now_nanoseconds();
-      continue;
+    if (observed == HandLifecycle::Faulted && loop.fault_quick_stop_cycles == 0) break;
+
+    // A process exit handler asks for the quick stop as stop() does
+    if (exit_slot_ != nullptr && exit_slot_->stop_requested.exchange(false, std::memory_order_relaxed) &&
+        requested == HandLifecycle::Running) {
+      stop_pending_.store(true, std::memory_order_relaxed);
+      requested_lifecycle_.store(HandLifecycle::Connected, std::memory_order_relaxed);
     }
-    loop.auto_reconnect_deadline = 0;
-    loop.auto_reconnect_started = false;
+
+    // A user thread requests Faulted, only this thread enters it
+    if (observed != HandLifecycle::Faulted) {
+      if (const std::uint16_t code = request_fault_code_.exchange(0); code != 0) {
+        enter_faulted(loop, code, cycle_count, 0, true);
+        observed = HandLifecycle::Faulted;
+      }
+    }
 
     const long cycle_start = now_nanoseconds();
+    cycle_time_ = system_nanoseconds();
 
-    // Actual gap between cycle starts, 0 on the first cycle
-    const double last_period_ms =
-        loop.previous_cycle_start == 0 ? 0.0 : static_cast<double>(cycle_start - loop.previous_cycle_start) / 1000000.0;
+    // Actual gap between cycle starts, none on the first cycle
+    if (loop.previous_cycle_start != 0) {
+      loop.period_window_ms += static_cast<double>(cycle_start - loop.previous_cycle_start) / 1000000.0;
+      ++loop.period_window_cycles;
+      const bool closed = loop.period_window_cycles >= period_window_cycles;
+      if (closed || !loop.period_averaged) {
+        loop.mean_period_ms = loop.period_window_ms / static_cast<double>(loop.period_window_cycles);
+      }
+      if (closed) {
+        loop.period_averaged      = true;
+        loop.period_window_ms     = 0.0;
+        loop.period_window_cycles = 0;
+
+        // Logged only when the slow verdict changes
+        if (const bool slow = loop.mean_period_ms >= kSlowLoopPeriodMs; slow != loop.period_slow) {
+          loop.period_slow = slow;
+          push_event({slow ? RealtimeEventKind::LoopPeriodSlow : RealtimeEventKind::LoopPeriodNormal, cycle_count,
+                      -1, static_cast<std::int32_t>(loop.mean_period_ms * 1000.0)});
+        }
+      }
+    }
     loop.previous_cycle_start = cycle_start;
 
     // 1) Take the input
-    // Only Running reaches the wire: a latch is dominated by quick stop, Connected has no TX
+    // Only a Running request passes the user command on
     command_buffer_.read(loop.active_command);
     controller_config_buffer_.read(loop.active_controller_config);
     const HandCommand command =
         (requested == HandLifecycle::Running) ? loop.active_command : HandCommand{};
 
-    // Outside Running the homing request is dropped rather than started, closing the race with stop()
-    // active_homing_ rises before request_homing_ falls, so is_homing() never reads both false
+    // A homing request outside Running, or once Faulted, ends as NotRun
+    // active_homing_ rises before request_homing_ falls: is_homing() never reads both false
     if (request_homing_.load()) {
-      if (requested == HandLifecycle::Running) {
+      if (requested == HandLifecycle::Running && observed != HandLifecycle::Faulted) {
         active_homing_.store(true);
         (void)comms_.start_homing();
       } else {
-        homing_state_.store(HomingState::Failed, std::memory_order_relaxed);
+        homing_state_.store(HomingState::NotRun, std::memory_order_relaxed);
       }
       request_homing_.store(false);
     }
 
     // 2) Observe the hand
-    HandState hand_state{};
-    ActuatorHealth actuator_health{};
-    (void)comms_.read(hand_state, actuator_health);
+    HandSnapshot hand_state{};
+    ActuatorStatus actuator_status{};
+    (void)comms_.read(hand_state, actuator_status);
     fill_joint_state(hand_state);
     apply_tactile_bias(hand_state, cycle_count);
-    hand_state.timestamp = system_nanoseconds();
+    hand_state.timestamp = cycle_time_;
 
     // 3) Watch the link and the drives
-    const bool receiving = watch_link(loop, observed, cycle_count, communication_loss_cycles);
-    watch_actuator_faults(loop, actuator_health, cycle_count);
+    const bool receiving = watch_link(loop, cycle_count, communication_loss_cycles, status_word_loss_cycles);
+    watch_other_master(loop, cycle_count, requested, other_master_window_cycles);
+    watch_settle(loop, actuator_status, cycle_count, settle_cycles);
+    watch_actuator_errors(loop, actuator_status, cycle_count);
+    observed = lifecycle_.load(std::memory_order_relaxed);
 
     // 4) Control
-    // The hold pose comes from this cycle's own observation, so it cannot be stale
+    // The hold pose is this cycle's observation
     if (request_hold_.exchange(false, std::memory_order_relaxed)) {
       set_command_to_position_hold(hand_state);
     }
     canfd::CommandFrames frames{};
     bool write_ok = true;
-    // Nothing is sent once the link has faulted: no node acknowledges a frame then, so it waits
-    // in the adapter queue and reaches the hand only when the bus comes back
-    const bool control_session = observed != HandLifecycle::Faulted &&
-                                 (requested == HandLifecycle::Running ||
-                                  requested == HandLifecycle::Stopped);
+    bool transmit_failed = false;
+
+    // Nothing is sent once the link has faulted
+    const bool link_down = observed == HandLifecycle::Faulted && loop.fault_quick_stop_cycles == 0;
+    const bool stopping = observed == HandLifecycle::Faulted || stop_pending_.load(std::memory_order_relaxed);
+    const bool clearing = !stopping && observed == HandLifecycle::Connected &&
+                          request_error_clear_.load(std::memory_order_relaxed);
+    const bool control_session =
+        !link_down && (stopping || clearing || requested == HandLifecycle::Running);
     if (control_session) {
-      frames = command_to_frames(command, loop.active_controller_config, hand_state, actuator_health);
+      frames = command_to_frames(command, loop.active_controller_config, hand_state, actuator_status);
 
-      // Re-read, because a stop() may have landed during this same cycle
-      const HandLifecycle latest = requested_lifecycle_.load(std::memory_order_relaxed);
-      const bool quick_stop = latest != HandLifecycle::Running;
-      write_ok = comms_.write(frames, quick_stop);
+      // A stop() may land during this cycle
+      const bool quick_stop = stopping || stop_pending_.load(std::memory_order_relaxed) ||
+                              (!clearing && requested_lifecycle_.load(std::memory_order_relaxed) !=
+                                                HandLifecycle::Running);
+      const TransmitMode mode = quick_stop ? TransmitMode::QuickStop
+                                : clearing ? TransmitMode::ClearError
+                                           : TransmitMode::Control;
+      write_ok = comms_.write(frames, mode);
 
-      // A full TX queue is not a lost link, and treating it as one loops recovery against failure
+      // A full TX queue is a lost link only once nothing went out for the loss time
       const int tx_errno = comms_.last_transmit_errno();
       const bool tx_transient = tx_errno == EAGAIN || tx_errno == EWOULDBLOCK || tx_errno == ENOBUFS;
-      if (!write_ok && !tx_transient && latest == HandLifecycle::Running) {
-        (void)event_ring_.push({RealtimeEventKind::TransmitFailure, cycle_count, -1, tx_errno});
-        last_stop_cause_ = {RealtimeEventKind::TransmitFailure, cycle_count, tx_errno};
-        lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
+      const bool tx_lost = comms_.transmit_lost(static_cast<std::uint32_t>(communication_loss_cycles));
+      const bool tx_tolerated = !write_ok && tx_transient && !tx_lost;
+      if (!write_ok && !tx_tolerated && observed != HandLifecycle::Faulted) {
+        enter_faulted(loop, error_code::kTransmitFailed, cycle_count, tx_errno, false);
         observed = HandLifecycle::Faulted;
+        transmit_failed = true;
       }
-      if (tx_transient) write_ok = true;
+      if (tx_tolerated) write_ok = true;
+    } else {
+      // Not sending, so the command reads Inactive until the next control session
+      comms_.reset_transmit_tracker();
+    }
+    if (observed == HandLifecycle::Faulted && loop.fault_quick_stop_cycles > 0) {
+      --loop.fault_quick_stop_cycles;
     }
 
     // 5) Judge the stop and the homing
-    // Link liveness, which unlike a latch returns to true on recovery
-    check_communication_.store(control_session ? (receiving && write_ok) : receiving,
-                               std::memory_order_relaxed);
-    watch_drive_state(receiving);
+    watch_drive_state(loop, receiving, write_ok, cycle_count, stop_timeout_cycles);
     watch_homing(loop, cycle_count);
 
     // 6) Publish and wait
-    const HandLifecycle echo_request = requested_lifecycle_.load(std::memory_order_relaxed);
-    // Before homing succeeds set_command() is refused, so the held idle is the SDK's, not a command
+    // Until homing succeeds, set_command() is refused and the source is Internal
     const bool homed = homing_state_.load(std::memory_order_relaxed) == HomingState::Succeeded;
-    const bool internal = echo_request == HandLifecycle::Stopped || comms_.is_homing() || !homed;
-    const CommandSource source = !control_session ? CommandSource::None
-                                 : internal       ? CommandSource::Internal
-                                                  : CommandSource::Command;
+    const bool internal = stopping || stop_pending_.load(std::memory_order_relaxed) || comms_.is_homing() ||
+                          !homed || active_hold_.load(std::memory_order_relaxed);
+    const CommandSource source = !control_session || clearing ? CommandSource::None
+                                 : internal                   ? CommandSource::Internal
+                                                              : CommandSource::Command;
     fill_commanded(hand_state.commanded, loop.active_command, frames, source);
     state_buffer_.write(hand_state);
 
-    // lifecycle is added by diagnostics() on the user thread
+    // lifecycle, alert and the counters the user thread owns are added by diagnostics()
     const long cycle_end = now_nanoseconds();
     const double compute_ms = static_cast<double>(cycle_end - cycle_start) / 1000000.0;
     if ((cycle_end - cycle_start) > kPeriodNanoseconds) ++loop.deadline_misses;
     ++cycle_count;
-    Diagnostics diagnostics{};
-    diagnostics.control_cycles  = cycle_count;
-    diagnostics.deadline_misses = loop.deadline_misses;
-    diagnostics.last_period_ms  = last_period_ms;
-    diagnostics.last_compute_ms = compute_ms;
-    diagnostics.actuator_health = actuator_health;
-    diagnostics_buffer_.write(diagnostics);
+    DiagnosticsSnapshot diagnostics{};
+    diagnostics.loop_health.cycles          = cycle_count;
+    diagnostics.loop_health.deadline_misses = loop.deadline_misses;
+    diagnostics.loop_health.period_ms       = loop.mean_period_ms;
+    diagnostics.loop_health.compute_ms      = compute_ms;
+    comms_.fill_comms_health(diagnostics.comms_health, static_cast<std::uint32_t>(communication_loss_cycles),
+                             static_cast<std::uint32_t>(status_word_loss_cycles));
 
-    // An overrun proceeds immediately instead of skipping the cycle
-    next_wakeup += kPeriodNanoseconds;
+    // The fault record keeps this, whether the send failed at once or after the loss time
+    if (transmit_failed) {
+      diagnostics.comms_health.transmit_status[0] = CommsStatus::Failed;
+      diagnostics.comms_health.transmit_interval_ms[0] = std::numeric_limits<float>::quiet_NaN();
+    }
+
+    // A slot still all 0 after the settle time is an actuator that never reported
+    const bool judge_silence = loop.settled && connection_mode_ != ConnectionMode::TactileOnly;
+    const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      diagnostics.actuator_health[i].enabled             = actuator_status.enabled[i];
+      diagnostics.actuator_health[i].actuator_error_code = actuator_status.error_code[i];
+      if (judge_silence && actuator_status.silent[i] && !disabled[i]) {
+        diagnostics.actuator_health[i].issue = ActuatorIssue::NoResponse;
+      }
+    }
+    diagnostics_buffer_.write(diagnostics);
+    loop.last_diagnostics = diagnostics;
+
+    // What an exit handler waits on: the drives may still be following a command
+    if (exit_slot_ != nullptr) {
+      exit_slot_->moving.store(requested_lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running ||
+                                   stop_pending_.load(std::memory_order_relaxed),
+                               std::memory_order_relaxed);
+    }
+
+    // The next wakeup follows the hand's tick, see TickSync
+    next_wakeup = comms_.tick_sync().next_wakeup(next_wakeup, now_nanoseconds());
     sleep_until_nanoseconds(next_wakeup);
   }
+
+  // The fault record, the diagnostics() view of the loop's last cycle
+  if (lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Faulted) {
+    DiagnosticsSnapshot recorded = loop.last_diagnostics;
+    add_recorded_values(recorded);
+    recorded.alert      = Alert::Error;
+    recorded.lifecycle  = HandLifecycle::Faulted;
+    recorded.error_code = fault_cause_.code;
+    fault_diagnostics_buffer_.write(recorded);
+    push_event({RealtimeEventKind::FaultRecorded, cycle_count, -1, fault_cause_.code, loop.fault_counted});
+  }
   } catch (const std::exception& loop_exception) {
-    // The loop returns values instead of throwing, so reaching here is an SDK bug
+    // Reaching here is an SDK bug
     handle_control_loop_failure(loop_exception.what(), cycle_count);
   } catch (...) {
     handle_control_loop_failure("unknown exception", cycle_count);
   }
 
-  // The SDK's code stays locked for the other hands
-  (void)munlock(reinterpret_cast<const void*>(stack_floor), stack_top - stack_floor);
-  (void)munlock(this, sizeof(*this));
+  // An exit handler has nothing to wait for once the loop is gone
+  if (exit_slot_ != nullptr) exit_slot_->moving.store(false, std::memory_order_relaxed);
+  release_realtime_memory(stack_floor, stack_top, this, sizeof(*this));
 }
 
 // ------------------------------ Loop internals ------------------------------
 
-// Silence makes the state stale, so it faults from any lifecycle and only reconnect() recovers
-bool HandCore::watch_link(LoopState& loop, HandLifecycle& observed, std::uint64_t cycle,
-                          long loss_cycles)
+bool HandCore::watch_link(LoopState& loop, std::uint64_t cycle, long loss_cycles, long status_word_loss_cycles)
 {
-  // Mirror the first frame for the connect() wait
-  if (!loop.first_frame_reported && comms_.any_frame_received()) {
-    check_first_frame_.store(true, std::memory_order_relaxed);
+  // Mirror the frames for the connect() wait
+  const std::uint16_t seen = comms_.frames_seen();
+  check_frames_seen_.store(seen, std::memory_order_relaxed);
+  if (!loop.first_frame_reported && required_frames_arrived(seen)) {
     loop.first_frame_reported = true;
+    loop.first_frame_cycle    = cycle;
+    check_first_frame_.store(true, std::memory_order_relaxed);
   }
-  if (!comms_.any_frame_received()) {
+  if (!loop.first_frame_reported) {
     return false;
   }
 
-  // The loop does not run in Faulted, so this edge is the only report of the silence
-  const bool receiving = comms_.cycles_since_last_frame() <= loss_cycles;
-  if (loop.previous_receiving && !receiving) {
+  const bool reads_hand = connection_mode_ != ConnectionMode::TactileOnly;
+  const std::uint16_t lost = comms_.frames_lost(static_cast<std::uint32_t>(loss_cycles),
+                                                static_cast<std::uint32_t>(status_word_loss_cycles));
+  const std::uint16_t hand_lost = reads_hand ? (lost & canfd::kHandFrameMask) : 0;
+  const bool watches_tactile = connection_mode_ == ConnectionMode::TactileIncluded &&
+                               tactile_safety_policy_ == SafetyPolicy::StrictSafe &&
+                               lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running;
+  const std::uint16_t tactile_lost = watches_tactile ? (lost & canfd::kTactileFrameMask) : 0;
+
+  // Quick stop only while the hand frames still arrive
+  if ((hand_lost | tactile_lost) != 0 && lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
     const auto anomaly = static_cast<std::int32_t>(comms_.last_receive_anomaly());
-    last_stop_cause_ = {RealtimeEventKind::ReceiveSilence, cycle, anomaly};
-    lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
-    observed = HandLifecycle::Faulted;
-    (void)event_ring_.push({RealtimeEventKind::ReceiveSilence, cycle, -1, anomaly});
+    enter_faulted(loop, error_code::kReceiveLost, cycle, anomaly, hand_lost == 0,
+                  static_cast<std::int32_t>(hand_lost | tactile_lost));
   }
-  loop.previous_receiving = receiving;
-  return receiving;
+
+  // A tactile loss that does not fault the hand is logged on each change
+  if (tactile_lost == 0 && lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
+    const std::uint16_t silent =
+        connection_mode_ == ConnectionMode::TactileExcluded ? 0 : (lost & canfd::kTactileFrameMask);
+    const auto went = static_cast<std::uint16_t>(silent & ~loop.tactile_lost);
+    const auto back = static_cast<std::uint16_t>(loop.tactile_lost & ~silent);
+    if (went != 0) push_event({RealtimeEventKind::TactileLost, cycle, -1, went, 0});
+    if (back != 0) push_event({RealtimeEventKind::TactileRestored, cycle, -1, back, 0});
+    loop.tactile_lost = silent;
+  }
+  return hand_lost == 0;
 }
 
-void HandCore::watch_actuator_faults(LoopState& loop, const ActuatorHealth& actuator_health,
+void HandCore::watch_other_master(LoopState& loop, std::uint64_t cycle, HandLifecycle requested, long window_cycles)
+{
+  const std::uint32_t since = comms_.cycles_since_conflicting_command();
+  check_other_master_.store(since <= static_cast<std::uint32_t>(window_cycles), std::memory_order_relaxed);
+  if (since != 0 || lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Faulted) return;
+
+  // Running, homing, stopping and the fault reset all send commands
+  const bool commanding = requested == HandLifecycle::Running || stop_pending_.load(std::memory_order_relaxed) ||
+                          request_error_clear_.load(std::memory_order_relaxed);
+  if (commanding) enter_faulted(loop, error_code::kOtherMaster, cycle, 0, true);
+}
+
+void HandCore::watch_settle(LoopState& loop, const ActuatorStatus& actuator_status, std::uint64_t cycle,
+                            long settle_cycles)
+{
+  if (loop.settled || !loop.first_frame_reported) return;
+  if (cycle - loop.first_frame_cycle < static_cast<std::uint64_t>(settle_cycles)) return;
+  loop.settled = true;
+  check_settled_.store(true, std::memory_order_release);
+
+  // Frames the mode reads that never arrived
+  std::uint16_t reads = 0;
+  if (connection_mode_ != ConnectionMode::TactileOnly) reads |= canfd::kHandFrameMask;
+  if (connection_mode_ != ConnectionMode::TactileExcluded) reads |= canfd::kTactileFrameMask;
+  const std::uint16_t missing = reads & static_cast<std::uint16_t>(~comms_.frames_seen());
+
+  std::int32_t silent = 0;
+  if (connection_mode_ != ConnectionMode::TactileOnly) {
+    const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (actuator_status.silent[i] && !disabled[i]) silent |= (1 << i);
+    }
+  }
+  if (missing != 0 || silent != 0) {
+    push_event({RealtimeEventKind::LinkSettled, cycle, -1, missing, silent});
+  }
+}
+
+void HandCore::watch_actuator_errors(LoopState& loop, const ActuatorStatus& actuator_status,
                                      std::uint64_t cycle)
 {
+  const bool counting = lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Running &&
+                        !comms_.is_homing() && !stop_pending_.load(std::memory_order_relaxed);
+  const bool timed = actuator_safety_policy_ != SafetyPolicy::LooseSafe;
+  const std::array<bool, kActuatorCount>& disabled = comms_.disabled_actuators();
+  const auto recovery_ms = [this](ActuatorErrorCode code) {
+    return actuator_safety_policy_ == SafetyPolicy::Safe && code == ActuatorErrorCode::UnderVoltageError
+               ? kUnderVoltageRecoveryMs
+               : kRecoveryMs;
+  };
+  const auto recovery_end = [&](ActuatorErrorCode code) {
+    return cycle + static_cast<std::uint64_t>(recovery_ms(code) * 1000000L / kPeriodNanoseconds);
+  };
+
+  if (counting && !loop.counting) {
+    loop.error_count      = 0;
+    loop.previous_enabled = actuator_status.enabled;
+
+    // An actuator in error at the run start gets its recovery time from here, uncounted
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      const bool down = actuator_status.error_code[i] != ActuatorErrorCode::None || !actuator_status.enabled[i];
+      loop.recovery_deadline[i] = timed && !disabled[i] && down ? recovery_end(actuator_status.error_code[i]) : 0;
+    }
+  }
+  loop.counting = counting;
+
+  std::array<bool, kActuatorCount> error_set{};
+  std::array<bool, kActuatorCount> enable_lost{};
+  std::array<int, kActuatorCount>  ordinal{};
+  std::int32_t not_recovered = 0;
+  int count = loop.error_count;
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
-    const ActuatorFault fault = actuator_health.fault[i];
-    if (fault == loop.previous_fault[i]) continue;
-    (void)event_ring_.push({fault == ActuatorFault::None ? RealtimeEventKind::ActuatorFaultCleared
-                                                         : RealtimeEventKind::ActuatorFaultSet,
-                            cycle, static_cast<std::int32_t>(i), static_cast<std::int32_t>(fault)});
-    loop.previous_fault[i] = fault;
+    const ActuatorErrorCode code = actuator_status.error_code[i];
+    if (code != loop.previous_error_code[i]) {
+      if (code == ActuatorErrorCode::None) {
+        push_event({RealtimeEventKind::ActuatorErrorCleared, cycle, static_cast<std::int32_t>(i), 0});
+      } else {
+        error_set[i] = true;
+      }
+      loop.previous_error_code[i] = code;
+    }
+    // Only an enable lost without an error code counts as an enable loss
+    if (counting && !disabled[i] && loop.previous_enabled[i] && !actuator_status.enabled[i] &&
+        code == ActuatorErrorCode::None) {
+      enable_lost[i] = true;
+    }
+    if (counting) loop.previous_enabled[i] = actuator_status.enabled[i];
+
+    const bool waived = actuator_safety_policy_ == SafetyPolicy::LooseSafe ||
+                        (error_set[i] && actuator_safety_policy_ == SafetyPolicy::Safe &&
+                         code == ActuatorErrorCode::UnderVoltageError);
+    if (counting && !disabled[i] && (error_set[i] || enable_lost[i]) && !waived) ordinal[i] = ++count;
+
+    // The time runs from the first of a row of errors, and a later one may only shorten it
+    if (counting && timed && !disabled[i]) {
+      std::uint64_t& deadline = loop.recovery_deadline[i];
+      if (code == ActuatorErrorCode::None && actuator_status.enabled[i]) {
+        deadline = 0;
+      } else {
+        if (error_set[i] || enable_lost[i]) {
+          deadline = deadline == 0 ? recovery_end(code) : std::min(deadline, recovery_end(code));
+        }
+        if (deadline != 0 && cycle >= deadline) not_recovered |= (1 << i);
+      }
+    }
+  }
+
+  // The cycle that reaches kErrorLimit faults with every actuator then in error
+  if (count >= kErrorLimit && loop.error_count < kErrorLimit &&
+      lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
+    loop.error_count = count;
+    std::int32_t in_error = 0;
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (disabled[i] || (actuator_status.error_code[i] == ActuatorErrorCode::None && !enable_lost[i])) continue;
+      in_error |= (1 << i);
+      record_issue(i, ActuatorIssue::ErrorLimitReached);
+    }
+    enter_faulted(loop, error_code::kErrorLimitReached, cycle, 0, true, in_error);
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (!(in_error & (1 << i))) continue;
+      push_event({RealtimeEventKind::FaultActuator, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(actuator_status.error_code[i]), ordinal[i]});
+    }
+    return;
+  }
+  loop.error_count = count;
+
+  for (std::size_t i = 0; i < kActuatorCount; ++i) {
+    if (error_set[i]) {
+      push_event({RealtimeEventKind::ActuatorErrorSet, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(actuator_status.error_code[i]), ordinal[i]});
+    }
+    if (enable_lost[i]) {
+      push_event({RealtimeEventKind::ActuatorEnableLost, cycle, static_cast<std::int32_t>(i), 0, ordinal[i]});
+    }
+  }
+
+  if (not_recovered != 0 && lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Faulted) {
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (not_recovered & (1 << i)) record_issue(i, ActuatorIssue::ErrorClearFailed);
+    }
+    enter_faulted(loop, error_code::kErrorClearFailed, cycle, 0, true, not_recovered);
+    for (std::size_t i = 0; i < kActuatorCount; ++i) {
+      if (!(not_recovered & (1 << i))) continue;
+      const ActuatorErrorCode code = actuator_status.error_code[i];
+      push_event({RealtimeEventKind::FaultActuator, cycle, static_cast<std::int32_t>(i),
+                  static_cast<std::int32_t>(code), static_cast<std::int32_t>(recovery_ms(code))});
+    }
   }
 }
 
-// The evidence the drives left the last command behind, so a first frame is not enough
-// receiving gates every verdict, because a stale status word proves nothing
-void HandCore::watch_drive_state(bool receiving)
+void HandCore::watch_drive_state(LoopState& loop, bool receiving, bool write_ok, std::uint64_t cycle,
+                                 long stop_timeout_cycles)
 {
   const HandLifecycle requested = requested_lifecycle_.load(std::memory_order_relaxed);
   const HandLifecycle observed  = lifecycle_.load(std::memory_order_relaxed);
   if (observed == HandLifecycle::Faulted) return;
 
-  // A decoded frame proves the link, whatever the drives are doing
-  if (observed == HandLifecycle::Disconnected && comms_.any_frame_received()) {
+  // The frames connect() waits for prove the link, whatever the drives are doing
+  if (observed == HandLifecycle::Disconnected && loop.first_frame_reported) {
     lifecycle_.store(HandLifecycle::Connected, std::memory_order_release);
   }
+
+  // A stop ends in Connected once confirmed, and in Faulted once it has taken too long
+  if (stop_pending_.load(std::memory_order_relaxed)) {
+    ++loop.stop_cycles;
+    if (receiving && comms_.quick_stop_attained()) {
+      lifecycle_.store(HandLifecycle::Connected, std::memory_order_release);
+      stop_pending_.store(false, std::memory_order_release);
+      loop.stop_cycles = 0;
+    } else if (loop.stop_cycles > stop_timeout_cycles) {
+      const std::uint16_t code =
+          receiving && write_ok ? error_code::kStopTimeout : error_code::kStopUnconfirmed;
+      for (std::size_t i = 0; i < kActuatorCount; ++i) {
+        if (comms_.quick_stop_pending(i)) record_issue(i, ActuatorIssue::StopUnconfirmed);
+      }
+      enter_faulted(loop, code, cycle, 0, true);
+      loop.stop_cycles = 0;
+    }
+    return;
+  }
+  loop.stop_cycles = 0;
   if (!receiving) return;
 
-  // Confirmed Running stays until a stop or a fault: one actuator dropping out is masked instead
-  if (requested == HandLifecycle::Running && observed != HandLifecycle::Running) {
-    if (comms_.drives_enabled()) lifecycle_.store(HandLifecycle::Running, std::memory_order_release);
-  } else if (requested == HandLifecycle::Stopped && observed != HandLifecycle::Stopped) {
-    if (comms_.quick_stop_attained()) {
-      lifecycle_.store(HandLifecycle::Stopped, std::memory_order_release);
-    }
+  // Confirmed Running stays until a stop or a fault, one actuator dropping out is masked
+  if (requested == HandLifecycle::Running && observed != HandLifecycle::Running &&
+      comms_.drives_enabled()) {
+    lifecycle_.store(HandLifecycle::Running, std::memory_order_release);
   }
 }
 
@@ -295,8 +543,7 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
   if (homing_active) {
     const HomingPhase phase = comms_.homing_phase();
     if (!loop.homing_was_active || phase != loop.previous_homing_phase) {
-      (void)event_ring_.push({RealtimeEventKind::HomingPhaseEntered, cycle, -1,
-                              static_cast<std::int32_t>(phase)});
+      push_event({RealtimeEventKind::HomingPhaseEntered, cycle, -1, static_cast<std::int32_t>(phase)});
       loop.previous_homing_phase = phase;
     }
   }
@@ -307,121 +554,77 @@ void HandCore::watch_homing(LoopState& loop, std::uint64_t cycle)
   }
   const bool homing_ok = comms_.last_homing_outcome() == HomingOutcome::Succeeded;
 
-  // On failure the Idle latched at the request stays, so the hand ends torque-free
-  if (homing_ok) set_command_to_home_hold();
+  // A stop or a fault cancels the sequence, which leaves no origin and is no homing failure
+  const bool interrupted =
+      !homing_ok && (stop_pending_.load(std::memory_order_relaxed) ||
+                     lifecycle_.load(std::memory_order_relaxed) == HandLifecycle::Faulted ||
+                     requested_lifecycle_.load(std::memory_order_relaxed) != HandLifecycle::Running);
+
+  if (homing_ok) {
+    set_command_to_home_hold();
+  } else if (!interrupted) {
+    // A failed homing returns to Connected through a quick stop
+    stop_pending_.store(true, std::memory_order_relaxed);
+    HandLifecycle running = HandLifecycle::Running;
+    (void)requested_lifecycle_.compare_exchange_strong(running, HandLifecycle::Connected);
+  }
 
   result_homing_.store(homing_ok, std::memory_order_relaxed);
-  homing_state_.store(homing_ok ? HomingState::Succeeded : HomingState::Failed,
+  homing_state_.store(homing_ok      ? HomingState::Succeeded
+                      : interrupted ? HomingState::NotRun
+                                    : HomingState::Failed,
                       std::memory_order_relaxed);
-  // Released last, so once is_homing() reads false home() sees this result and state, and a
-  // command sent after home() returns is not overwritten by the hold
+  // Released last: once is_homing() reads false, home() sees this result and state
+  // A command sent after home() returns is not overwritten by the hold
   active_homing_.store(false, std::memory_order_release);
+
+  if (interrupted) {
+    push_event({RealtimeEventKind::HomingInterrupted, cycle, -1, 0});
+    return;
+  }
 
   std::int32_t failed_mask = 0;
   if (!homing_ok) {
     const auto& failed = comms_.last_homing_failed_actuators();
-    for (std::size_t i = 0; i < kActuatorCount; ++i)
-      if (failed[i]) failed_mask |= (1 << i);
-  }
-  (void)event_ring_.push({homing_ok ? RealtimeEventKind::HomingCompleted
-                                    : RealtimeEventKind::HomingFailed,
-                          cycle, -1, static_cast<std::int32_t>(comms_.last_homing_outcome()),
-                          failed_mask});
-
-  // Per actuator status words for the debug log
-  if (!homing_ok) {
-    const auto& failed = comms_.last_homing_failed_actuators();
-    const auto& status = comms_.last_homing_status_snapshot();
+    const ActuatorIssue issue = homing_issue(comms_.last_homing_outcome());
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       if (!failed[i]) continue;
-      (void)event_ring_.push({RealtimeEventKind::HomingFailed, cycle,
-                              static_cast<std::int32_t>(i), static_cast<std::int32_t>(status[i])});
+      failed_mask |= (1 << i);
+      record_issue(i, issue);
     }
   }
+  push_event({homing_ok ? RealtimeEventKind::HomingCompleted : RealtimeEventKind::HomingFailed, cycle, -1,
+              static_cast<std::int32_t>(comms_.last_homing_outcome()), failed_mask});
 }
 
-// Once, before the loop starts
-void HandCore::apply_realtime_scheduling(std::uintptr_t stack_floor, std::uintptr_t stack_top)
+void HandCore::enter_faulted(LoopState& loop, std::uint16_t code, std::uint64_t cycle,
+                             std::int32_t detail, bool quick_stop, std::int32_t mask)
 {
-  // mlock also faults the pages in, and the loop takes no first-touch fault on them
-  int lock_error = 0;
-  if (mlock(reinterpret_cast<const void*>(stack_floor), stack_top - stack_floor) != 0) lock_error = errno;
-  if (mlock(this, sizeof(*this)) != 0 && lock_error == 0) lock_error = errno;
-  const int code_error = lock_segments_holding(&kThreadPriority);
-  if (lock_error == 0) lock_error = code_error;
+  fault_cause_ = {code, cycle, detail};
+  loop.fault_counted = loop.counting ? loop.error_count : 0;
 
-  sched_param param{};
-  param.sched_priority = kThreadPriority;
-  const bool fifo_applied = pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) == 0;
+  // Releases a waiting blocking call, the fault settles a pending stop
+  lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
+  stop_pending_.store(false, std::memory_order_relaxed);
+  loop.fault_quick_stop_cycles = quick_stop ? kFaultQuickStopCycles : 0;
 
-  if (rt_cpu_affinity_ >= 0) {
-    cpu_set_t cpu_set;
-    CPU_ZERO(&cpu_set);
-    CPU_SET(rt_cpu_affinity_, &cpu_set);
-    (void)pthread_setaffinity_np(pthread_self(), sizeof(cpu_set), &cpu_set);
-  }
+  RealtimeEventKind kind = RealtimeEventKind::FaultEntered;
+  if (code == error_code::kReceiveLost) kind = RealtimeEventKind::ReceiveSilence;
+  if (code == error_code::kTransmitFailed) kind = RealtimeEventKind::TransmitFailure;
+  if (code == error_code::kErrorLimitReached) kind = RealtimeEventKind::ErrorLimitReached;
 
-  // The scheduler and memory rows of Connection Info report these, since they describe the setup, not a failure
-  realtime_report_.fifo_priority = fifo_applied ? kThreadPriority : 0;
-  realtime_report_.running_cpu   = sched_getcpu();
-  realtime_report_.memory_locked = lock_error == 0;
+  // The loop's recovery timeout names actuators in mask, a failed clear_fault() does not
+  if (code == error_code::kErrorClearFailed && mask != 0) kind = RealtimeEventKind::ErrorNotCleared;
+  push_event({kind, cycle, -1, kind == RealtimeEventKind::FaultEntered ? code : detail, mask});
 }
 
-// Reopens comms only, without rebuilding the core, and returns to Running on success
-// An open socket is not a recovery, so it waits for a decoded frame before believing the link
-bool HandCore::try_reconnect_once()
+void HandCore::push_event(RealtimeEvent event) noexcept
 {
-  comms_.deactivate();
-  if (!comms_.activate().ok()) {
-    return false;
-  }
-  {
-    // Same 300 ms bound as wait_first_frame
-    constexpr int kFirstFrameCycles = 150;
-    HandState scratch_state{};
-    ActuatorHealth scratch_health{};
-    bool observed = false;
-    for (int cycle = 0; cycle < kFirstFrameCycles && !observed; ++cycle) {
-      (void)comms_.read(scratch_state, scratch_health);
-      observed = comms_.any_frame_received();
-      timespec poll{0, 2000000L};
-      nanosleep(&poll, nullptr);
-    }
-    if (!observed) {
-      comms_.deactivate();
-      return false;
-    }
-  }
-
-  // "auto" may have resolved to a different channel
-  interface_name_ = comms_.interface_name();
-
-  // Clears active_homing_ too, so an interrupted homing is not read as complete
-  reset_fault_state();
-
-  check_communication_.store(false, std::memory_order_relaxed);
-
-  // The drive may have rebooted
-  homing_state_.store(HomingState::NotRun, std::memory_order_relaxed);
-
-  // So the command from before the drop cannot move the hand on recovery
-  reset_command_to_idle();
-
-  if (auto_reconnect_home_) {
-    request_homing_.store(true, std::memory_order_relaxed);
-  }
-  requested_lifecycle_.store(HandLifecycle::Running, std::memory_order_release);
-
-  // The link is back, so the fault is over. The enable evidence is what makes it Running again
-  lifecycle_.store(HandLifecycle::Connected, std::memory_order_release);
-  log_info(hand_side_, std::string("auto-reconnect succeeded on ") + interface_name_ +
-           ", control resumed" + (auto_reconnect_home_ ? " (homing)" : ""));
-  return true;
+  event.time = cycle_time_;
+  (void)event_ring_.push(event);
 }
 
-// Before homing the encoders mean no pose yet, so FK returns NaN
-// A joint that did not solve keeps its last valid angle, because a NaN would seed a controller
-void HandCore::fill_joint_state(HandState& hand_state)
+void HandCore::fill_joint_state(HandSnapshot& hand_state)
 {
   std::array<int, kActuatorCount> encoder{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
@@ -429,7 +632,7 @@ void HandCore::fill_joint_state(HandState& hand_state)
   }
   std::array<double, kinematics::JOINT_NUM> joint_rad{};
 
-  // Fingertip positions are not carried in HandState
+  // Fingertip positions are not carried in HandSnapshot
   std::array<double, kinematics::TASK_NUM>  task{};
   solver_.fk_actuator_to_joint(encoder, joint_rad, task);
   for (std::size_t i = 0; i < kJointCount; ++i) {
@@ -439,8 +642,7 @@ void HandCore::fill_joint_state(HandState& hand_state)
     hand_state.joints.position_rad[i] = last_valid_joint_rad_[i];
   }
 
-  // Velocity on every joint through the Jacobians, effort on the active ones, the passive j4 having
-  // no actuator to take it from
+  // Velocity on every joint, effort on the active joints only, NaN on each passive joint
   hand_state.joints.velocity_rad_s = kinematics::fk_actuator_to_joint_velocity(solver_, actuator_, hand_state);
   const std::array<double, kActiveJointCount> effort =
       kinematics::fk_actuator_to_joint_effort(solver_, actuator_, hand_state);
@@ -450,60 +652,54 @@ void HandCore::fill_joint_state(HandState& hand_state)
   }
 }
 
-void HandCore::apply_tactile_bias(HandState& hand_state, std::uint64_t cycle)
+void HandCore::apply_tactile_bias(HandSnapshot& hand_state, std::uint64_t cycle)
 {
   const TactileBiasRequest request = request_tactile_bias_.exchange(TactileBiasRequest::None);
   if (request == TactileBiasRequest::Set) {
     tactile_bias_ = hand_state.tactile;
   } else if (request == TactileBiasRequest::Reset) {
-    tactile_bias_ = TactileState{};
+    tactile_bias_ = TactileSnapshot{};
   }
   if (request != TactileBiasRequest::None) {
     tactile_bias_buffer_.write(tactile_bias_);
     const RealtimeEventKind kind = request == TactileBiasRequest::Set ? RealtimeEventKind::TactileBiasSet
                                                                       : RealtimeEventKind::TactileBiasReset;
-    (void)event_ring_.push({kind, cycle, -1, 0});
+    push_event({kind, cycle, -1, 0});
   }
 
-  for (std::size_t finger = 0; finger < kFingerCount; ++finger) {
-    for (std::size_t taxel = 0; taxel < kTactileTaxelsPerFinger; ++taxel) {
-      hand_state.tactile.fingers[finger][taxel] -= tactile_bias_.fingers[finger][taxel];
-    }
-  }
-  for (std::size_t taxel = 0; taxel < kPalmTactileCount; ++taxel) {
-    hand_state.tactile.palm[taxel] -= tactile_bias_.palm[taxel];
+  for (std::size_t taxel = 0; taxel < kTaxelCapacity; ++taxel) {
+    hand_state.tactile.values[taxel] -= tactile_bias_.values[taxel];
   }
 }
 
 canfd::CommandFrames HandCore::command_to_frames(const HandCommand& command,
                                                  const ControllerConfig& controller_config,
-                                                 const HandState& hand_state,
-                                                 const ActuatorHealth& actuator_health)
+                                                 const HandSnapshot& hand_state,
+                                                 const ActuatorStatus& actuator_status)
 {
   canfd::CommandFrames frames{};
 
-  // The drive caps current at max_effort in CSP but not in CST, so CST clamps below
+  // The drive applies max_effort in CSP only, the CST targets are clamped below
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     frames.max_effort[i] = static_cast<std::int16_t>(command.max_effort_pct[i]);
   }
 
   // Actuator and idle commands pass through, joint commands need IK and controller state
-  if (const auto* c = std::get_if<ActuatorPositionCommand>(&command.controller)) {
+  if (const auto* c = std::get_if<ActuatorPositionTarget>(&command.controller)) {
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       frames.mode_of_operation[i] = canfd::mode_of_operation::kCSP;
       frames.target_position[i]   = static_cast<std::int32_t>(c->target[i]);
     }
-  } else if (const auto* c = std::get_if<ActuatorEffortCommand>(&command.controller)) {
+  } else if (const auto* c = std::get_if<ActuatorEffortTarget>(&command.controller)) {
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
       frames.mode_of_operation[i] = canfd::mode_of_operation::kCST;
       frames.target_effort[i]     = static_cast<std::int16_t>(
           std::clamp(c->target[i], -command.max_effort_pct[i], command.max_effort_pct[i]));
     }
-  } else if (const auto* c = std::get_if<JointPositionCommand>(&command.controller)) {
-    joint_position_controller_.compute(*c, controller_config.joint_position_controller, hand_state,
-                                       frames);
-  } else if (const auto* c = std::get_if<JointImpedanceCommand>(&command.controller)) {
-    joint_impedance_controller_.compute(*c, controller_config.joint_impedance_controller, hand_state,
+  } else if (const auto* c = std::get_if<JointPositionTarget>(&command.controller)) {
+    joint_position_controller_.compute(*c, controller_config.joint_position, hand_state, frames);
+  } else if (const auto* c = std::get_if<JointImpedanceTarget>(&command.controller)) {
+    joint_impedance_controller_.compute(*c, controller_config.joint_impedance, hand_state,
                                         command.max_effort_pct, frames);
   } else {
     // Idle, torque-free
@@ -514,12 +710,12 @@ canfd::CommandFrames HandCore::command_to_frames(const HandCommand& command,
   }
 
   // An inactive controller must restart clean on re-entry
-  if (!std::holds_alternative<JointPositionCommand>(command.controller))  joint_position_controller_.reset();
-  if (!std::holds_alternative<JointImpedanceCommand>(command.controller)) joint_impedance_controller_.reset();
+  if (!std::holds_alternative<JointPositionTarget>(command.controller))  joint_position_controller_.reset();
+  if (!std::holds_alternative<JointImpedanceTarget>(command.controller)) joint_impedance_controller_.reset();
 
-  // Masked actuators hold the measured position, because falling back to 0 would swing the hand
+  // A masked actuator holds its measured position in CSP and zero effort in CST
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
-    const bool masked = actuator_health.fault[i] != ActuatorFault::None || !actuator_health.enabled[i];
+    const bool masked = actuator_status.error_code[i] != ActuatorErrorCode::None || !actuator_status.enabled[i];
     if (!masked) continue;
     if (frames.mode_of_operation[i] == canfd::mode_of_operation::kCSP) {
       frames.target_position[i] = hand_state.actuators.position_count[i];
@@ -530,62 +726,60 @@ canfd::CommandFrames HandCore::command_to_frames(const HandCommand& command,
   return frames;
 }
 
-// Keeps the thread from terminating the process, and leaves a trace
-// Faulted is final for this core: only reconnect() recovers, while state() still reads
+// Never throws: logs the failure, enters Faulted and sends quick stop without the loop
+// Only clear_fault() recovers, state() still reads
 void HandCore::handle_control_loop_failure(const char* reason, std::uint64_t cycle)
 {
-  last_stop_cause_ = {RealtimeEventKind::ControlLoopFailure, cycle, 0};
+  fault_cause_ = {error_code::kControlLoopTerminated, cycle, 0};
 
-  // Releases a blocking home() or stop() that is still waiting
+  // Releases a waiting blocking call
   lifecycle_.store(HandLifecycle::Faulted, std::memory_order_release);
 
-  // Says "without confirmation" because this path has no loop left to read the status words with
+  // No loop is left to confirm the quick stop
   log_critical(hand_side_, error_code::kControlLoopTerminated,
-               std::string("control loop terminated, quick stop sent without confirmation (") + reason + ")");
+               std::string("control loop terminated, stop sent without confirmation (") + reason + ")");
 
-  // Unlike a link fault the link is still up, and without the loop the drives hold the last
-  // command, so quick stop is what leaves them torque-free
+  // Without the loop the drives hold the last command until a quick stop
   try {
     canfd::CommandFrames frames{};
-    for (int cycle = 0; cycle < 30; ++cycle) {
-      (void)comms_.write(frames, true);
+    for (int cycle = 0; cycle < kFaultQuickStopCycles; ++cycle) {
+      (void)comms_.write(frames, TransmitMode::QuickStop);
       timespec pause{0, 2000000L};
       nanosleep(&pause, nullptr);
     }
   } catch (...) {
-    // Letting anything out here would terminate the process
+    // No exception leaves this function
   }
 }
 
-void HandCore::fill_commanded(CommandedState& echo, const HandCommand& command,
+void HandCore::fill_commanded(CommandedSnapshot& echo, const HandCommand& command,
                               const canfd::CommandFrames& frames, CommandSource source)
 {
   const double unset = std::numeric_limits<double>::quiet_NaN();
-  echo.selected_source = source;
-  echo.controller_input_mode = to_command_mode(command.controller);
-  echo.controller_input.fill(unset);
-  echo.controller_output_type = OutputType::None;
-  echo.controller_output.fill(unset);
-  // The hand did not apply the command this cycle, so only its kind is kept
+  echo.source = source;
+  echo.command_mode = to_command_mode(command.controller);
+  echo.target.fill(unset);
+  echo.setpoint_mode = SetpointMode::None;
+  echo.setpoint.fill(unset);
   if (source != CommandSource::Command) return;
 
   std::visit(
       [&echo](const auto& input) {
         if constexpr (!std::is_same_v<std::decay_t<decltype(input)>, Idle>) {
-          echo.controller_input = input.target;
+          echo.target = input.target;
         }
       },
       command.controller);
 
   if (frames.mode_of_operation[0] == canfd::mode_of_operation::kCSP) {
-    echo.controller_output_type = OutputType::ActuatorPosition;
+    echo.setpoint_mode = SetpointMode::ActuatorPosition;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      echo.controller_output[i] = static_cast<double>(frames.target_position[i]);
+      echo.setpoint[i] = static_cast<double>(frames.target_position[i]);
     }
   } else {
-    echo.controller_output_type = OutputType::ActuatorEffort;
+    echo.setpoint_mode = SetpointMode::ActuatorEffort;
     for (std::size_t i = 0; i < kActuatorCount; ++i) {
-      echo.controller_output[i] = static_cast<double>(frames.target_effort[i]);
+      echo.setpoint[i] = static_cast<double>(frames.target_effort[i]);
     }
   }
 }
@@ -595,53 +789,23 @@ void HandCore::fill_commanded(CommandedState& echo, const HandCommand& command,
 namespace
 {
 
-std::uintptr_t locked_stack_floor(std::uintptr_t top)
-{
-  void* stack = nullptr;
-  std::size_t size = 0;
-  pthread_attr_t attributes;
-  if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
-    (void)pthread_attr_getstack(&attributes, &stack, &size);
-    pthread_attr_destroy(&attributes);
-  }
-  const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
-  return std::max(reinterpret_cast<std::uintptr_t>(stack) + page, top - kLockedStackBytes);
-}
-
-int lock_segments_holding(const void* address)
-{
-  struct Search {
-    std::uintptr_t address;
-    int error;
-  } search{reinterpret_cast<std::uintptr_t>(address), 0};
-  dl_iterate_phdr(
-      [](dl_phdr_info* info, std::size_t, void* data) -> int {
-        auto& found = *static_cast<Search*>(data);
-        bool holds = false;
-        for (int i = 0; i < info->dlpi_phnum; ++i) {
-          const ElfW(Phdr)& segment = info->dlpi_phdr[i];
-          const std::uintptr_t start = info->dlpi_addr + segment.p_vaddr;
-          if (segment.p_type == PT_LOAD && found.address >= start &&
-              found.address < start + segment.p_memsz) {
-            holds = true;
-          }
-        }
-        if (!holds) return 0;
-        for (int i = 0; i < info->dlpi_phnum; ++i) {
-          const ElfW(Phdr)& segment = info->dlpi_phdr[i];
-          if (segment.p_type != PT_LOAD) continue;
-          const auto* start = reinterpret_cast<const void*>(info->dlpi_addr + segment.p_vaddr);
-          if (mlock(start, segment.p_memsz) != 0 && found.error == 0) found.error = errno;
-        }
-        return 1;
-      },
-      &search);
-  return search.error;
-}
-
 std::size_t joint_of_active(std::size_t active)
 {
   return active < 4 ? active : 5 + 4 * ((active - 4) / 3) + (active - 4) % 3;
+}
+
+ActuatorIssue homing_issue(HomingOutcome outcome)
+{
+  switch (outcome) {
+    case HomingOutcome::EnableTimeout:   return ActuatorIssue::HomingEnableTimeout;
+    case HomingOutcome::DisableTimeout:  return ActuatorIssue::HomingDisableTimeout;
+    case HomingOutcome::ReEnableTimeout: return ActuatorIssue::HomingReEnableTimeout;
+    case HomingOutcome::SetHomeError:    return ActuatorIssue::HomingSetHomeError;
+    case HomingOutcome::SetHomeTimeout:  return ActuatorIssue::HomingSetHomeTimeout;
+    case HomingOutcome::InProgress:
+    case HomingOutcome::Succeeded:       break;
+  }
+  return ActuatorIssue::None;
 }
 
 }  // namespace

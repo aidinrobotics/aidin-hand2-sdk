@@ -4,182 +4,232 @@
 
 | Symbol | Kind | Description |
 |---|---|---|
-| [`HandLifecycle`](#enum-handlifecycle) | enum | The 5 states of a [`Hand`](hand.md#hand) |
-| [`HomingState`](#enum-homingstate) | enum | Origin state |
-| [`ActuatorFault`](#enum-actuatorfault) | enum | Actuator error code |
-| [`CommandSource`](#enum-commandsource) | enum | What controlled the robot hand this cycle |
-| [`OutputType`](#enum-outputtype) | enum | The kind of the `controller_output` value |
-| [`HandState`](#handstate) | struct | What [`get_state()`](hand.md#handget_state) returns |
-| [`ActuatorState`](#actuatorstate) | struct | Position, velocity and current of the 16 actuators |
-| [`JointState`](#jointstate) | struct | Angle, velocity and estimated torque of the 21 joints |
-| [`TactileState`](#tactilestate) | struct | Tactile sensor values |
-| [`CommandedState`](#commandedstate) | struct | Command input and output of this cycle |
-| [`ActuatorHealth`](#actuatorhealth) | struct | Per-actuator enable and fault |
+| [`HandLifecycle`](#handlifecycle-enum) | enum | The 4 lifecycle values of the [`Hand`](hand.md#hand-class) class |
+| [`HomingState`](#homingstate-enum) | enum | The homing progress |
+| [`SetpointMode`](#setpointmode-enum) | enum | The kind of value sent to the actuators |
+| [`CommandSource`](#commandsource-enum) | enum | What controls the robot hand in this cycle |
+| [`HandState`](#handstate-struct) | struct | The values that you read with the [`get_state()`](hand.md#handget_state) function |
+| [`ActuatorState`](#actuatorstate-struct) | struct | The position, velocity and current of each actuator |
+| [`JointState`](#jointstate-struct) | struct | The angle, velocity and estimated torque of each joint |
+| [`TactileState`](#tactilestate-class) | class | The raw values of the tactile sensors |
+| [`Taxels`](#taxels-class) | class | A view for reading the values of one tactile area |
+| [`CommandedState`](#commandedstate-struct) | struct | The command of this cycle and the values sent to the actuators |
 
-## enum `HandLifecycle`
+The enum values in this document do not change, and a new value uses the next number.
+
+---
+
+## `HandLifecycle` enum
 
 ```cpp
 enum class HandLifecycle {
-  Disconnected,   // CAN socket not open
-  Connected,      // receiving frames, but no torque and no TX
-  Running,        // under control
-  Stopped,        // halted by stop()
-  Faulted,        // halted by a communication error or a control and communication loop exception
+  Disconnected = 0,   // Data communication with the robot hand has not started
+  Connected    = 1,   // The SDK only receives data and does not transmit (no torque)
+  Running      = 2,   // The SDK confirmed that the actuators are enabled and transmits control commands
+  Faulted      = 3,   // The SDK stopped communication and control because of an error
 };
 
 constexpr const char* to_string(HandLifecycle lifecycle) noexcept;
 ```
 
-[`Diagnostics::lifecycle`](types_diagnostics.md#diagnostics) is the observed value, not the value that you requested.
-Transitions and calling rules are in the [C++ usage guide](../06_cpp_usage_guide.md#22-state-transition-calls).
+You read the current value with the [`Hand::get_lifecycle()`](hand.md#handget_lifecycle) function and the
+[`Diagnostics::lifecycle`](types_diagnostics.md#diagnostics-struct) field. The transitions and the call rules are in
+[6.2.2 State transition calls](../06_cpp_usage_guide.md#22-state-transition-calls).
 
-## enum `HomingState`
+---
+
+## `HomingState` enum
 
 ```cpp
 enum class HomingState {
-  NotRun     = 0,  // not done yet: right after create, and after reconnect
-  Succeeded  = 1,  // origin established. Only here do motion commands pass
-  InProgress = 2,  // running
-  Failed     = 3,  // failed
+  NotRun     = 0,  // Homing has not run. Right after connect(), and after clear_fault() from Faulted
+  Succeeded  = 1,  // Homing is done. In Running, set_command() accepts a command
+  InProgress = 2,  // Homing is in progress
+  Failed     = 3,  // Homing failed
 };
 
 constexpr const char* to_string(HomingState state) noexcept;
 ```
 
-Read through `Diagnostics::homing_state`.
+You read it with the [`Diagnostics::homing_state`](types_diagnostics.md#diagnostics-struct) field.
 
-## enum `ActuatorFault`
+---
+
+## `SetpointMode` enum
 
 ```cpp
-enum class ActuatorFault : std::uint16_t {
-  None                     = 0x0000,
-  OverCurrentError         = 0x2310,
-  OverVoltageError         = 0x3210,
-  UnderVoltageError        = 0x3220,
-  OverTemperatureError     = 0x4210,
-  CurrentDetectionError    = 0x5210,
-  SpeedError               = 0x7310,
-  CommunicationError       = 0x7500,
-  FollowingError           = 0x8611,
-  HallSensorError          = 0xFF01,
-  OverLoadError            = 0xFF02,
-  PositiveLimitSwitchError = 0xFF03,
-  NegativeLimitSwitchError = 0xFF04,
-  EmergencySwitchError     = 0xFF05,
-  Sto1Error                = 0xFF06,
-  Sto2Error                = 0xFF07,
-  SerialEncoderChannelAError             = 0xFF24,
-  SerialEncoderChannelADisconnectedError = 0xFF25,
-  SerialEncoderChannelBError             = 0xFF26,
-  SerialEncoderChannelBDisconnectedError = 0xFF27,
+enum class SetpointMode {
+  None             = 0,  // No value sent. A cycle in which source is not Command
+  ActuatorPosition = 1,  // Actuator position
+  ActuatorEffort   = 2,  // Actuator effort
 };
 
-constexpr const char* to_string(ActuatorFault fault) noexcept;
+constexpr const char* to_string(SetpointMode mode) noexcept;
 ```
 
-The actuator's `0x603F` error code. The SDK does not stop by itself when a fault appears, and indices
-listed in `disabled_actuators` are never reported. The log line and what to do when a fault is
-reported are in [E504 in Error messages](../13_error_messages.md#6-e5xx-hardwarefault).
+You read it with the [`CommandedState::setpoint_mode`](#commandedstate-struct) field.
 
-## enum `CommandSource`
+---
+
+## `CommandSource` enum
 
 ```cpp
 enum class CommandSource {
-  None     = 0,  // nothing controls the hand. The lifecycle is Connected or Faulted
-  Command  = 1,  // the received command
-  Internal = 2,  // the SDK itself: quick stop, homing, or the idle held before homing
+  None     = 0,  // No value sent (the Connected state, and the Faulted state in which no stop is sent)
+  Command  = 1,  // The command passed to set_command()
+  Internal = 2,  // The SDK itself: stop, homing, holding the position after run()
 };
 
 constexpr const char* to_string(CommandSource source) noexcept;
 ```
 
-Read through the [`CommandedState::selected_source`](#commandedstate) field.
+You read it with the [`CommandedState::source`](#commandedstate-struct) field.
 
-## enum `OutputType`
+---
+
+## `HandState` struct
+
+### `HandState::HandState()`
 
 ```cpp
-enum class OutputType {
-  None             = 0,  // no value. The cycle did not apply the command
-  ActuatorPosition = 1,  // actuator position
-  ActuatorEffort   = 2,  // actuator effort
-};
-
-constexpr const char* to_string(OutputType type) noexcept;
+HandState() = default;
+explicit HandState(const HandDescription& description);
 ```
 
-Read through the [`CommandedState::controller_output_type`](#commandedstate) field. Each value stays
-fixed, and a new kind takes the next number.
+The constructor with the `description` argument sets the length of the arrays to the count field values of the `description` argument.
 
-## `HandState`
+### Member variables
 
 | Field | Type | Description |
 |---|---|---|
-| `timestamp` | `std::int64_t` | The time of that cycle |
-| `actuators` | [`ActuatorState`](#actuatorstate) | Position, velocity and current of the 16 actuators |
-| `joints` | [`JointState`](#jointstate) | Angle, velocity and estimated torque of the 21 joints |
-| `tactile` | [`TactileState`](#tactilestate) | Tactile sensor values |
-| `commanded` | [`CommandedState`](#commandedstate) | Command input and output of this cycle |
+| `timestamp` | `std::int64_t` | The time of the cycle that the `get_state()` function read [ns, `CLOCK_REALTIME`] |
+| `actuators` | [`ActuatorState`](#actuatorstate-struct) | The position, velocity and current of each actuator |
+| `joints` | [`JointState`](#jointstate-struct) | The angle, velocity and estimated torque of each joint |
+| `tactile` | [`TactileState`](#tactilestate-class) | The raw values of the tactile sensors |
+| `commanded` | [`CommandedState`](#commandedstate-struct) | The command of this cycle and the values sent to the actuators |
 
-`timestamp` is in `CLOCK_REALTIME` epoch ns, and `0` means there is no value yet. It is for lining
-up with rosbag or a ROS `header.stamp`. Use `Diagnostics::last_period_ms` to measure the period.
+The `timestamp` field is an epoch time based on `CLOCK_REALTIME`, and it is `0` when no cycle has been read yet.
 
-## `ActuatorState`
+---
 
-| Field | Type | Unit |
-|---|---|---|
-| `position_count` | `std::array<std::int32_t, kActuatorCount>` | encoder count |
-| `velocity_rpm` | `std::array<std::int32_t, kActuatorCount>` | rpm |
-| `current_mA` | `std::array<std::int16_t, kActuatorCount>` | mA |
-
-## `JointState`
+## `ActuatorState` struct
 
 | Field | Type | Unit | Description |
 |---|---|---|---|
-| `position_rad` | `std::array<double, kJointCount>` | rad | Angles of the 21 joints |
-| `velocity_rad_s` | `std::array<double, kJointCount>` | rad/s | Velocities of the 21 joints, the passive joint4 included |
-| `effort_Nm` | `std::array<double, kJointCount>` | N·m | Estimated torque of the active joints. NaN on joint4 |
+| `position_count` | `std::vector<std::int32_t>` | encoder count | The actuator position |
+| `velocity_rpm` | `std::vector<std::int32_t>` | rpm | The actuator velocity |
+| `current_mA` | `std::vector<std::int16_t>` | mA | The actuator current |
 
-`effort_Nm` is the joint torque estimated from the actuator current (`current_mA`) with the motor
-torque constant. It leaves out transmission losses and friction, so it can differ from the actual
-joint torque. The passive joint4 has no effort and reads NaN.
-
-## `TactileState`
-
-| Field | Type | Description |
-|---|---|---|
-| `fingers` | `std::array<std::array<std::int32_t, kTactileTaxelsPerFinger>, kFingerCount>` | Outer index is [`Finger`](types_description.md#enum-finger) |
-| `palm` | `std::array<std::int32_t, kPalmTactileCount>` | palm1 upper 20 + lower 20 + palm2 18 |
-
-The values are the raw values of the sensors. After a bias is set with
-[`Hand::set_tactile_bias()`](hand.md#handset_tactile_bias), the values are the difference from
-the bias and can be negative.
-[`Hand::get_tactile_bias()`](hand.md#handget_tactile_bias) returns the bias in this type too.
-
-## `CommandedState`
-
-| Field | Type | Description |
-|---|---|---|
-| `controller_input_mode` | [`CommandMode`](types_command.md#enum-commandmode) | The kind of the last command received |
-| `controller_input` | `std::array<double, kActuatorCount>` | The `target` of the last command received |
-| `controller_output_type` | [`OutputType`](#enum-outputtype) | The kind of the `controller_output` value |
-| `controller_output` | `std::array<double, kActuatorCount>` | The final value sent to the robot hand, converted from the command (an actuator position or effort) |
-| `selected_source` | [`CommandSource`](#enum-commandsource) | What controlled the robot hand this cycle |
-
-The unit and order of the `controller_input` field follow the `controller_input_mode` field: rad
-for the 16 active joints for a joint command, and encoder count or 0.1% of rated current for the 16
-actuators for an actuator command. For `Idle`, the field is all NaN. The `controller_output` field
-is in actuator order, and its unit follows the `controller_output_type` field: encoder count for
-`ActuatorPosition` and 0.1% of rated current for `ActuatorEffort`.
-
-When `selected_source` is not `Command`, the cycle did not apply the command. The
-`controller_input_mode` field then keeps the kind of the command, the `controller_output_type`
-field is `None`, and the `controller_input` and `controller_output` fields are all NaN.
-
-## `ActuatorHealth`
-
-| Field | Type | Description |
-|---|---|---|
-| `enabled` | `std::array<bool, kActuatorCount>` | Whether the actuator is enabled |
-| `fault` | `std::array<ActuatorFault, kActuatorCount>` | Actuator error code |
+The length of each array is the `actuator_count` field value (16) of the [`HandDescription`](types_description.md#handdescription-struct) struct, and the order follows the `actuator_names` field.
 
 ---
+
+## `JointState` struct
+
+| Field | Type | Unit | Description |
+|---|---|---|---|
+| `position_rad` | `std::vector<double>` | rad | The joint angle |
+| `velocity_rad_s` | `std::vector<double>` | rad/s | The joint velocity<br>Includes `joint4`, the passive joint |
+| `effort_Nm` | `std::vector<double>` | N·m | The estimated torque of an active joint<br>`joint4`: NaN |
+
+The length of each array is the `joint_count` field value (21) of the [`HandDescription`](types_description.md#handdescription-struct) struct, and the order follows the `joint_names` field.
+
+The `effort_Nm` field is a value that the SDK calculates from the actuator current. It does not reflect the loss and the friction of the
+actuators, so it can differ from the actual joint torque.
+
+---
+
+## `TactileState` class
+
+```cpp
+class TactileState {
+ public:
+  TactileState() = default;
+  explicit TactileState(const HandDescription& description);
+
+  Taxels operator[](TactileArea area) const&;
+  Taxels operator[](Finger finger) const&;
+
+  [[nodiscard]] std::size_t size() const noexcept;
+  [[nodiscard]] const std::int32_t* begin() const& noexcept;
+  [[nodiscard]] const std::int32_t* end() const& noexcept;
+};
+```
+
+The values of a `TactileState` object are, for each taxel, the raw value that the SDK received from the sensor, with no unit and no normalization.
+When you set a bias with the [`Hand::set_tactile_bias()`](hand.md#handset_tactile_bias) function, each value is the raw value minus the bias of
+that taxel, and it can be negative. The [`Hand::get_tactile_bias()`](hand.md#handget_tactile_bias) function also returns the bias as a
+`TactileState` object.
+
+A `TactileState` object stores the taxel values in the order of the `tactile_areas` field of the
+[`HandDescription`](types_description.md#handdescription-struct) struct, and the number of values is the `taxel_count` field value (143). You read the values by specifying one tactile area at a time.
+
+| What you read | Code | Result |
+|---|---|---|
+| One area | `state.tactile[ah2::TactileArea::Index]` | The [`Taxels`](#taxels-class) object of the specified area |
+| One value | `state.tactile[ah2::TactileArea::Index][7]` | A `std::int32_t` value |
+| Every value | `for (std::int32_t value : state.tactile)` | Once per taxel, in the order of the `tactile_areas` field |
+| The number of values | `state.tactile.size()` | The value of the `taxel_count` field |
+
+When you specify an area that the model does not have, the object returns an empty `Taxels` object. The index inside an area is the same as the number in the figure of
+[1.3 Tactile sensors](../01_specification.md#3-tactile-sensors).
+
+The tactile areas in one `HandState` object can hold values from moments up to 10 ms apart.
+
+---
+
+## `Taxels` class
+
+```cpp
+class Taxels {
+ public:
+  std::int32_t operator[](std::size_t index) const;
+
+  [[nodiscard]] std::size_t size() const noexcept;
+  [[nodiscard]] const std::int32_t* begin() const noexcept;
+  [[nodiscard]] const std::int32_t* end() const noexcept;
+};
+```
+
+A read-only view for reading the values of one tactile area from a [`TactileState`](#tactilestate-class) object. The
+`TactileState::operator[]` function returns it.
+
+| Member | Result |
+|---|---|
+| `operator[]` | The value of taxel `index` in the area<br>The `index` argument is greater than or equal to the return value of the `size()` function: E110 exception |
+| `size()` | The number of taxels in the area<br>An area that the model does not have: `0` |
+| `begin()`, `end()` | Iterators that read the taxel values of the area once each, in order, in a range-based for loop |
+
+A `Taxels` object does not copy the values, and it points at the values of the `TactileState` object. In the following cases, you cannot use a
+`Taxels` object that you got earlier from the `TactileState` object.
+
+- The `TactileState` object is destroyed
+- You assign other values to the `TactileState` object, or you move the `TactileState` object
+- The [`Hand::get_state(HandState& out)`](hand.md#handget_state) function changed the array length
+
+---
+
+## `CommandedState` struct
+
+| Field | Type | Description |
+|---|---|---|
+| `command_mode` | [`CommandMode`](types_command.md#commandmode-enum) | The kind of command struct |
+| `target` | `std::vector<double>` | The value of the `target` field of the command<br>Joint command: length `active_joint_count`, in active joint order<br>Actuator command: length `actuator_count`, in actuator order<br>`Idle`: length 0 |
+| `setpoint_mode` | [`SetpointMode`](#setpointmode-enum) | The kind of value in the `setpoint` field |
+| `setpoint` | `std::vector<double>` | The target value that the SDK calculated from the command and sent to the actuators (the actuator position or effort)<br>Length: `actuator_count`<br>Order: actuator order |
+| `source` | [`CommandSource`](#commandsource-enum) | What controls the robot hand in this cycle |
+
+The length fields (`active_joint_count` and `actuator_count`) are in the [`HandDescription`](types_description.md#handdescription-struct)
+struct. The units of the `target` and `setpoint` fields are in the table below.
+
+When the `source` field value is `Command`, each field holds the following values according to the kind of command.
+
+| Command passed | `command_mode` | `target` | `setpoint_mode` | `setpoint` |
+|---|---|---|---|---|
+| [`JointPositionCommand`](types_command.md#jointpositioncommand-struct) | `JointPosition` | The active joint angles projected into the workspace [rad] | `ActuatorPosition` | The actuator position [encoder count] |
+| [`JointImpedanceCommand`](types_command.md#jointimpedancecommand-struct) | `JointImpedance` | The active joint angles projected into the workspace [rad] | `ActuatorEffort` | The actuator effort [0.1% of rated current] |
+| [`ActuatorPositionCommand`](types_command.md#actuatorpositioncommand-struct) | `ActuatorPosition` | The actuator position [encoder count] | `ActuatorPosition` | The actuator position [encoder count] |
+| [`ActuatorEffortCommand`](types_command.md#actuatoreffortcommand-struct) | `ActuatorEffort` | The actuator effort [0.1% of rated current] | `ActuatorEffort` | The actuator effort [0.1% of rated current] |
+| [`Idle`](types_command.md#idle-struct) | `Idle` | Empty | `ActuatorEffort` | All `0` |
+
+When the `source` field value is not `Command`, the `command_mode` field keeps the kind of the last command, the `setpoint_mode` field is `None`, and the `target` and `setpoint` fields are all NaN.

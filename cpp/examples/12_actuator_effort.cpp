@@ -3,24 +3,17 @@
 
 // AIDIN Hand Gen2 SDK, ActuatorEffortCommand, torque with no position in it at all
 //
-// The target is 16 currents in units of 0.1 % of rated, and the sign is the direction. Rated
-// is 400 mA on every motor, so 300 means 30 % and about 120 mA of pull.
+// The target is one current per actuator in 0.1 % of rated, and the sign is the direction.
+// This example sends 300 on every actuator once and holds it until Ctrl-C. The fingers flex
+// until something stops them.
 //
-// Nothing here is a position. There is no target to converge on and no error to close, so the
-// finger keeps moving in the commanded direction until something stops it — the mechanical
-// stop, an object, or your hand. Watch the velocity column: under a position command it
-// returns to 0 when the target is reached, and under this one it returns to 0 only when the
-// finger is blocked.
-//
-// The example then asks for more than the cap allows, to show which of the two wins.
-//
-// Run as: 12_actuator_effort [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Needs a real hand. home() drives every finger into its hard stop, and the index finger then
-// pulls in each direction until it reaches its own stops. Keep the cap low, as it is here.
+// Run as: 12_actuator_effort [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand. home() drives every finger into its hard stop, and every finger then
+// flexes. Keep the cap low, as it is here.
 
-#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
@@ -33,25 +26,36 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the loops to stop. The HandManager destructor is what confirms the quick
-// stop and closes the link, so the point is to leave the loop and reach that destructor.
+// A signal only asks the loop to stop, so the HandManager destructor still runs.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example12]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
 
-  // One of the index finger's three actuators, which are 4, 5 and 6. Everything this example
-  // prints is in actuator space, so no index mapping comes up.
+  // One of the index finger's actuators, which are 4, 5 and 6.
   constexpr std::size_t kActuator = 5;
+
+  constexpr std::chrono::milliseconds kRefresh{100};
 
   try {
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
@@ -59,75 +63,78 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
 
-    // 1) Set the cap first and keep it low. An effort command runs until something stops it,
-    //    so the cap is what decides how hard it arrives there.
+    // 1) Set a low cap first. It decides how hard the fingers press on what stops them.
     hand.set_max_effort(400.0);
 
     hand.run();
     hand.home();
 
-    // 2) Every actuator gets an entry, and the ones that should not move get 0. An effort of 0
-    //    is not a brake: the actuator is free, and gravity or a nudge will move it.
-    ActuatorEffortCommand command;
-    command.target.fill(0.0);
+    // 2) An entry for every actuator. The sign is the direction.
+    ActuatorEffortCommand flex(description);
+    flex.target = {
+        300, 300, 300, 300,   // thumb   a0 a1 a2 a3
+        300, 300, 300,        // index   a1 a2 a3
+        300, 300, 300,        // middle
+        300, 300, 300,        // ring
+        300, 300, 300};       // baby
+    if (!hand.set_command(flex)) return 1;
 
-    // 3) Pull one way, then the other, then release. The sign is the only thing that changes
-    //    direction — there is no separate field for it.
-    for (const double effort : {250.0, 0.0, -250.0, 0.0}) {
-      if (g_shutdown.load()) break;
-      command.target[kActuator] = effort;
-      hand.set_command(command);
-
-      for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
-        const HandState state = hand.get_state();
-        std::printf("\r\033[K  [example] asked %+7.1f  ->  setpoint %+7.1f  |  %8d cnt  %+7d rpm  %+7d mA",
-                    effort, state.commanded.controller_output[kActuator],
-                    state.actuators.position_count[kActuator],
-                    state.actuators.velocity_rpm[kActuator],
-                    state.actuators.current_mA[kActuator]);
-        std::fflush(stdout);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-      }
-      std::printf("\n");
+    // 3) The command holds until Ctrl-C. The setpoint is in 0.1 % of rated, the current in mA.
+    HandState state(description);
+    print_line("info", "holding 300 on every actuator, ctrl-c to finish");
+    while (!g_shutdown.load()) {
+      hand.get_state(state);
+      print_live("a%zu asked %+7.1f -> setpoint %+7.1f, %8d cnt, %+7d rpm, %+7d mA", kActuator,
+                 flex.target[kActuator], state.commanded.setpoint[kActuator],
+                 state.actuators.position_count[kActuator], state.actuators.velocity_rpm[kActuator],
+                 state.actuators.current_mA[kActuator]);
+      std::this_thread::sleep_for(kRefresh);
     }
     std::printf("\n");
 
-    // 4) The cap against the command. 1500 is asked for with a cap of 400, and the setpoint
-    //    column shows which one reached the drive.
-    command.target[kActuator] = 1500.0;
-    hand.set_command(command);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
-    const HandState capped = hand.get_state();
-    std::printf("[example] asked for 1500 under a cap of %.0f, setpoint %+.1f\n",
-                hand.get_max_effort()[kActuator], capped.commanded.controller_output[kActuator]);
-
-    // 5) Raise the cap and nothing else. The command has not been resent, so this is the cap
-    //    alone deciding what the same stored command produces.
-    hand.set_max_effort(800.0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
-    const HandState raised = hand.get_state();
-    std::printf("[example] same command, cap raised to %.0f, setpoint %+.1f\n\n",
-                hand.get_max_effort()[kActuator], raised.commanded.controller_output[kActuator]);
-
-    // 6) Release before finishing. Idle is the same zero effort as filling the array with 0,
-    //    and it says so more plainly.
-    hand.set_max_effort(400.0);
-    hand.set_command(Idle{});
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
-    // 7) The setpoint is in 0.1 % of rated and the measurement is in mA, so the two columns
-    //    above are not comparable term by term. The current loop that connects them belongs to
-    //    the drive, and a blocked finger draws its cap while a free one draws much less.
     hand.stop();
-    std::printf("[example] done — the cap bounds the command, and the command carries the sign\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    print_line("error", "%s", error.what());
     return 1;
   }
 
   return 0;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace

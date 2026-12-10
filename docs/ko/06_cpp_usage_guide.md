@@ -2,27 +2,28 @@
 
 # C++ 사용 가이드
 
-AIDIN Hand Gen2는 5 손가락을 actuator 16개로 joint 21개(active 16 + passive 5)를 움직이는 로봇
-핸드이고, 손끝, 손마디, 손바닥에 촉각 센서가 있습니다. 이 문서는 SDK를 user 애플리케이션에 연결해
-제어하는 방법을 설명합니다.
-</br>type 구성과 설정에서 시작해 상태 전이, homing, 명령, controller 설정, 한계, 관측, 오류 처리 순으로
-다룹니다. 먼저 [빌드와 설치](05_sdk_build_and_install.md)를 마치십시오.
+이 문서는 SDK를 애플리케이션에 연결해 제어하는 방법을 설명합니다. 먼저
+[5. 빌드와 설치](05_sdk_build_and_install.md)를 마치십시오.
 
-모든 심볼은 `aidin_hand2` namespace에 있고, 이 문서의 코드는 `ah2`를 alias로 씁니다. 심볼과 필드 목록은
-[API 레퍼런스](07_cpp_api_reference.md)에 있습니다.
+모든 심볼은 `aidin_hand2` 네임스페이스에 있고, 이 문서의 코드는 `ah2`를 alias로 사용합니다. 심볼과 필드 목록은
+[7. C++ API 레퍼런스](07_cpp_api_reference.md)에 있습니다.
 
-각 장 끝에는 장에서 설명한 내용을 실행해 확인하는 예제를 적었습니다. 예제는
-[`cpp/examples/`](../../cpp/examples)에 있고 SDK를 빌드할 때 함께 만들어지므로, `cpp/build/` 아래의
-같은 이름 실행 파일을 실행하면 됩니다. 인자는 왼손·오른손 구분, interface, hand model 세 개이고,
-기본값은 `right`·`can0`·`gen2`입니다.
+예제는 [`cpp/examples/`](../../cpp/examples)에 있고 SDK를 빌드할 때 함께 만들어지므로, `cpp/build/` 아래의
+같은 이름의 실행 파일을 실행합니다. 인자 3개의 기본값은 `left`·`can0`·`gen2`입니다.
+
+다음은 인자 3개를 모두 지정해 `04_homing` 예제를 실행하는 예입니다.
 
 ```bash
-./cpp/build/04_homing left can0 gen2b      # [right|left] [interface] [gen2|gen2b]
+./cpp/build/04_homing left can0 gen2      # [left|right] [interface] [gen2|gen2b]
 ```
 
-모든 예제는 결과를 터미널에 출력하고, `Ctrl-C`를 받으면 진행 중인 반복을 중단한 뒤 quick stop을 확인하고
-연결을 끊고 종료합니다. 예제마다 첫 주석에 확인 대상과 AIDIN Hand Gen2가 실제로 움직이는지를
-적었으므로 실행 전에 읽으십시오.
+모든 예제는 결과를 터미널에 출력합니다. `Ctrl-C`·`Ctrl-Z`를 입력하면 반복 중단 → stop 확인 → 연결 끊음 →
+종료 순으로 끝납니다. 예제마다 첫 주석에 확인 대상과 AIDIN Hand Gen2가 실제로 움직이는지를 적었으므로 실행
+전에 읽으십시오.
+
+[`22_hand_console.cpp`](../../cpp/examples/22_hand_console.cpp) 예제로 이 문서의 내용을 한 화면에서 확인할 수 있습니다.
+숫자 키로 lifecycle 함수를 호출하고, 문자 키로 예시 자세의 명령을 전달하거나 설정을 바꾸며, `HandState`·`Diagnostics`·설정 값·SDK
+log를 100 ms마다 다시 그립니다. 140열 60행 이상의 터미널에서 실행하고, `Esc` 키로 종료합니다.
 
 ## 목차
 
@@ -30,20 +31,27 @@ AIDIN Hand Gen2는 5 손가락을 actuator 16개로 joint 21개(active 16 + pass
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 타입](#11-타입)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 HandConfig](#12-handconfig)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 생성과 소멸](#13-생성과-소멸)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 HandDescription](#14-handdescription)<br>
 &nbsp;&nbsp;[**2. Lifecycle**](#2-lifecycle)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.1 Lifecycle 상태](#21-lifecycle-상태)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.2 상태 전이 호출](#22-상태-전이-호출)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3 전이 확인](#23-전이-확인)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3.1 확인 기준](#231-확인-기준)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3.2 확인 실패](#232-확인-실패)<br>
-&nbsp;&nbsp;[**3. Homing**](#3-homing)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3 전이 실패](#23-전이-실패)<br>
+&nbsp;&nbsp;[**3. 호밍**](#3-호밍)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[3.1 기본 동작](#31-기본-동작)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[3.2 비동기 실행](#32-비동기-실행)<br>
 &nbsp;&nbsp;[**4. 제어 설정**](#4-제어-설정)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.1 Max effort](#41-max-effort)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.2 Controller](#42-controller)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.1 Max effort 설정](#41-max-effort-설정)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.2 Controller 설정](#42-controller-설정)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.2.1 Joint position controller](#421-joint-position-controller)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.2.2 Joint impedance controller](#422-joint-impedance-controller)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4.3 동작 범위 clamp 설정](#43-동작-범위-clamp-설정)<br>
 &nbsp;&nbsp;[**5. 명령**](#5-명령)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.1 명령 타입](#51-명령-타입)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.1.1 Joint position](#511-joint-position)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.1.2 Joint impedance](#512-joint-impedance)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.1.3 Actuator position](#513-actuator-position)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.1.4 Actuator effort](#514-actuator-effort)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.1.5 Idle](#515-idle)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.2 검사와 clamp](#52-검사와-clamp)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.2.1 상태에 따른 거부](#521-상태에-따른-거부)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.2.2 값에 따른 거부](#522-값에-따른-거부)<br>
@@ -51,1283 +59,1439 @@ AIDIN Hand Gen2는 5 손가락을 actuator 16개로 joint 21개(active 16 + pass
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[5.3 명령 유지](#53-명령-유지)<br>
 &nbsp;&nbsp;[**6. Kinematics**](#6-kinematics)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[6.1 변환 함수](#61-변환-함수)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[6.2 Active joint와 passive joint](#62-active-joint와-passive-joint)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[6.2 능동 관절과 수동 관절](#62-능동-관절과-수동-관절)<br>
 &nbsp;&nbsp;[**7. HandState**](#7-handstate)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.1 ActuatorState](#71-actuatorstate)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.2 JointState](#72-jointstate)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.3 TactileState](#73-tactilestate)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.4 CommandedState](#74-commandedstate)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.4.1 제어 주체](#741-제어-주체selected_source)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.4.2 명령 입력과 controller 출력](#742-명령-입력과-controller-출력controller_inputcontroller_output)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.1 액추에이터와 관절](#71-액추에이터와-관절)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.2 TactileState](#72-tactilestate)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.2.1 영역별 값](#721-영역별-값)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.2.2 Taxel 하나의 값](#722-taxel-하나의-값)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.2.3 Bias 제거](#723-bias-제거)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[7.3 CommandedState](#73-commandedstate)<br>
 &nbsp;&nbsp;[**8. Diagnostics**](#8-diagnostics)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.1 Actuator fault](#81-actuator-fault)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.2 Diagnostics 기록](#82-diagnostics-기록)<br>
-&nbsp;&nbsp;[**9. 오류 처리**](#9-오류-처리)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.1 알림 수준](#81-알림-수준)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.2 Lifecycle](#82-lifecycle)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.3 호밍 상태](#83-호밍-상태)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.4 Error code](#84-error-code)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.5 액추에이터 상태](#85-액추에이터-상태)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.5.1 상태 값](#851-상태-값)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.5.2 오류를 보고한 액추에이터](#852-오류를-보고한-액추에이터)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.6 통신 상태](#86-통신-상태)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.6.1 상태 값](#861-상태-값)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.6.2 통신 끊김](#862-통신-끊김)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.7 제어·통신 루프 상태](#87-제어통신-루프-상태)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[8.8 거부된 명령 수](#88-거부된-명령-수)<br>
+&nbsp;&nbsp;[**9. 오류 확인과 복구**](#9-오류-확인과-복구)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.1 예외](#91-예외)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.2 실패 감지](#92-실패-감지)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.3 복구 패턴](#93-복구-패턴)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.3.1 직접 관리하는 lifecycle](#931-직접-관리하는-lifecycle)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.3.2 외부에서 관리하는 lifecycle](#932-외부에서-관리하는-lifecycle)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.3.3 실패 시 종료](#933-실패-시-종료)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.4 Faulted에서 복구](#94-faulted에서-복구)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.4.1 수동 복구](#941-수동-복구)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.4.2 자동 복구](#942-자동-복구)
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.2 거부](#92-거부)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.3 Faulted 상태](#93-faulted-상태)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.4 Log](#94-log)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.5 복구](#95-복구)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.5.1 Lifecycle별 다음 호출](#951-lifecycle별-다음-호출)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[9.5.2 복구 결정](#952-복구-결정)<br>
+&nbsp;&nbsp;[**10. 프로그램 종료**](#10-프로그램-종료)
 
 ## 1. HandManager와 Hand
 
 ### 1.1 타입
 
-SDK는 [`HandManager`](07_cpp_api_reference/hand_manager.md#handmanager)와 [`Hand`](07_cpp_api_reference/hand.md#hand)를 통해 AIDIN Hand Gen2에 접근합니다.
+애플리케이션은 [`HandManager`](07_cpp_api_reference/hand_manager.md#handmanager-클래스) 클래스와
+[`Hand`](07_cpp_api_reference/hand.md#hand-클래스) 클래스로 AIDIN Hand Gen2에 접근합니다. `HandCore`는 로봇 핸드의 연결, 상태,
+제어를 담당하는 SDK 내부 객체이며, 사용자는 `Hand` 클래스를 통해서만 `HandCore` 객체에 접근합니다.
 
-| 타입 | 설명 |
-|---|---|
-| `HandManager` | `HandConfig`를 검증해 `HandCore`를 생성하고 파기하는 factory. `Hand`를 반환합니다 |
-| `Hand` | `HandCore` 하나를 참조하는 handle. 연결·제어·설정·조회를 수행합니다 |
-
-`HandCore`는 CAN FD 통신을 통해 AIDIN Hand Gen2를 제어하는 내부 클래스입니다. public header에 정의가 없어 직접
-생성하거나 참조할 수 없고, `HandManager`가 소유하며 `destroy()`로 파기합니다.
+- `HandManager`: `HandCore` 객체를 생성하고 파기하는 factory. `Hand` 객체를 반환합니다
+- `Hand`: `HandCore` 객체 하나를 가리키는 핸들. 연결·제어·설정·조회를 수행합니다
 
 ### 1.2 HandConfig
 
-[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)는 `Hand`의 동작을 설정합니다. `interface_name`, `hand_side`, `hand_model`
-필드는 생성자 인자이고, 나머지 필드는 기본값이 존재합니다.
+[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-구조체) 구조체는 `Hand` 클래스의 동작을 설정합니다.
+`interface_name`·`hand_side`·`hand_model` 필드는 생성자 인자로 지정하고, 나머지 필드는 기본값이 있습니다.
 
-다음은 모든 필드를 명시하여 config를 구성하는 예입니다.
+다음은 생성자 인자 3개를 전달하고 나머지 필드를 바꾸는 예입니다.
 
 ```cpp
-// 기본값이 아니라 설정 예시입니다. 기본값은 아래 표에 있습니다.
+// 예시 값입니다
 ah2::HandConfig config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};  // 생성자 인자 3개는 필수
-config.auto_home                 = false;
-config.rt_cpu_affinity           = -1;
-config.auto_reconnect            = true;
-config.auto_reconnect_timeout_ms = 5000;               // ms
-config.auto_reconnect_home       = true;
-config.disabled_actuators        = {};                 // 예: {3, 7}
+config.auto_home              = false;
+config.rt_cpu_affinity        = -1;
+config.disabled_actuators     = {};                                   // 예: {3, 7}
+config.connection_mode        = ah2::ConnectionMode::TactileIncluded;
+config.actuator_safety_policy = ah2::SafetyPolicy::Safe;
+config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
 ```
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `interface_name` | `std::string` | 필수 | CAN interface 이름 |
-| `hand_side` | [`HandSide`](07_cpp_api_reference/types_description.md#enum-handside) | 필수 | 로봇 핸드 좌우 구분 (왼손/오른손) |
-| `hand_model` | [`HandModel`](07_cpp_api_reference/types_description.md#enum-handmodel) | 필수 | 로봇 핸드 모델 (`Gen2`/`Gen2B`) |
-| `auto_home` | `bool` | `true` | [`run()`](07_cpp_api_reference/hand.md#handrun)의 자동 homing 여부.</br> `homing_state` 값이 `Succeeded`가 아닐 때만 수행 |
-| `rt_cpu_affinity` | `int` | `-1` | 제어·통신 루프를 실행하는 스레드를 고정할 CPU 번호.</br> `-1`은 고정 안 함.|
-| `auto_reconnect` | `bool` | `false` | 통신 오류 발생 시, 자동 재연결 시도 여부 |
-| `auto_reconnect_timeout_ms` | `int` | `0` | 자동 재연결 제한 시간 [ms]. </br>`0`은 제한 없음. `auto_reconnect=false`면 무시 |
-| `auto_reconnect_home` | `bool` | `false` | 자동 재연결에서 자동 homing 여부. </br> 수동 [`reconnect()`](07_cpp_api_reference/hand.md#handreconnect)에는 적용되지 않음 |
-| `disabled_actuators` | `std::vector<int>` | `{}` | 사용하지 않을 [actuator 인덱스](07_cpp_api_reference/types_description.md#actuator-인덱스) |
+| `hand_side` | [`HandSide`](07_cpp_api_reference/types_description.md#handside-열거형) | 필수 | 로봇 핸드 좌우 구분 (왼손/오른손) |
+| `hand_model` | [`HandModel`](07_cpp_api_reference/types_description.md#handmodel-열거형) | 필수 | 로봇 핸드 모델 (`Gen2`/`Gen2B`) |
+| `auto_home` | `bool` | `true` | [`run()`](07_cpp_api_reference/hand.md#handrun)의 자동 호밍 여부. `homing_state` 값이 `Succeeded`가 아닐 때만 수행 |
+| `rt_cpu_affinity` | `int` | `-1` | 제어·통신 루프 스레드를 고정할 CPU 번호(`-1`: 고정 없음) |
+| `disabled_actuators` | `std::vector<int>` | `{}` | 사용하지 않을 [액추에이터 인덱스](01_specification.md#23-액추에이터) |
+| `connection_mode` | [`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-열거형) | `TactileIncluded` | 로봇 핸드 연결 모드 |
+| `actuator_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `Safe` | 액추에이터 오류에 적용하는 안전 정책 |
+| `tactile_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `Safe` | 촉각 데이터 수신 끊김에 적용하는 안전 정책 |
 
-`interface_name` 필드가 비었거나 `hand_side`·`hand_model` 필드가 정의되지 않은 값이면 생성자가 예외를
-던집니다. 제어·통신 루프는 500 Hz로 고정되어 있습니다.
+`disabled_actuators` 필드는 전원을 인가하지 않을 액추에이터를 지정합니다. SDK는 지정한 액추에이터를 제외한 나머지
+액추에이터로 로봇 핸드를 구동합니다.
+되도록 **손가락 단위**로 지정하십시오.
 
-`disabled_actuators` 필드는 전원을 인가하지 않을 actuator를 지정합니다. 물리적으로 없는 actuator 또는
-고장으로 당장 사용하지 않을 actuator를 제외하고 구동할 때 사용합니다.
-되도록 **finger 단위**로 지정하십시오. `0`~`15` 밖의 인덱스는 `create()`가 무시하고
-`disabled_actuators: ignoring out-of-range index <index>` warning log를 남깁니다.
+`connection_mode` 필드의 값은 다음 기준으로 지정합니다.
+
+- `TactileIncluded`(기본값): 촉각 센서를 사용할 경우
+- `TactileExcluded`: 촉각 센서가 없거나 사용하지 않는 경우
+- `TactileOnly`: 액추에이터 없이 촉각 센서만 사용할 경우. [`run()`](07_cpp_api_reference/hand.md#handrun)·
+  [`home()`](07_cpp_api_reference/hand.md#handhome) 함수는 E104 예외를 던집니다
+
+`actuator_safety_policy` 필드는 액추에이터 오류에, `tactile_safety_policy` 필드는 촉각 데이터 수신 끊김에 적용할
+안전 정책을 설정합니다. 값은 다음 기준으로 지정합니다.
+
+- `Safe`(기본값): 액추에이터의 `UnderVoltageError`는 1 s 안에 해제되면 허용하고, `Running` 상태의 촉각 데이터 수신
+  끊김을 허용하는 경우
+- `StrictSafe`: `UnderVoltageError`도 다른 액추에이터 오류처럼 100 ms 안에 해제되지 않으면 `Faulted` 상태로 전환하고,
+  `Running` 상태의 촉각 데이터 수신 끊김에도 `Faulted` 상태로 전환해야 하는 경우
+- `LooseSafe`: 개발·하드웨어 점검에서 액추에이터 오류와 촉각 데이터 수신 끊김이 있어도 동작해야 하는 경우
+
+> [!WARNING]
+> `actuator_safety_policy` 필드가 `LooseSafe`이면 액추에이터 오류가 반복되어도 로봇 핸드가 멈추지 않습니다. 개발과 하드웨어
+> 점검에만 사용하십시오. 연결할 때 SDK가 warning log를 남깁니다.
 
 ### 1.3 생성과 소멸
 
-[`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate)는 config를 검증하고 `HandCore`를 생성한 뒤 해당 `HandCore`를 참조하는 `Hand`를
-반환합니다. CAN 연결은 [`connect()`](07_cpp_api_reference/hand.md#handconnect)가 수행합니다.
+[`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) 함수는 `HandCore` 객체를 생성하고, 생성한 `HandCore` 객체를
+가리키는 `Hand` 객체를 반환합니다. 통신 연결은
+[`connect()`](07_cpp_api_reference/hand.md#handconnect) 함수가 수행합니다.
+
+다음은 `HandManager` 객체를 만들고 `Hand` 객체를 생성하는 예입니다.
 
 ```cpp
 ah2::HandManager manager;
 ah2::Hand hand = manager.create(config);
 ```
 
-`Hand`는 복사해도 같은 `HandCore`를 참조합니다. handle이 하나 증가할 뿐 `HandCore`가 증가하지는 않습니다.
+- [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy)·
+  [`destroy_all()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy_all) 함수 호출과 `HandManager` 객체의 소멸은
+  `HandCore` 객체를 파기합니다. `Running` 상태에서는 stop 확인 → 통신 연결 끊음 → 파기 순서이고, `Connected`·`Faulted`
+  상태에서는 통신 연결 끊음 → 파기 순서입니다.
+- 파기된 `HandCore` 객체를 가리키는 `Hand` 객체에서는 상태 전이 함수와 `get_description()` 함수를 제외한 `get_*()` 함수가
+  E207 예외를 던지고, `set_*()`·`reset_tactile_bias()` 함수가 `false`를 반환합니다. `get_description()` 함수는 파기
+  전과 같은 값을 반환합니다.
+- 파기하지 않고 프로그램이 끝날 때의 동작은 [6.10 프로그램 종료](#10-프로그램-종료)를 참고하십시오.
+- `Hand` 클래스의 함수는 여러 스레드에서 호출할 수 있습니다. 상태 전이 함수는 동시에 실행되지 않고, 다른 스레드에서
+  실행 중인 상태 전이 함수가 끝날 때까지 기다립니다. 예외로 `stop()`·`disconnect()` 함수와 파기는 기다리지 않고 실행 중인
+  `connect()`·`run()`·`home()`·`clear_fault()` 함수를 중단하며, 중단된 함수는 예외 없이 반환합니다. 반환한 뒤의
+  lifecycle은 `get_lifecycle()` 함수로 확인합니다.
+
+`HandManager` 객체 하나가 여러 `HandCore` 객체를 소유할 수 있습니다. 로봇 핸드 2대는 `interface_name`과 `hand_side` 필드가 다른 설정으로 `create()` 함수를 2회 호출해 만듭니다.
+
+다음은 `can0`의 왼손과 `can1`의 오른손을 만드는 예입니다.
 
 ```cpp
-ah2::Hand copy = hand;       // 같은 hand를 참조합니다
-manager.destroy(hand);       // copy도 함께 무효가 됩니다
+ah2::HandConfig left_config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};
+ah2::HandConfig right_config{"can1", ah2::HandSide::Right, ah2::HandModel::Gen2};
+ah2::Hand left  = manager.create(left_config);
+ah2::Hand right = manager.create(right_config);
 ```
 
-- [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy)·[`destroy_all()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy_all)·manager 소멸 뒤에는 파기된 `HandCore`를 참조하던 `Hand`가 모두
-  무효가 되고, 메서드를 호출하면 예외를 던집니다.
-- `destroy()`는 연결 중이면 actuator quick stop을 확인하고 연결을 끊은 뒤 `HandCore`를 파기하므로,
-  `destroy()` 앞의 [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect)는 생략해도 됩니다.
-- `Hand`와 그 사본은 한 스레드에서만 호출하십시오.
+### 1.4 HandDescription
 
-`HandManager` 하나가 다수의 `HandCore`를 소유할 수 있습니다. 로봇 핸드 두 대를 함께 사용하려면
-`interface_name`과 `hand_side` 필드가 다른 config로 `create()`를 두 번 호출하십시오. hand마다
-`HandCore`와 제어·통신 루프가 따로 있어 서로 독립적으로 동작하고, `destroy_all()`이나 manager
-소멸은 소유한 `HandCore`를 모두 파기합니다.
+상태·명령·설정·진단·kinematics의 배열은 모두 `std::vector`입니다. 배열의 길이와 순서는 로봇 핸드 모델에 따라 다르며
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-구조체) 구조체의 필드로 제공됩니다.
+
+`HandDescription` 구조체는 `Hand` 클래스의 [`get_description()`](07_cpp_api_reference/hand.md#handget_description) 함수로
+읽습니다. 명령 객체(`JointPositionCommand` 등)와 상태를 읽을 `HandState` 객체는 생성자에 `HandDescription` 구조체를 전달해
+만듭니다. 객체의 배열 길이는 전달한 `HandDescription` 구조체의 개수 필드 값과 같습니다.
+
+다음은 `HandDescription` 구조체로 명령 객체와 `HandState` 객체를 만드는 예입니다.
+
+```cpp
+const ah2::HandDescription& description = hand.get_description();
+
+ah2::JointPositionCommand command(description);   // target은 길이 active_joint_count, 모두 0
+ah2::HandState state(description);                // 모든 배열의 길이는 description의 개수 필드 값
+```
+
+다음 표는 `HandDescription` 구조체의 필드 중 배열을 만들 때 쓰는 필드만 나열합니다.
+
+| 필드 | 타입 | 용도 | 값 |
+|---|---|---|---|
+| `actuator_count` | `std::size_t` | 액추에이터 명령의 길이<br>`ActuatorState`의 길이<br>max effort의 길이<br>`actuator_health`의 길이 | `16` |
+| `joint_count` | `std::size_t` | `JointState`의 길이(수동 관절(passive joint) 포함) | `21` |
+| `active_joint_count` | `std::size_t` | 관절 명령의 길이<br>`stiffness`의 길이 | `16` |
+| `actuator_names` | `std::vector<std::string>` | 액추에이터 인덱스마다 이름 | `thumb_actuator0`부터 16개 |
+| `joint_names` | `std::vector<std::string>` | 관절 인덱스마다 이름 | `thumb_joint0`부터 21개 |
+| `active_joints` | `std::vector<std::size_t>` | `active_joints[i]`: 관절 명령의 `i`번째 원소에 대응하는 관절 인덱스 | `0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19` |
+| `tactile_areas` | `std::vector<TactileArea>` | 로봇 핸드가 가진 촉각 영역과 순서 | `Thumb`, `Index`, `Middle`, `Ring`, `Baby`, `Palm` |
+| `tactile_area_sizes` | `std::vector<std::size_t>` | 촉각 영역별 taxel 개수 | `17, 17, 17, 17, 17, 58` |
+| `receive_names` | `std::vector<std::string>` | `comms_health` 수신 필드의 순서와 데이터 종류 이름 | 12개 |
+| `transmit_names` | `std::vector<std::string>` | `comms_health` 송신 필드의 순서와 데이터 종류 이름 | `command` 1개 |
+
+`Hand` 객체 없이 `HandDescription` 구조체를 읽을 때는 [`get_description()`](07_cpp_api_reference/types_description.md#get_description-함수) 함수에
+`HandModel` 열거형 값을 전달합니다. 호출은 다음 한 줄입니다.
+
+```cpp
+const ah2::HandDescription& description = ah2::get_description(ah2::HandModel::Gen2);
+```
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다.
+> 1장의 내용은 다음 예제로 확인할 수 있습니다.
 >
-> - [`01_create_and_destroy.cpp`](../../cpp/examples/01_create_and_destroy.cpp): 자원은
->   `HandManager`가 소유하고 `Hand`는 사본을 만들어도 같은 자원을 참조하며, `destroy()` 호출 뒤에는
->   사본까지 예외를 던집니다. 로봇 핸드 없이도 실행됩니다.
-> - [`02_two_hands.cpp`](../../cpp/examples/02_two_hands.cpp): `HandManager` 하나로 로봇 핸드 두
->   개를 만들고, 각 로봇 핸드의 cycle이 서로 무관하게 진행되는 것을 출력합니다.
+> - [`01_create_and_destroy.cpp`](../../cpp/examples/01_create_and_destroy.cpp): `Hand` 객체를 만들어
+>   연결하고, `Ctrl-C`를 입력받을 때까지 `lifecycle` 필드와 주기 수를 갱신해 출력한 뒤 `destroy()` 함수로 파기합니다.
+>   로봇 핸드는 움직이지 않습니다.
+> - [`02_two_hands.cpp`](../../cpp/examples/02_two_hands.cpp): 로봇 핸드 2대의 주기가 서로 무관하게
+>   진행되는 것을 `Ctrl-C`를 입력받을 때까지 출력합니다.
 
 ## 2. Lifecycle
 
 ### 2.1 Lifecycle 상태
 
-[`Hand`](07_cpp_api_reference/hand.md#hand)의 lifecycle은 [`HandLifecycle`](07_cpp_api_reference/types_state.md#enum-handlifecycle) enum에 정의된 다음 5개 state 중 하나입니다. 현재
-lifecycle은 `get_diagnostics()`로 확인합니다.</br></br>
+[`Hand`](07_cpp_api_reference/hand.md#hand-클래스) 클래스의 lifecycle은
+[`HandLifecycle`](07_cpp_api_reference/types_state.md#handlifecycle-열거형) 열거형에 정의된 다음 4개 값 중
+하나입니다. 현재 lifecycle은 [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle) 함수로 확인합니다.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/lifecycle/lifecycle_dark.svg">
   <img src="../assets/lifecycle/lifecycle.svg" alt="Hand lifecycle 상태 전이">
 </picture>
 
-| 상태 | 설명 |
+| 값 | 설명 |
 |---|---|
-| `Disconnected` | CAN socket이 열리지 않은 상태입니다. `create()` 직후와 `disconnect()` 완료 후의 상태입니다. |
-| `Connected` | CAN socket이 열려 있고 state를 수신하지만 제어 명령은 송신하지 않는 상태입니다. |
-| `Running` | actuator enable이 확인되어 제어 명령을 송신하는 상태입니다. `set_command()`는 `Running`에서만 동작합니다. |
-| `Stopped` | actuator의 quick stop이 확인된 무토크 상태입니다. |
-| `Faulted` | 통신 오류나 제어·통신 루프 예외로 인해 통신과 제어가 종료된 상태입니다. `reconnect()`를 통해서만 다른 state로 전이할 수 있습니다. |
-
+| `Disconnected` | 로봇 핸드와 데이터 통신을 시작하지 않은 상태 |
+| `Connected` | 데이터를 수신만 하고 송신하지 않는 상태(토크 없음) |
+| `Running` | 액추에이터 enable을 확인하고 제어 명령을 송신하는 상태 |
+| `Faulted` | SDK가 오류로 통신과 제어를 멈춘 상태([6.9.3 Faulted 상태](#93-faulted-상태)) |
 
 ### 2.2 상태 전이 호출
 
-상태 전이 함수는 아래 표의 precondition에 해당하는 lifecycle에서 호출할 수 있습니다. 허용되지
-않은 state에서 호출하면 `WrongCallOrder` 예외가 발생하고, `Faulted`에서 `reconnect()`가 아닌 함수를
-호출하면 `HandFaulted` 예외가 발생합니다. 오류 번호별 정리는
-[오류 메시지](13_error_messages.md#3-e2xx-wrongcallorder)에 있습니다.
+상태 전이 함수는 전이를 확인한 뒤 반환합니다.
 
-각 함수는 요청을 전달한 뒤 곧바로 반환하지 않습니다. 표의 confirmation 조건이 확인될 때까지
-대기하며, 제한 시간 안에 확인되지 않으면 예외를 던집니다.
-
-| 메서드 | 호출 가능 상태 | 성공 후 상태 | 확인 기준 | 제한 시간 |
+| 함수 | 호출 가능 상태 | 성공 후 상태 | 전이 확인 기준 | 제한 시간 |
 |---|---|---|---|---|
-| [`connect()`](07_cpp_api_reference/hand.md#handconnect) | `Disconnected` | `Connected` | 첫 state 수신 | 300 ms |
-| [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) | `Connected` · `Running` · `Stopped` | `Disconnected` | actuator quick stop | 500 ms |
-| [`run()`](07_cpp_api_reference/hand.md#handrun) | `Connected` · `Stopped` | `Running` | actuator enable | 4000 ms |
-| [`home()`](07_cpp_api_reference/hand.md#handhome) | `Connected` · `Running` · `Stopped` | `Running` | actuator enable과 homing 완료 | 단계별 ([E502](13_error_messages.md#6-e5xx-hardwarefault)) |
-| [`stop()`](07_cpp_api_reference/hand.md#handstop) | `Running` | `Stopped` | actuator quick stop | 500 ms |
-| [`reconnect()`](07_cpp_api_reference/hand.md#handreconnect) | `Faulted` | `Connected` | 첫 state 수신 | 300 ms |
+| [`connect()`](07_cpp_api_reference/hand.md#handconnect) | `Disconnected` | `Connected` | 데이터 수신 확인 | 10 s |
+| [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) | 모든 상태 | `Disconnected` | `Running`이었으면 액추에이터 stop | 1 s |
+| [`run()`](07_cpp_api_reference/hand.md#handrun) | `Connected` | `Running` | 액추에이터 enable<br>`auto_home` 필드가 `true`이고 `homing_state` 필드가 `Succeeded`가 아니면 호밍 완료 | 4 s<br>호밍하면 [22 s](#31-기본-동작) |
+| [`stop()`](07_cpp_api_reference/hand.md#handstop) | `Running` | `Connected` | 액추에이터 stop | 1 s |
+| [`home()`](07_cpp_api_reference/hand.md#handhome) | `Connected` · `Running` | `Running` | 액추에이터 enable과 호밍 완료 | [22 s](#31-기본-동작) |
+| [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) | `Connected` · `Faulted` | `Connected` | `Faulted`에서는 재연결 후 액추에이터 오류 해제, `Connected`에서는 오류 해제만 | `Faulted`: 13 s<br>`Connected`: 3 s |
 
-`auto_home=true`이고 `homing_state` 값이 `Succeeded`가 아니면 `run()`이 homing까지 수행합니다. 이
-경우 `run()`에도 `home()`과 같은 제한 시간이 적용됩니다.
-
-이미 postcondition을 만족하는 state에서 같은 함수를 호출하는 경우에는 별도의 동작 없이 성공하고
-로그만 남깁니다.
-
-- `Connected` 상태에서 `connect()`
-- `Disconnected` 상태에서 `disconnect()`
-- `Running` 상태에서 `run()`
-- `Stopped` 상태에서 `stop()`
-
-단, postcondition이 이미 **확인된 경우**에만 즉시 성공합니다. state 값은 해당 postcondition이지만
-아직 전이 완료가 확인되지 않은 경우에는 확인을 계속 대기합니다.
-
-`home()`의 상세 절차는 [3. Homing](#3-homing)에서 설명합니다. 상태 전이가 적용 중인 명령에
-미치는 영향은 [5.3 명령 유지](#53-명령-유지)를 참고하십시오.
+- 호출 가능 상태가 아니면 E2xx 예외를 던집니다([13.3 E2xx 호출 순서](13_error_messages.md#3-e2xx-호출-순서)).
+  `Faulted` 상태에서는 `Faulted` 상태로 전환한 원인의 error code로 던집니다([13.1.3 Faulted에서 거부된 호출](13_error_messages.md#13-faulted에서-거부된-호출)).
+- `connect()`·`disconnect()`·`run()`·`stop()` 함수는 이미 성공 후 상태이면 상태 전이 없이 즉시 반환합니다.
+- `home()` 함수는 이미 성공 후 상태여도 호밍을 처음부터 다시 실행합니다. `clear_fault()` 함수는 `Connected`
+  상태에서도 액추에이터 오류가 있으면 해제합니다.
 
 > [!NOTE]
-> 다음 함수는 lifecycle과 관계없이 `Faulted`를 포함한 모든 state에서 호출할 수 있습니다.
->
-> - [`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort)
-> - [`set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config)
-> - [`get_state()`](07_cpp_api_reference/hand.md#handget_state)
-> - [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)
-> - [`get_command_mode()`](07_cpp_api_reference/hand.md#handget_command_mode)
->
-> [`set_command()`](07_cpp_api_reference/hand.md#handset_command)는 예외입니다. lifecycle을 변경하지는 않지만 `Running`에서만 호출할 수
-> 있으며, `Idle`을 제외한 명령은 `homing_state` 값이 `Succeeded`여야 합니다. 자세한 조건은
-> [5.2 검사와 clamp](#52-검사와-clamp)를 참고하십시오.
+> 설정 함수([`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort)·
+> [`set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config)·
+> [`set_workspace_clamp()`](07_cpp_api_reference/hand.md#handset_workspace_clamp))와 `get_`으로 시작하는 조회
+> 함수는 `Faulted` 상태를 포함한 모든 lifecycle 상태에서 호출할 수 있습니다.
 
-### 2.3 전이 확인
+### 2.3 전이 실패
 
-상태 전이 함수는 전이 요청을 보낸 뒤 실제 동작이 확인될 때까지 대기합니다. 확인이 완료되어야
-함수가 성공적으로 반환합니다. 함수별 확인 대상은 다음과 같습니다.
+상태 전이 함수는 다음 3가지 경우에 실패하고 예외를 던집니다.
 
-- `connect()`와 `reconnect()`는 CAN을 통해 첫 state가 수신되는지 확인합니다.
-- `run()`은 필요한 actuator가 enable되었는지 확인합니다.
-- `stop()`과 `disconnect()`는 필요한 actuator가 quick stop에 도달했는지 확인합니다.
-- `home()`은 actuator enable과 homing 완료를 확인합니다.
+- 시작 검사에서 전이를 시작할 수 없는 경우. 상태를 바꾸지 않고 바로 예외를 던집니다. `run()`·`home()` 함수는
+  E104·E307·E403·E501·E502, `connect()` 함수는 E111·E3xx·E601로 던지며, error code별 원인과 조치는
+  [13. 오류 메시지와 조치](13_error_messages.md)에 있습니다.
+- 제한 시간 안에 전이를 확인하지 못한 경우. 함수별 전이 확인 기준과 제한 시간은
+  [6.2.2 상태 전이 호출](#22-상태-전이-호출)에 있습니다.
+- 전이를 확인하기 전에 SDK가 오류를 감지해 `Faulted` 상태로 전환한 경우([6.9.3 Faulted 상태](#93-faulted-상태)).
+  제한 시간이 끝나기 전이라도 바로 예외를 던집니다.
 
-제한 시간은 [2.2 상태 전이 호출](#22-상태-전이-호출)의 표를 따릅니다.
+실패한 뒤의 lifecycle은 다음과 같습니다.
 
-#### 2.3.1 확인 기준
+- `connect()` 실패: `Disconnected`
+- `disconnect()` 실패: `Disconnected`
+- `run()` 제한 시간 초과: `Connected`
+- `home()` 제한 시간 초과: `Connected`
+- `stop()` 실패: `Faulted`
+- `Faulted` 상태로 전환한 경우: `Faulted`
+- `clear_fault()` 실패: 호출 전 lifecycle
 
-전이 확인에 포함되는 actuator는 enable과 quick stop에서 서로 다릅니다.
+`run()`·`home()` 함수는 실패하면 `Connected` 상태로 돌아가기 전에 stop 명령을 송신하고, stop을 확인하지 못하면
+`Faulted` 상태로 전환됩니다.
 
-▪ **enable**
-
-- `disabled_actuators` 필드에 지정된 actuator와 fault가 발생한 actuator는 확인 대상에서 제외합니다.
-- 제외 후 남은 actuator가 하나 이상이어야 하며, 남은 actuator가 모두 enable되어야 확인에
-  성공합니다.
-- 따라서 일부 actuator에 fault가 발생하더라도 나머지 actuator가 모두 enable되면 `Running` 상태로
-  전이할 수 있습니다.
-
-▪ **quick stop**
-
-- `disabled_actuators` 필드에 지정된 actuator와 한 번도 동작한 적이 없는 actuator는 확인 대상에서
-  제외합니다. 한 번도 동작하지 않은 actuator에는 해제할 토크가 없기 때문입니다.
-- actuator fault는 quick stop 확인 대상에서 제외하는 조건이 아닙니다.
-- fault가 발생하기 전에 동작했던 actuator는 fault 이후에도 quick stop 상태인지 확인합니다.
-
-#### 2.3.2 확인 실패
-
-제한 시간 안에 confirmation 조건이 확인되지 않으면 상태 전이 함수는 예외를 던집니다.
-
-timeout 이후의 lifecycle과 SDK 동작은 호출한 함수에 따라 다릅니다. 같은 함수를 다시 호출하면 직전
-호출 상태를 기억해 이어서 처리하는 것이 아니라, **호출 시점의 현재 lifecycle과 actuator state를
-기준으로 조건을 다시 확인합니다.**
-
-| 메서드 | 제한 시간 뒤 lifecycle | 동작 |
-|---|---|---|
-| `connect()` | `Disconnected` | socket을 닫고 `Disconnected`로 되돌아갑니다. |
-| `run()` | 변화 없음 | actuator에 quick stop을 지시합니다. 이후 quick stop이 확인되면 `Stopped`가 됩니다. |
-| `stop()` | 변화 없음 | quick stop 지시는 유지됩니다. actuator가 마지막으로 수신한 목표를 유지하고 있을 수 있습니다. |
-| `disconnect()` | 변화 없음 | CAN 연결을 끊지 않습니다. 강제로 종료해야 하면 [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy)를 호출하십시오. |
-| `reconnect()` | `Faulted` | socket을 닫은 상태로 `Faulted`에 남습니다. 다시 `reconnect()`를 호출할 수 있습니다. |
-
-confirmation을 대기하는 동안 fault가 발생하면 timeout까지 대기하지 않습니다. 발생한 fault의 원인을
-예외로 반환하고 lifecycle은 `Faulted`로 전이합니다. 이후 복구는 `reconnect()`로 수행합니다.
+> [!NOTE]
+> `run()` 함수는 `disabled_actuators` 필드에 지정한 액추에이터와 `actuator_error_code` 필드 값이 `None`이 아닌
+> 액추에이터를 뺀 나머지 액추에이터가 모두 enable되면 성공합니다.
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다.
+> 2장의 내용은 다음 예제로 확인할 수 있습니다.
 >
 > - [`03_lifecycle_walkthrough.cpp`](../../cpp/examples/03_lifecycle_walkthrough.cpp): 숫자 키로
->   전이 함수를 선택해 호출합니다. 어느 lifecycle에서든 모든 함수를 호출할 수 있어 거부되는 경우도
->   확인할 수 있고, 상태 줄이 계속 갱신되므로 CAN cable을 분리하면 `Faulted`로 전이하는 과정이
+>   전이 함수를 선택해 호출합니다. 어느 lifecycle에서든 모든 함수를 호출할 수 있어 예외를 던지는 경우도
+>   확인할 수 있고, 상태 줄이 계속 갱신되므로 CAN 케이블을 분리하면 `Faulted`로 전이하는 과정이
 >   나타납니다.
 
-## 3. Homing
+## 3. 호밍
 
-homing은 각 finger를 hard stop까지 밀어 hard stop 지점을 원점으로 삼는 절차입니다. homing이
-완료되기 전에는 절대 기준 위치가 존재하지 않습니다. 그래서
-[`homing_state`](07_cpp_api_reference/types_state.md#enum-homingstate)가 `Succeeded`가 되기 전까지는
-[`Idle`](07_cpp_api_reference/types_command.md#idle)을 뺀 모든 [`set_command()`](07_cpp_api_reference/hand.md#handset_command)가 `WrongCallOrder` 예외로 거부됩니다.
+호밍은 액추에이터 위치의 기준을 설정하는 절차입니다.
+[`homing_state`](07_cpp_api_reference/types_state.md#homingstate-열거형) 필드가 `Succeeded`가 되기 전에는
+[`set_command()`](07_cpp_api_reference/hand.md#handset_command) 함수가 제어 명령을 거부하고 `false`를 반환합니다.
 
-[`home()`](07_cpp_api_reference/hand.md#handhome)은 완료까지 대기하고, 실패하면 예외를 던집니다. 다음은 예외를 처리하는 예입니다.
+### 3.1 기본 동작
+
+호밍은 다음 함수 2개로 시작합니다.
+
+- [`home()`](07_cpp_api_reference/hand.md#handhome) 함수: `Connected` 상태에서 호출하면 호밍 완료 후 `Running` 상태가
+  됩니다.
+- [`run()`](07_cpp_api_reference/hand.md#handrun) 함수: `auto_home` 필드가 `true`(기본값)이면 `run()` 함수가 호밍을
+  진행합니다.
+
+[`connect()`](07_cpp_api_reference/hand.md#handconnect) 뒤와 `Faulted` 상태에서의
+[`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) 뒤에는 `homing_state` 값이 `NotRun`이므로 호밍을 다시
+해야 합니다.
+
+`home()` 함수는 호밍이 성공하거나 실패할 때까지 최대 22 s 동안 반환하지 않습니다(blocking). 호밍은 다음 6단계로
+진행됩니다.
+단계 이름은 실패 메시지(E504)에 나오는 이름과 같습니다.
+
+| 단계 | 시간 |
+|---|---|
+| `(1/6) Enable` | 최대 4 s |
+| `(2/6) Disable` | 최대 4 s |
+| `(3/6) ReEnable` | 최대 4 s |
+| `(4/6) PushToHardStop` | 4 s |
+| `(5/6) SwitchToHomingMode` | 2 s |
+| `(6/6) SetHome` | 최대 4 s |
+
+호밍이 성공하면 `homing_state` 값이 `Succeeded`가 되고 SDK가 log에 `homing complete`를 남깁니다. 실패하면
+`homing_state` 값이 `Failed`가 되고 예외를 던집니다([13.6 E5xx 액추에이터](13_error_messages.md#6-e5xx-액추에이터)).
+
+> [!WARNING]
+> 손가락이 완전히 펴지지 못하게 막혀 있으면 SDK가 막힌 지점을 hard stop으로 인식해, 기준이 어긋난 채
+> `homing_state` 값이 `Succeeded`가 됩니다. 호밍 전에 주변을 비우고 완료까지 접촉하지 마십시오.
+
+### 3.2 비동기 실행
+
+호밍을 기다리는 동안에도 애플리케이션 루프를 계속 실행하려면 `home()` 함수를 `std::async` 함수로 다른 스레드에서
+실행합니다.
+
+- `Hand` 객체는 복사할 수 없으므로 참조(`[&hand]`)로 캡처합니다.
+- `home()` 함수가 던진 예외는 `homing.get()`에서 다시 던져집니다. `homing.get()`은 상태 전이 함수를 호출하는 `try`
+  블록 안에서 호출합니다.
+- `get()` 함수를 호출하지 않으면 호밍이 실패해도 `home()` 함수가 던진 예외를 처리할 수 없습니다.
+- `get()` 함수를 호출한 뒤에는 `homing.valid()`가 `false`이므로 `get()` 함수를 다시 호출하지 않습니다.
+- 호밍이 끝나기 전에 호출한 `set_command()` 함수는 명령을 거부하고 `false`를 반환합니다.
+
+다음은 애플리케이션 루프를 멈추지 않고 호밍을 실행하는 예입니다.
 
 ```cpp
+ah2::JointPositionCommand command(hand.get_description());   // 호밍 뒤에 따를 명령
+
 try {
-  hand.home();
+  hand.connect();
+
+  auto homing = std::async(std::launch::async, [&hand] { hand.home(); });
+  while (running) {
+    // 호밍이 끝났는지 기다리지 않고 확인합니다
+    if (homing.valid() && homing.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      homing.get();  // home() 함수가 던진 예외를 get() 함수가 다시 던집니다
+    }
+    hand.set_command(command);  // 호밍이 끝나기 전에는 false를 반환합니다
+    // 나머지 처리는 호밍 중에도 그대로 실행됩니다
+    // 조건에 따라 호밍을 중단하려면 hand.stop()을 호출합니다
+  }
 } catch (const ah2::Exception& error) {
-  // 다시 시도하거나 actuator fault를 확인합니다
+  std::cerr << error.what() << '\n';
 }
 ```
 
-- `Running`이 아닌 상태에서 호출하면 homing이 actuator를 enable하고, enable이 확인된 시점에
-  `Running` 상태가 됩니다. 그래서 [`run()`](07_cpp_api_reference/hand.md#handrun)을 먼저 호출할 필요가 없습니다.
-- `auto_home=true`이면 `run()`이 homing을 자동으로 진행합니다. `homing_state` 값이 `Succeeded`가
-  아니면 `Running` 상태에서 호출한 `run()`도 homing을 시작하므로, finger가 hard stop까지 이동합니다.
-- 성공하면 hard stop에서 1000 count 떨어진 자세를 유지하는 명령이 적용됩니다.
-- 실패하면 `HardwareFault` 예외를 던지고 메시지에 실패한 actuator 인덱스가 포함됩니다.
-- [`reconnect()`](07_cpp_api_reference/hand.md#handreconnect)는 `homing_state` 값을 `NotRun`으로 되돌리므로 homing을 다시 진행해야 합니다.
-
-> [!WARNING]
-> finger가 완전히 펴지지 못하게 막혀 있으면 SDK가 막힌 지점을 hard stop으로 인식해, 원점이
-> 어긋난 채 `homing_state` 값이 `Succeeded`가 됩니다. homing 전에 주변을 비우고 완료까지 접촉하지 마십시오.
-> 완료는 `homing_state` 값이 `Succeeded`인지 또는 log의 `homing complete`로 확인하십시오.
-
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다.
+> 3장의 내용은 다음 예제로 확인할 수 있습니다.
 >
-> - [`04_homing.cpp`](../../cpp/examples/04_homing.cpp): homing 전에 joint 명령을 전송해
->   `WrongCallOrder` 예외로 거부되는 것을 확인하고, homing 뒤에 같은 명령이 적용되는 것을
->   확인합니다. encoder count를 homing 전후로 함께 출력합니다.
+> - [`04_homing.cpp`](../../cpp/examples/04_homing.cpp): 호밍 전후의 엔코더 카운트를 출력하고, 이후
+>   `Ctrl-C`를 입력받을 때까지 엔코더 카운트를 갱신해 출력합니다.
 
 ## 4. 제어 설정
 
-control setting은 max effort와 controller 설정 두 가지이며, 명령이 actuator 전송값으로 변환되는
-방식을 결정합니다. SDK가 매 cycle 전송하는 값은 actuator마다 position(encoder count)과
-effort(정격 전류의 0.1%, 부호가 방향) 둘 중 하나입니다. 정격 전류는 모든 actuator가 400 mA이므로
-`1000`(100%)이 400 mA입니다.
+max effort, controller 설정, 동작 범위 clamp 방식은 lifecycle과 관계없이 설정할 수 있고,
+[`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect)·
+[`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) 뒤에도 유지됩니다.
 
-두 설정은 lifecycle과 무관하게 언제든 호출할 수 있고
-[`reconnect()`](07_cpp_api_reference/hand.md#handreconnect) 이후에도 유지됩니다.
+### 4.1 Max effort 설정
 
-### 4.1 Max effort
+max effort는 액추에이터 effort의 상한입니다. 단위는 정격 전류(400 mA)의 0.1%, 기본값은 `1000`(400 mA)이고,
+0~2000 밖의 값은 `0` 또는 `2000`으로 제한해 적용합니다.
 
-max effort는 actuator로 전송되는 effort의 상한입니다. 단위는 정격 전류의 0.1%이고 기본값은
-`1000`입니다. `[0, 2000]` 밖의 값을 전달하면 해당 범위로 제한하여 적용합니다.
-
-상한은 [`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort)로 설정합니다. actuator
-전체에 같은 값을 적용하려면 `double` 하나를 전달합니다.
+상한은 [`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort) 함수로 설정합니다. 액추에이터
+전체에 같은 값을 적용하려면 `double` 하나를 전달합니다. 다음은 모든 액추에이터에 `1000`을 적용하는 예입니다.
 
 ```cpp
 hand.set_max_effort(1000.0);
 ```
 
-actuator마다 다르게 적용하려면 `std::array<double, kActuatorCount>`를 전달합니다. 다음 값은
-예시입니다.
+액추에이터마다 다르게 적용하려면 길이가 `actuator_count`인 `std::vector<double>`을 전달합니다. 액추에이터
+순서는 [1.2 관절과 액추에이터](01_specification.md#2-관절과-액추에이터)에 있습니다. 다음은 엄지 액추에이터에 `1000`,
+나머지 액추에이터에 `800`을 적용하는 예입니다.
 
 ```cpp
-const std::array<double, ah2::kActuatorCount> max_effort = {
-    1000.0, 1000.0, 1000.0, 1000.0,   // thumb
-     800.0,  800.0,  800.0,           // index
-     800.0,  800.0,  800.0,           // middle
-     800.0,  800.0,  800.0,           // ring
-     800.0,  800.0,  800.0};          // baby
+std::vector<double> max_effort = {
+    1000, 1000, 1000, 1000,   // thumb   a0 a1 a2 a3
+     800,  800,  800,         // index   a1 a2 a3
+     800,  800,  800,         // middle
+     800,  800,  800,         // ring
+     800,  800,  800};        // baby
 hand.set_max_effort(max_effort);
 ```
 
-적용 중인 값은 [`get_max_effort()`](07_cpp_api_reference/hand.md#handget_max_effort)로 확인합니다.
+다음 경우에 `set_max_effort()` 함수는 요청을 거부하고 `false`를 반환합니다.
 
-### 4.2 Controller
+- 값에 NaN 또는 Inf가 있는 경우
+- vector의 길이가 `actuator_count` 필드 값과 다른 경우
 
-controller는 명령을 actuator에 전송할 값으로 변환합니다. 변환에 사용하는 filter와 gain은
-[`ControllerConfig`](07_cpp_api_reference/types_config.md#controllerconfig)에 있고,
-[`set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config)가 구조체 전체를
-인자로 받으므로 두 controller의 설정이 함께 적용됩니다. 호출 시점에는 제약이 없고 다음 cycle부터
-반영됩니다. 한 번도 호출하지 않으면 각 필드의 기본값이 적용됩니다.
+적용 중인 값은 [`get_max_effort()`](07_cpp_api_reference/hand.md#handget_max_effort) 함수로 확인합니다.
 
-값이 non-finite이거나 허용 범위 밖이면 `set_controller_config()`가 `InvalidArgument` 예외를 던지고
-기존 설정을 유지합니다. 허용 범위는 각 controller 절의 표에 있습니다.
+### 4.2 Controller 설정
+
+controller 설정은 [`JointPositionConfig`](07_cpp_api_reference/types_config.md#jointpositionconfig-구조체)나
+[`JointImpedanceConfig`](07_cpp_api_reference/types_config.md#jointimpedanceconfig-구조체) 구조체를
+[`set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config) 함수에 전달해 변경합니다. 변경한 설정은 다음
+주기부터 적용됩니다.
 
 #### 4.2.1 Joint position controller
 
-joint position controller는 joint 각도 명령을 actuator position으로 변환합니다. 입력에는 deadband와
-low-pass filter가 적용되어 잡음과 불연속한 변화를 거릅니다.
+joint position controller는 `JointPositionCommand` 명령을 처리하는 controller이며, 관절 각도를 위치
+제어합니다. `JointPositionConfig` 구조체로 저역 통과 필터와 deadband를 설정합니다.
+
+다음은 기본값으로 설정하는 예입니다.
 
 ```cpp
-ah2::ControllerConfig controller;
-controller.joint_position_controller.filter_enabled = true;
-controller.joint_position_controller.cutoff_freq    = 10.0;      // Hz
-controller.joint_position_controller.deadband       = 0.000873;  // rad
-hand.set_controller_config(controller);
+ah2::JointPositionConfig position;
+position.filter_enabled = true;
+position.cutoff_freq    = 10.0;      // Hz
+position.deadband       = 0.000873;  // rad
+hand.set_controller_config(position);
 ```
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `filter_enabled` | `bool` | `true` | filter 사용 여부. `false`면 deadband와 low-pass filter를 모두 생략 |
-| `cutoff_freq` | `double` | `10.0` | 차단 주파수 [Hz]. `0`이면 생략 |
-| `deadband` | `double` | `0.000873` | 무시할 변화의 크기 [rad]. `0`이면 생략 |
+| `filter_enabled` | `bool` | `true` | 필터 사용 여부<br>`false`면 저역 통과 필터와 deadband를 모두 생략 |
+| `cutoff_freq` | `double` | `10.0` | 저역 통과 필터의 차단 주파수 [Hz]<br>차단 주파수보다 높은 주파수 성분을 감쇠<br>`0`이면 생략 |
+| `deadband` | `double` | `0.000873` | 명령 값을 적용하는 최소 변화폭 [rad]<br>직전에 적용한 값과의 차이가 최소 변화폭보다 작은 명령 값은 무시<br>`0`이면 생략 |
 
-`cutoff_freq` 값은 입력이 실제로 갱신되는 주기에 맞춥니다. 낮추면 지연이 커지고 높이면 filter 효과가
-줄어듭니다.
+`cutoff_freq`·`deadband` 필드 값이 NaN 또는 Inf이거나 음수이면 `set_controller_config()` 함수는 요청을 거부하고
+`false`를 반환합니다.
+
+적용 중인 값은 [`get_joint_position_config()`](07_cpp_api_reference/hand.md#handget_joint_position_config) 함수로 확인합니다.
 
 #### 4.2.2 Joint impedance controller
 
-joint impedance controller는 joint 각도 명령을 actuator effort로 변환합니다. effort가 목표와의
-변위에 비례하므로 finger가 외력에 밀리게 두거나 파지력을 제어할 때 사용합니다. `stiffness`는
-joint별 0~1이고 damping은 SDK가 정합니다.
+joint impedance controller는 `JointImpedanceCommand` 명령을 처리하는 controller이며, 관절 각도를 설정된
+강성에 따라 전류 제어합니다. `JointImpedanceConfig` 구조체로 강성과 저역 통과 필터를 설정합니다.
 
-다음은 index finger의 j2를 `0.5`로, 나머지 joint를 기본값 `0.8`로 설정하는 예입니다.
+`JointImpedanceConfig` 객체는 생성자에 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-구조체)
+구조체를 전달해 만듭니다. `stiffness` 필드의 값은 능동 관절(active joint) 순서로 나열하며, 능동 관절 순서는
+[1.2 관절과 액추에이터](01_specification.md#2-관절과-액추에이터)에 있습니다.
+
+다음은 모든 손가락의 j2를 `0.6`으로, 나머지 능동 관절을 기본값 `0.8`로 설정하는 예입니다.
 
 ```cpp
-ah2::ControllerConfig controller;
-controller.joint_impedance_controller.stiffness[5] = 0.5;   // index j2
-hand.set_controller_config(controller);
+ah2::JointImpedanceConfig impedance(hand.get_description());
+impedance.stiffness = {
+    0.8, 0.8, 0.6, 0.8,   // thumb   j0 j1 j2 j3
+    0.8, 0.6, 0.8,        // index   j1 j2 j3
+    0.8, 0.6, 0.8,        // middle
+    0.8, 0.6, 0.8,        // ring
+    0.8, 0.6, 0.8};       // baby
+hand.set_controller_config(impedance);
 ```
 
 | 필드 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `stiffness` | `std::array<double, kActiveJointCount>` | 모두 `0.8` | joint별 stiffness, 0~1 |
-| `filter_enabled` | `bool` | `true` | 목표 low-pass filter 사용 여부 |
-| `cutoff_freq` | `double` | `10.0` | low-pass filter의 차단 주파수 [Hz], 0 이상 |
+| `stiffness` | `std::vector<double>` | 모두 `0.8` | 능동 관절마다의 강성<br>범위: 0~1 (`1`이 관절의 최대 강성)<br>길이: `active_joint_count` |
+| `filter_enabled` | `bool` | `true` | 필터 사용 여부<br>`false`면 저역 통과 필터를 생략 |
+| `cutoff_freq` | `double` | `10.0` | 저역 통과 필터의 차단 주파수 [Hz]<br>차단 주파수보다 높은 주파수 성분을 감쇠<br>`0`이면 생략 |
+
+다음 경우에 `set_controller_config()` 함수는 요청을 거부하고 `false`를 반환합니다.
+
+- `stiffness` 필드의 길이가 `active_joint_count` 필드 값과 다른 경우
+- `stiffness` 필드에 NaN 또는 Inf, 0~1 밖의 값이 있는 경우
+- `cutoff_freq` 필드 값이 NaN 또는 Inf이거나 음수인 경우
+
+적용 중인 값은 [`get_joint_impedance_config()`](07_cpp_api_reference/hand.md#handget_joint_impedance_config) 함수로
+확인합니다.
+
+### 4.3 동작 범위 clamp 설정
+
+동작 범위 clamp 방식은 [`set_command()`](07_cpp_api_reference/hand.md#handset_command) 함수가 관절 명령의 `target` 필드를
+손가락별 동작 범위 안으로 투영하는 방식입니다.
+[`set_workspace_clamp()`](07_cpp_api_reference/hand.md#handset_workspace_clamp) 함수에
+[`WorkspaceClamp`](07_cpp_api_reference/types_config.md#workspaceclamp-열거형) 값을 전달해 설정합니다.
+
+- `Nearest`(기본값): 경계에서 가장 가까운 점으로 투영합니다. 굴곡과 외전이 함께 바뀔 수 있습니다
+- `PreserveFlexion`: 굴곡 명령은 그대로 두고 외전만 줄입니다
+
+손가락별 동작 범위와 방식마다 투영하는 점의 계산식은 [12. 관절 동작 범위](12_workspace_limits.md)에 있습니다.
+
+다음은 `PreserveFlexion`으로 설정하는 예입니다.
+
+```cpp
+hand.set_workspace_clamp(ah2::WorkspaceClamp::PreserveFlexion);
+```
+
+변경한 방식은 다음 `set_command()` 호출부터 적용됩니다. 이미 전달한 명령의 `target` 필드는 다시 투영하지 않습니다.
+
+`WorkspaceClamp` 열거형에 정의되지 않은 값을 전달하면 `set_workspace_clamp()` 함수는 요청을 거부하고 `false`를 반환합니다.
+
+적용 중인 방식은 [`get_workspace_clamp()`](07_cpp_api_reference/hand.md#handget_workspace_clamp) 함수로 확인합니다.
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다. controller마다 파일이 하나씩입니다.
+> 4장의 내용은 다음 예제로 확인할 수 있습니다. controller 설정은 [`09_joint_position.cpp`](../../cpp/examples/09_joint_position.cpp)와
+> [`10_joint_impedance.cpp`](../../cpp/examples/10_joint_impedance.cpp) 예제의 앞부분에 있습니다.
 >
-> - [`05_max_effort.cpp`](../../cpp/examples/05_max_effort.cpp): 같은 명령을 유지한 채 상한만
->   세 번 높이며 측정 전류가 함께 증가하는 것을 출력합니다. `[0, 2000]` 밖의 값이 예외 없이
->   제한되는 것도 확인합니다.
-> - [`06_position_controller.cpp`](../../cpp/examples/06_position_controller.cpp): 같은 계단 입력을
->   filter를 끈 상태와 차단 주파수가 다른 두 상태에서 각각 전송해 로봇 핸드로 보내는 값을 나란히 출력하고,
->   `deadband` 값보다 작은 변화가 무시되는 것을 확인합니다.
-> - [`07_impedance_controller.cpp`](../../cpp/examples/07_impedance_controller.cpp): 같은 target을
->   유지한 채 인덱스 j2의 `stiffness` 값만 0.2·0.5·1로 높이며 로봇 핸드로 보내는 effort가 증가하는 것을
->   출력합니다. finger를 붙잡아 변위를 만들면 값이 달라집니다.
+> - [`05_max_effort.cpp`](../../cpp/examples/05_max_effort.cpp): 모든 액추에이터에 같은 상한을 설정한 뒤
+>   [6.4.1 Max effort 설정](#41-max-effort-설정)의 액추에이터별 상한으로 바꿉니다.
+>   [6.5.1.1 Joint position](#511-joint-position)의 예시
+>   값을 한 번 전달하고 `Ctrl-C`를 입력받을 때까지 유지하며, 측정 전류와 상한을 함께 출력합니다. 손가락을 잡으면 측정
+>   전류가 상한까지 올라갑니다.
 
 ## 5. 명령
 
 ### 5.1 명령 타입
 
-명령은 5종류의 struct로 구분되며, [`set_command()`](07_cpp_api_reference/hand.md#handset_command)에
-하나를 전달하여 전송합니다. `Idle`은 빈 struct이고, 나머지 넷은 field가 `target` 하나뿐입니다.
-전송한 명령이 유지되는 기간은 [5.3 명령 유지](#53-명령-유지)에 있습니다.
+명령은 다음 표의 구조체 5개 중 하나로 만들어 [`set_command()`](07_cpp_api_reference/hand.md#handset_command)
+함수에 전달하며, 전달한 명령에 따라 로봇 핸드가 움직입니다.
 
-| 명령 구조체 | `target` 필드 | 입력 | Controller | Actuator로 보내는 값 |
-|---|---|---|---|---|
-| [`Idle`](07_cpp_api_reference/types_command.md#idle) | 없음 | 없음 | 없음 | actuator effort `0` |
-| [`JointPositionCommand`](07_cpp_api_reference/types_command.md#jointpositioncommand) | `std::array<double, kActiveJointCount>` | joint position [rad] | joint position | actuator position |
-| [`JointImpedanceCommand`](07_cpp_api_reference/types_command.md#jointimpedancecommand) | `std::array<double, kActiveJointCount>` | joint position [rad] | joint impedance | actuator effort |
-| [`ActuatorPositionCommand`](07_cpp_api_reference/types_command.md#actuatorpositioncommand) | `std::array<double, kActuatorCount>` | actuator position [encoder count] | 없음 | actuator position |
-| [`ActuatorEffortCommand`](07_cpp_api_reference/types_command.md#actuatoreffortcommand) | `std::array<double, kActuatorCount>` | actuator effort [정격 전류의 0.1%] | 없음 | actuator effort |
+| 명령 구조체 | 입력 | 액추에이터로 송신하는 값 |
+|---|---|---|
+| [`JointPositionCommand`](07_cpp_api_reference/types_command.md#jointpositioncommand-구조체) | joint position [rad] | actuator position |
+| [`JointImpedanceCommand`](07_cpp_api_reference/types_command.md#jointimpedancecommand-구조체) | joint position [rad] | actuator effort |
+| [`ActuatorPositionCommand`](07_cpp_api_reference/types_command.md#actuatorpositioncommand-구조체) | actuator position [엔코더 카운트] | actuator position |
+| [`ActuatorEffortCommand`](07_cpp_api_reference/types_command.md#actuatoreffortcommand-구조체) | actuator effort [정격 전류의 0.1%] | actuator effort |
+| [`Idle`](07_cpp_api_reference/types_command.md#idle-구조체) | 없음 | actuator effort `0` |
 
-`target` 필드는 명령 4개 모두 길이가 16이고 finger별 인덱스 묶음이 동일합니다. thumb 4개 뒤에 나머지
-finger가 3개씩 배치됩니다. 세 인덱스 공간의 정의는
-[API 레퍼런스](07_cpp_api_reference/types_description.md#배열-규칙)에 있습니다.
+`Idle`을 제외한 명령 4개는 생성자에
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-구조체) 구조체를 전달해 만듭니다.
+생성자는 `target` 필드의 길이를 다음 표의 `HandDescription` 구조체 필드 값으로 맞춥니다.
 
-다음은 명령마다 값을 채워 전송하는 예입니다.
+| 명령 구조체 | `target` 필드의 길이 | `target` 필드의 순서 |
+|---|---|---|
+| `JointPositionCommand`<br>`JointImpedanceCommand` | `active_joint_count` | [1.2.2 능동 관절](01_specification.md#22-능동-관절) |
+| `ActuatorPositionCommand`<br>`ActuatorEffortCommand` | `actuator_count` | [1.2.3 액추에이터](01_specification.md#23-액추에이터) |
 
-`Idle`은 target field를 갖지 않습니다. actuator를 활성 상태로 유지한 채 effort를 `0`으로 전송하므로
-joint를 외력으로 움직이면 저항이 발생하며, 토크를 완전히 제거하려면
-[`stop()`](07_cpp_api_reference/hand.md#handstop)을 사용하십시오. 다음은 빈 struct를 전달하는 예입니다.
+같은 인덱스의 관절과 액추에이터는 서로 대응하지 않습니다. 변환은 [6.6 Kinematics](#6-kinematics)에 있습니다.
+
+> [!NOTE]
+> 모든 명령의 effort는 [max effort](#41-max-effort-설정) 이하로 제한됩니다.
+
+#### 5.1.1 Joint position
+
+`JointPositionCommand` 명령은 능동 관절(active joint)마다 관절 각도를 입력받습니다. `target` 필드의 단위는 rad이고,
+joint position controller가 처리합니다. controller 설정은 [6.4.2.1 Joint position controller](#421-joint-position-controller)에 있습니다.
+다음은 관절 각도를 입력하는 예입니다.
 
 ```cpp
-ah2::Idle idle;
-hand.set_command(idle);
-```
-
-`JointPositionCommand`의 target은 rad 단위입니다.
-
-```cpp
-ah2::JointPositionCommand joint_position;
+ah2::JointPositionCommand joint_position(hand.get_description());
 joint_position.target = {
-    0.20,  0.35,  0.10, 0.25,   // thumb   j0 j1 j2 j3
-    0.08,  0.45,  0.30,         // index   j1 j2 j3
-    0.04,  0.55,  0.40,         // middle
-   -0.04,  0.65,  0.50,         // ring
-   -0.08,  0.75,  0.60};        // baby
+    1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3
+   -0.2618, 0.0,    0.0,             // index   j1 j2 j3
+    0.2618, 0.0,    0.0,             // middle
+    0.0,    1.5708, 1.3963,          // ring
+    0.0,    1.5708, 1.3963};         // baby
 hand.set_command(joint_position);
 ```
 
-`JointImpedanceCommand`의 target도 rad 단위입니다. 동일한 target을 `JointPositionCommand` 대신
-`JointImpedanceCommand`로 전달하면 actuator position이 아니라 actuator effort가 전송됩니다.
+예시 값의 검지 j1과 중지 j1은 동작 범위 밖에 있으므로, SDK가 동작 범위 안으로 투영한 뒤 송신합니다.
+
+#### 5.1.2 Joint impedance
+
+`JointImpedanceCommand` 명령은 능동 관절마다 관절 각도를 입력받습니다. `target` 필드의 단위는 rad이고,
+joint impedance controller가 처리합니다. controller 설정은 [6.4.2.2 Joint impedance controller](#422-joint-impedance-controller)에 있습니다.
+다음은 관절 각도를 입력하는 예입니다.
 
 ```cpp
-ah2::JointImpedanceCommand joint_impedance;
+ah2::JointImpedanceCommand joint_impedance(hand.get_description());
 joint_impedance.target = {
-    0.20,  0.35,  0.10, 0.25,   // thumb   j0 j1 j2 j3
-    0.08,  0.45,  0.30,         // index   j1 j2 j3
-    0.04,  0.55,  0.40,         // middle
-   -0.04,  0.65,  0.50,         // ring
-   -0.08,  0.75,  0.60};        // baby
+    1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3
+   -0.2618, 0.0,    0.0,             // index   j1 j2 j3
+    0.2618, 0.0,    0.0,             // middle
+    0.0,    1.5708, 1.3963,          // ring
+    0.0,    1.5708, 1.3963};         // baby
 hand.set_command(joint_impedance);
 ```
 
-`ActuatorPositionCommand`의 target은 encoder count 단위이고 controller를 거치지 않습니다. 다음 값은
-`JointPositionCommand`에 지정한 target을
-[`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator)로 변환한
-결과이므로 동일한 자세에 해당합니다.
+#### 5.1.3 Actuator position
+
+`ActuatorPositionCommand` 명령은 액추에이터마다 위치를 입력받습니다. `target` 필드의 단위는 엔코더 카운트이고, controller를
+거치지 않고 액추에이터로 송신됩니다. `1000`보다 작은 값은 `1000`으로 송신됩니다. 다음은 액추에이터마다 위치를 입력하는
+예입니다.
 
 ```cpp
-ah2::ActuatorPositionCommand actuator_position;
+ah2::ActuatorPositionCommand actuator_position(hand.get_description());
 actuator_position.target = {
-    26818, 85284, 104265, 26142,  // thumb   a0 a1 a2 a3
-    53608, 46004, 17883,          // index   a1 a2 a3
-    64654, 60853, 26413,          // middle
-    74720, 78521, 35984,          // ring
-    87527, 95122, 46613};         // baby
+    257540, 1000,   1000,  167620,  // thumb   a0 a1 a2 a3
+    1000,   21524,  1000,           // index   a1 a2 a3
+    21524,  1000,   1000,           // middle
+    219255, 219255, 146365,         // ring
+    219255, 219255, 146365};        // baby
 hand.set_command(actuator_position);
 ```
 
-`ActuatorEffortCommand`의 target은 정격 전류의 0.1% 단위입니다. 부호가 방향을 나타내며 ±`max_effort` 값으로
-제한된 뒤 전송됩니다. `300`은 30%에 해당하는 예시입니다.
+#### 5.1.4 Actuator effort
+
+`ActuatorEffortCommand` 명령은 액추에이터마다 effort를 입력받습니다. `target` 필드의 단위는 정격 전류의 0.1%이고,
+controller를 거치지 않고 액추에이터로 송신됩니다. 다음은 모든 액추에이터에 effort `300`을 입력하는 예입니다.
 
 ```cpp
-ah2::ActuatorEffortCommand actuator_effort;
+ah2::ActuatorEffortCommand actuator_effort(hand.get_description());
 actuator_effort.target = {
-    300, 300, 300, 300,           // thumb   a0 a1 a2 a3
-    300, 300, 300,                // index   a1 a2 a3
-    300, 300, 300,                // middle
-    300, 300, 300,                // ring
-    300, 300, 300};               // baby
+    300, 300, 300, 300,   // thumb   a0 a1 a2 a3
+    300, 300, 300,        // index   a1 a2 a3
+    300, 300, 300,        // middle
+    300, 300, 300,        // ring
+    300, 300, 300};       // baby
 hand.set_command(actuator_effort);
 ```
 
-동일한 인덱스의 joint와 actuator는 서로 대응하지 않습니다. 두 공간의 변환은
-[6. Kinematics](#6-kinematics)에 있습니다.
+#### 5.1.5 Idle
+
+`Idle` 명령은 `Running` 상태를 유지한 채 모든 액추에이터에 effort `0`을 송신합니다. 호출은 다음 한 줄입니다.
+
+```cpp
+hand.set_command(ah2::Idle{});
+```
 
 ### 5.2 검사와 clamp
 
-`set_command()`는 state를 검사하고, 값을 검사하고,
-joint 명령인 경우 target을 동작 범위로 투영한 뒤 명령을 적용합니다. 앞의 두 검사는 명령을
-거부하며, 마지막 단계는 값을 수정하여 통과시킵니다.
+`set_command()` 함수는 길이 검사 → 상태 검사(lifecycle, 호밍) → 값 검사(NaN, Inf) →
+동작 범위 투영(관절 명령)을 차례로 수행하고 `true`를 반환합니다. 로봇 핸드는 다음 주기부터 전달한 명령으로
+제어됩니다.
+
+검사를 통과하지 못하면 `set_command()` 함수는 명령을 거부하고 `false`를 반환합니다. SDK는 거부한 명령을
+송신하지 않고 **직전 명령을 계속 송신합니다.** SDK는 거부 사유를 log에 남깁니다([6.9.2 거부](#92-거부)).
+
+다음은 `set_command()` 함수의 반환값으로 거부를 확인하는 예입니다.
+
+```cpp
+ah2::JointPositionCommand joint_position(hand.get_description());
+joint_position.target = {
+    1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3
+   -0.2618, 0.0,    0.0,             // index   j1 j2 j3
+    0.2618, 0.0,    0.0,             // middle
+    0.0,    1.5708, 1.3963,          // ring
+    0.0,    1.5708, 1.3963};         // baby
+if (!hand.set_command(joint_position)) {
+  // SDK가 직전 명령을 계속 송신합니다. 거부 사유는 SDK log에 있습니다
+}
+```
 
 #### 5.2.1 상태에 따른 거부
 
-state 조건은 `lifecycle` 값이 `Running`이면서 `homing_state` 값이 `Succeeded`라는 두 가지입니다.
-만족하지 않으면 명령이 적용되지 않고 `WrongCallOrder` 예외를 던집니다.
-`Idle`만 `homing_state` 조건에서 제외되어 `Running` 상태이면 통과합니다.
+`set_command()` 함수는 `lifecycle` 필드가 `Running`이고
+[`homing_state`](07_cpp_api_reference/types_state.md#homingstate-열거형) 필드가 `Succeeded`일 때 명령을 허용합니다.
+조건을 만족하지 않으면 명령을 거부합니다.
+
+| 상태 | error code |
+|---|---|
+| `lifecycle`이 `Disconnected` | E202 |
+| `lifecycle`이 `Connected`. [`run()`](07_cpp_api_reference/hand.md#handrun) 함수가 enable을 확인하기 전 포함 | E204 |
+| `lifecycle`이 `Running`이고 `homing_state`가 `Succeeded`가 아닌 상태 | E205 |
+| `lifecycle`이 `Faulted` | `Faulted` 상태로 전환한 원인의 error code([6.9.3 Faulted 상태](#93-faulted-상태)) |
+
+error code별 원인과 조치는 [13.3 E2xx 호출 순서](13_error_messages.md#3-e2xx-호출-순서)에 있습니다.
 
 #### 5.2.2 값에 따른 거부
 
-값 검사를 통과하지 못한 명령은 적용되지 않고 **직전 명령이 그대로 계속 전송됩니다.**
-다음 두 조건 중 하나에 해당하는 경우입니다.
-
-- target에 NaN이나 Inf가 있는 경우
-- `ActuatorPositionCommand`의 target이 `int32` 범위를 벗어난 경우
-
-값 검사 실패는 예외를 던지지 않습니다. `nan_command_count` 값이 1 늘어나고 warning log가 남습니다.
-log는 잘못된 값이 이어지는 동안 한 번만 남고, 정상 값이 전달된 뒤 다시 잘못되면 새로 남습니다.
-`nan_command_count` 필드는 [8. Diagnostics](#8-diagnostics)에서 읽습니다.
-
-target을 계산한 직후 애플리케이션이 finite 여부를 검사하기를 권장합니다.
+`target` 필드에 NaN이나 Inf가 있거나 `ActuatorPositionCommand` 구조체의 `target` 필드에 `int32` 범위 밖의 값이 있으면
+`set_command()` 함수는 명령을 거부합니다.
+[`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics-구조체) 구조체의 `rejected_command_count` 필드가 1 증가하고
+SDK가 warning log를 남깁니다.
 
 #### 5.2.3 동작 범위 clamp
 
-값 검사를 통과한 joint 명령은 target이 finger별 동작 범위로 투영된 뒤 적용됩니다. 전송 전에
-투영 결과를 확인할 필요가 있을 때만 [`clamp()`](07_cpp_api_reference/types_command.md#jointpositioncommandclamp)를 직접 호출합니다.
+값 검사를 통과한 관절 명령은 `target` 필드가 손가락별 동작 범위로 투영됩니다. 투영 방식은
+[6.4.3 동작 범위 clamp 설정](#43-동작-범위-clamp-설정)에서 설정한 방식입니다.
 
-```cpp
-command.clamp();                    // 투영만 미리 확인합니다
-```
+범위 모델은 [12. 관절 동작 범위](12_workspace_limits.md)에 있습니다. 전달하기 전에 투영 결과를 확인하려면
+[`clamp()`](07_cpp_api_reference/types_command.md#jointpositioncommandclamp) 함수를
+`command.clamp(hand.get_description(), hand.get_workspace_clamp())`처럼 호출합니다.
 
-범위 모델은 [Joint 동작 범위](12_workspace_limits.md)에 있습니다.
-
-> [!IMPORTANT]
-> clamp는 동작 범위만 검사합니다. self-collision, 주변 물체, cable, payload는 검사하지 않습니다.
-> 충돌·속도·힘 제한은 애플리케이션이 따로 걸어야 합니다.
+> [!WARNING]
+> SDK는 자가 충돌을 고려하지 않습니다. 동작 범위 안의 명령이면 손가락끼리 닿는 자세도 그대로 송신합니다.
 
 ### 5.3 명령 유지
 
-명령은 다음 `set_command()`까지 유지되지만, `Running` 상태를 벗어나면 무효가 됩니다.
-`set_command()`를 받는 state가 `Running`뿐이기 때문입니다. 다시 `Running` 상태가 될 때는 아래 표의
-명령에서 시작하므로, 필요한 자세는 `Running` 상태로 복귀한 뒤 다시 전송해야 합니다.
+명령을 전달하기 전, 명령을 전달한 뒤, `Running` 상태를 벗어난 뒤에 로봇 핸드는 다음과 같이 동작합니다.
 
-| `Running`으로 돌아가는 경로 | 처음 적용되는 명령 |
+| 시점 | 로봇 핸드의 동작 |
 |---|---|
-| `Stopped`에서 [`run()`](07_cpp_api_reference/hand.md#handrun) | 재개 시점의 자세를 유지하는 명령 |
-| homing 성공 | target이 전부 `0`인 `ActuatorPositionCommand` |
-| 나머지 경로 | `Idle` |
+| `run()` 함수 뒤 | enable한 순간의 위치를 유지 |
+| 호밍 뒤 | home 자세를 유지 |
+| `set_command()` 함수가 `true`를 반환한 뒤 | 전달한 명령<br>다음 `set_command()` 호출이 `true`를 반환할 때까지 유지 |
+| `Running` 상태를 벗어난 뒤 | 마지막 명령 삭제<br>`Running` 상태로 돌아오면 enable한 순간의 위치를 유지 |
 
-앞의 두 경로는 자세가 갑자기 무너지지 않도록 SDK가 명령을 채우는 경우입니다. 나머지는 모두
-`Idle`이므로 actuator에 토크가 걸리지 않습니다.
+`Running` 상태로 돌아온 뒤에는 명령을 다시 전달하십시오.
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다. 명령 종류마다 파일이 하나씩입니다.
+> 5장의 내용은 다음 예제로 확인할 수 있습니다. 각 예제는 [6.5.1 명령 타입](#51-명령-타입)의 예시 값을 한 번 전달하고
+> `Ctrl-C`를 입력받을 때까지 유지합니다.
 >
-> - [`08_idle.cpp`](../../cpp/examples/08_idle.cpp): `Idle`과 `stop()`을 차례로 실행해 측정 전류와
->   속도의 차이를 출력하고, `Running` 상태를 벗어났다 복귀할 때 어느 명령에서 시작하는지 확인합니다.
-> - [`09_joint_position.cpp`](../../cpp/examples/09_joint_position.cpp): 정상 target, 동작 범위를
->   벗어난 target, NaN이 섞인 target을 차례로 전송해 세 검사 중 예외를 던지는 것이 하나뿐임을
->   확인합니다.
-> - [`10_joint_impedance.cpp`](../../cpp/examples/10_joint_impedance.cpp): 같은 16개 값을 두 명령
->   struct에 각각 대입해 전송하고, `controller_output_type`·`controller_output` 필드가 달라지는 것을 출력합니다.
-> - [`11_actuator_position.cpp`](../../cpp/examples/11_actuator_position.cpp): 측정 count에 offset을
->   더해 target을 만들고, target이 첫 cycle부터 로봇 핸드로 보내는 값에 그대로 반영되는 것과 `int32` 범위 검사를
->   확인합니다.
-> - [`12_actuator_effort.cpp`](../../cpp/examples/12_actuator_effort.cpp): 부호를 바꾸며 방향이
->   바뀌는 것을 출력하고, 상한보다 큰 값을 전송해 어느 값이 적용되는지 확인합니다.
+> - [`09_joint_position.cpp`](../../cpp/examples/09_joint_position.cpp): [6.4.2.1 Joint position controller](#421-joint-position-controller)의
+>   예시 값으로 controller를 설정하고, 관절의 target과 측정 각도를 출력합니다.
+> - [`10_joint_impedance.cpp`](../../cpp/examples/10_joint_impedance.cpp): [6.4.2.2 Joint impedance controller](#422-joint-impedance-controller)의
+>   예시 값으로 controller를 설정하고, 관절의 target과 측정 각도, 액추에이터의 측정 전류를 출력합니다.
+> - [`11_actuator_position.cpp`](../../cpp/examples/11_actuator_position.cpp): target이 controller를 거치지 않고
+>   송신되는 것을 출력합니다.
+> - [`12_actuator_effort.cpp`](../../cpp/examples/12_actuator_effort.cpp): 손가락이 막힐 때까지 굽혀지고, 액추에이터의
+>   setpoint와 측정 전류를 출력합니다.
 
 ## 6. Kinematics
 
-kinematics 함수는 joint 공간과 actuator 공간을 변환하는 free function입니다. [`Hand`](07_cpp_api_reference/hand.md#hand) 없이도 호출할 수
-있어, 명령을 전송하기 전에 target을 확인하거나 기록한 encoder 값을 나중에 joint 각도로 변환할
+kinematics 함수는 관절 공간과 액추에이터 공간을 변환하는 함수이고, [`Hand`](07_cpp_api_reference/hand.md#hand-클래스) 객체
+없이 호출합니다. 명령을 전달하기 전에 target을 확인하거나 기록한 엔코더 값을 나중에 관절 각도로 변환할
 때 사용합니다.
 
 ### 6.1 변환 함수
 
-변환 함수는 forward kinematics와 inverse kinematics 두 개이며, 입력과 출력의 단위가 서로
-반대입니다. 두 함수 모두 첫 인자로 `HandConfig`에 넣은 것과 같은 hand model을 받습니다.
+변환 함수의 첫 인자에는 [`HandModel`](07_cpp_api_reference/types_description.md#handmodel-열거형) 열거형 값을 전달합니다.
+입력과 출력의 길이는 첫 인자로 전달한 로봇 핸드 모델의
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-구조체) 구조체 필드 값입니다.
 
-| 함수 | 입력 | 출력 |
-|---|---|---|
-| [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | `HandModel`, `std::array<int, kActuatorCount>` encoder count | `std::array<double, kJointCount>`, rad |
-| [`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | `HandModel`, `std::array<double, kActiveJointCount>` rad | `std::array<int, kActuatorCount>`, encoder count |
+| 함수 | 입력 | 입력 길이 | 출력 | 출력 길이 |
+|---|---|---|---|---|
+| [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint-함수) | 엔코더 카운트 | `actuator_count` | rad | `joint_count` |
+| [`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator-함수) | rad | `active_joint_count` | 엔코더 카운트 | `actuator_count` |
 
-다음은 target을 actuator position으로 변환한 뒤 다시 joint 각도로 되돌리는 예입니다.
+변환 함수는 결과를 마지막 인자인 `std::vector` 변수에 씁니다. 메모리를 새로 할당하지 않도록, 출력 인자의
+`std::vector` 변수는 루프 밖에서 생성하고 루프 안에서 호출할 때마다 같은 변수를 전달하십시오.
+
+다음은 능동 관절(active joint) 각도를 액추에이터 위치로 변환한 뒤 다시 관절 각도로 변환하는 예입니다.
 
 ```cpp
-const auto encoder = ah2::ik_joint_to_actuator(config.hand_model, command.target);
-const auto joints  = ah2::fk_actuator_to_joint(config.hand_model, encoder);
+const ah2::HandModel hand_model = ah2::HandModel::Gen2;
+
+// 능동 관절 각도 [rad], 길이 active_joint_count
+const std::vector<double> active_joint = {
+    1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3
+   -0.2618, 0.0,    0.0,             // index   j1 j2 j3
+    0.2618, 0.0,    0.0,             // middle
+    0.0,    1.5708, 1.3963,          // ring
+    0.0,    1.5708, 1.3963};         // baby
+
+std::vector<int>    encoder;   // ik 결과
+std::vector<double> joints;    // fk 결과
+
+ah2::ik_joint_to_actuator(hand_model, active_joint, encoder);   // encoder 길이 actuator_count
+ah2::fk_actuator_to_joint(hand_model, encoder, joints);         // joints 길이 joint_count
 ```
 
-`get_state().joints.position_rad` 필드는 SDK가 `fk_actuator_to_joint()`로 채운 값입니다. 같은 encoder
-값을 직접 전달하면 같은 결과를 얻습니다.
+[`HandState`](07_cpp_api_reference/types_state.md#handstate-구조체) 구조체의 `actuators.position_count` 필드 값을
+`fk_actuator_to_joint()` 함수에 전달하면 같은 주기의 `joints.position_rad` 필드와 같은 결과를 얻습니다.
 
-### 6.2 Active joint와 passive joint
+### 6.2 능동 관절과 수동 관절
 
-active joint는 명령으로 각도를 지정하는 16개이고, passive joint는 지정 대상이 아닌 5개입니다.
-inverse kinematics 입력은 active joint 16개이고 forward kinematics 출력은 passive를 포함한
-21개이므로, 두 함수는 입력과 출력의 크기가 다릅니다. 배열 배치는 [API 레퍼런스](07_cpp_api_reference/types_description.md#배열-규칙)에
-있습니다.
+능동 관절은 관절 명령의 `target` 필드에 각도를 입력하는 관절입니다. 수동 관절(passive joint)은 관절 명령에 포함되지 않고,
+[`JointState`](07_cpp_api_reference/types_state.md#jointstate-구조체) 구조체에서 각도를 읽을 수만 있는 관절입니다.
+`HandDescription` 구조체의 `active_joints` 필드는 각 능동 관절의 관절 인덱스 목록입니다. 다음은 forward kinematics
+결과에서 능동 관절의 값을 읽어 명령을 만드는 예입니다.
 
-> [!IMPORTANT]
-> forward kinematics 결과를 명령의 `target` 필드에 그대로 대입할 수 없습니다. 크기가 21과 16으로 다르므로, passive
-> joint를 제거하지 않고 전달하면 의도한 자세와 다른 명령이 전송됩니다.
+```cpp
+const ah2::HandModel hand_model = ah2::HandModel::Gen2;
+const ah2::HandDescription& description = ah2::get_description(hand_model);
+const std::vector<int> encoder(description.actuator_count, 1000);   // 기록한 엔코더 카운트
+
+std::vector<double> joints;
+ah2::fk_actuator_to_joint(hand_model, encoder, joints);
+
+ah2::JointPositionCommand command(description);
+for (std::size_t j = 0; j < description.active_joint_count; ++j) {
+  command.target[j] = joints[description.active_joints[j]];
+}
+```
+
+> [!WARNING]
+> forward kinematics 결과를 명령의 `target` 필드에 대입할 때는 `active_joints` 필드의 관절 인덱스로 값을 읽으십시오.
+> 처음부터 `active_joint_count` 필드 값만큼 복사하면 엄지 뒤 손가락부터 다른 관절에 값이 대입되어 로봇 핸드가 의도와 다른
+> 자세로 움직입니다.
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다.
+> 6장의 내용은 다음 예제로 확인할 수 있습니다.
 >
-> - [`13_kinematics.cpp`](../../cpp/examples/13_kinematics.cpp): target을 actuator로 변환한 뒤 다시
->   joint로 되돌려 왕복 오차를 출력합니다. 같은 비교를 앞 16개 항목으로 수행한 결과도 함께 출력하므로
->   두 인덱스 공간의 차이가 수치로 나타납니다. 변환 부분은 로봇 핸드 없이도 실행됩니다.
+> - [`13_kinematics.cpp`](../../cpp/examples/13_kinematics.cpp): target을 액추에이터 위치로 변환한 뒤 다시
+>   관절 각도로 변환해 각 배열의 길이와 왕복 오차를 출력합니다. 변환 부분은 로봇 핸드 없이도 실행됩니다. 로봇 핸드가
+>   연결되어 있으면 `joints.position_rad` 필드가 엔코더 카운트의 forward kinematics 결과와 같은 것을 `Ctrl-C`를 입력받을
+>   때까지 출력합니다.
 
 ## 7. HandState
 
-[`HandState`](07_cpp_api_reference/types_state.md#handstate)는 로봇 핸드에서 읽은 값을 한 구조체에 모은 것이며, [`get_state()`](07_cpp_api_reference/hand.md#handget_state)가 반환합니다.
-호출은 다음 한 줄입니다.
+[`HandState`](07_cpp_api_reference/types_state.md#handstate-구조체) 구조체는 액추에이터, 관절, 촉각 센서, 명령의
+상태를 포함하며, [`get_state()`](07_cpp_api_reference/hand.md#handget_state) 함수로 값을 읽습니다.
+
+메모리를 새로 할당하지 않도록, `HandState` 객체는 루프 밖에서 생성하고 루프 안에서 매 주기 `get_state()` 함수에
+전달하십시오. 다음은 `HandState` 객체를 만들고 매 주기 읽는 예입니다.
 
 ```cpp
-const ah2::HandState state = hand.get_state();
+ah2::HandState state(hand.get_description());   // 루프 밖에서 생성
+
+while (running) {
+  hand.get_state(state);
+  // state의 필드를 읽습니다
+}
 ```
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `timestamp` | `std::int64_t` | 그 cycle의 시각 |
-| `actuators` | [`ActuatorState`](07_cpp_api_reference/types_state.md#actuatorstate) | actuator 16개의 위치·속도·전류 |
-| `joints` | [`JointState`](07_cpp_api_reference/types_state.md#jointstate) | joint 21개의 각도·속도·추정 토크 |
-| `tactile` | [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) | 촉각 센서 값 |
-| `commanded` | [`CommandedState`](07_cpp_api_reference/types_state.md#commandedstate) | 이번 cycle의 명령 입력과 출력 |
+| `timestamp` | `std::int64_t` | `get_state()` 함수가 읽은 주기의 시각 [ns, `CLOCK_REALTIME`] |
+| `actuators` | [`ActuatorState`](07_cpp_api_reference/types_state.md#actuatorstate-구조체) | 액추에이터마다 위치·속도·전류 |
+| `joints` | [`JointState`](07_cpp_api_reference/types_state.md#jointstate-구조체) | 관절마다 각도·속도·추정 토크 |
+| `tactile` | [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate-클래스) | 촉각 센서 값 |
+| `commanded` | [`CommandedState`](07_cpp_api_reference/types_state.md#commandedstate-구조체) | 이번 주기의 명령과 액추에이터에 송신한 값 |
 
-`timestamp` 필드는 `CLOCK_REALTIME` 기준 epoch ns이며, `0`이면 아직 값이 없다는 뜻입니다. rosbag과
-시각을 맞추는 용도이고, 주기 측정에는 `last_period_ms` 필드를 사용하십시오. snapshot이 얼마나 지난
-값인지 판단하려면 `get_state()`를 호출한 monotonic 시각을 애플리케이션이 함께 기록하십시오.
+`get_state()` 함수와 [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) 함수는 각각 호출한 순간의
+최신 값을 읽습니다. `get_state()`·`get_diagnostics()` 함수를 연달아 호출해도 두 호출 사이에 다음 주기가 시작되면 서로 다른 주기의 값을 읽습니다.
 
-`get_state()`와 [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)는 각각 최신
-버퍼를 개별적으로 읽습니다. 두 호출 사이에 cycle이 하나 경과할 수 있으므로, 양쪽 값을 비교할
-때는 한 번 읽은 결과를 재사용하십시오.
+### 7.1 액추에이터와 관절
 
-### 7.1 ActuatorState
+`actuators` 필드(`ActuatorState` 구조체)는 액추에이터별 측정값이고,
+`joints` 필드(`JointState` 구조체)는 액추에이터 값을 kinematics로 관절
+공간으로 변환한 값입니다. 배열 순서와 관절 위치 그림은 [1.2 관절과 액추에이터](01_specification.md#2-관절과-액추에이터)에
+있습니다.
 
-`actuators` 필드는 actuator별 측정값입니다. 배열 순서는 [1.2.3 Actuator](01_specification.md#23-actuator)에 있습니다.
+| 필드 | 타입 | 단위 | 길이 |
+|---|---|---|---|
+| `actuators.position_count` | `std::vector<std::int32_t>` | 엔코더 카운트 | `actuator_count` |
+| `actuators.velocity_rpm` | `std::vector<std::int32_t>` | rpm | `actuator_count` |
+| `actuators.current_mA` | `std::vector<std::int16_t>` | mA | `actuator_count` |
+| `joints.position_rad` | `std::vector<double>` | rad | `joint_count` |
+| `joints.velocity_rad_s` | `std::vector<double>` | rad/s | `joint_count` |
+| `joints.effort_Nm` | `std::vector<double>` | N·m | `joint_count` |
 
-| 필드 | 타입 | 단위 |
-|---|---|---|
-| `actuators.position_count` | `std::array<std::int32_t, kActuatorCount>` | encoder count |
-| `actuators.velocity_rpm` | `std::array<std::int32_t, kActuatorCount>` | rpm |
-| `actuators.current_mA` | `std::array<std::int16_t, kActuatorCount>` | mA |
+다음은 액추에이터와 관절의 모든 필드를 이름과 함께 한 줄에 하나씩 출력하는 예입니다.
 
-### 7.2 JointState
+```cpp
+const ah2::HandDescription& description = hand.get_description();
+ah2::HandState state(description);
 
-`joints` 필드는 actuator 값을 kinematics로 joint 공간에 옮긴 값이며, passive joint를 포함해 21개입니다. joint
-위치 그림과 배열 순서는 [1.2 Joint와 actuator](01_specification.md#2-joint와-actuator)에, 두 공간의 변환은
-[6. Kinematics](#6-kinematics)에 있습니다.
+hand.get_state(state);
 
-| 필드 | 타입 | 단위 |
-|---|---|---|
-| `joints.position_rad` | `std::array<double, kJointCount>` | rad |
-| `joints.velocity_rad_s` | `std::array<double, kJointCount>` | rad/s |
-| `joints.effort_Nm` | `std::array<double, kJointCount>` | N·m |
+std::printf("%-16s %14s %12s %10s\n", "actuator", "position_count", "velocity_rpm", "current_mA");
+for (std::size_t i = 0; i < description.actuator_count; ++i) {
+  std::printf("%-16s %14d %12d %10d\n", description.actuator_names[i].c_str(),
+              state.actuators.position_count[i], state.actuators.velocity_rpm[i],
+              state.actuators.current_mA[i]);
+}
+std::printf("%-16s %12s %14s %9s\n", "joint", "position_rad", "velocity_rad_s", "effort_Nm");
+for (std::size_t j = 0; j < description.joint_count; ++j) {
+  std::printf("%-16s %12.3f %14.3f %9.3f\n", description.joint_names[j].c_str(),
+              state.joints.position_rad[j], state.joints.velocity_rad_s[j], state.joints.effort_Nm[j]);
+}
+```
+
+액추에이터와 관절마다 열 이름 줄이 먼저 출력되고, 열 이름 줄 아래에 액추에이터가 `actuator_count`줄, 관절이 `joint_count`줄
+출력됩니다. 열 이름은 필드 이름이며 이름 끝에 단위가 있습니다. 다음은 출력의 일부이며 값은 예시입니다.
+
+```text
+actuator         position_count velocity_rpm current_mA
+thumb_actuator0           10240            0         42
+thumb_actuator1           -3584            0        -18
+...
+joint            position_rad velocity_rad_s effort_Nm
+thumb_joint0            0.200          0.000     0.012
+...
+thumb_joint4            0.410          0.000       nan
+...
+```
 
 > [!IMPORTANT]
-> `joints.effort_Nm` 필드는 actuator 전류에서 모터 토크 상수를 고려하여 추정한 joint 토크입니다. 구동부의
-> 손실과 마찰은 반영하지 않으며, passive joint인 joint4에서는 NaN입니다.
+> `joints.effort_Nm` 필드는 액추에이터 전류로 계산한 값입니다. 액추에이터의 손실과 마찰은 반영하지 않으므로 실제 관절
+> 토크와 다를 수 있습니다. 수동 관절(passive joint)인 `joint4`에서는 NaN입니다.
 
-### 7.3 TactileState
+### 7.2 TactileState
 
-`state.tactile` 필드는 finger와 palm의 taxel 값입니다. 센서가 전송한 raw 값을
-`std::int32_t`에 그대로 담은 값이라 단위도 정규화도 없습니다. tactile bias를 설정하면 raw 값 대신
-bias와의 차이를 담습니다.
+`state.tactile` 필드(`TactileState` 클래스)는 손가락과 손바닥의
+taxel마다 센서에서 수신한 raw 값(`std::int32_t`, 단위 없음)입니다. taxel을 누르는 힘이 클수록 값이 커집니다.
 
-| 필드 | 크기 | 설명 |
-|---|---|---|
-| `tactile.fingers` | `kFingerCount` × `kTactileTaxelsPerFinger` (5 × 17) | finger 인덱스는 [`Finger`](07_cpp_api_reference/types_description.md#enum-finger) enum 순서 |
-| `tactile.palm` | `kPalmTactileCount` (58) | palm1 upper 20 + lower 20 + palm2 18 |
+#### 7.2.1 영역별 값
 
-taxel 번호 그림과 필드 인덱스의 대응은 [1.3 Tactile 센서](01_specification.md#3-tactile-센서)에 있습니다.
+촉각 값은 촉각 영역별로 읽습니다. 촉각 영역은
+[`TactileArea`](07_cpp_api_reference/types_description.md#tactilearea-열거형) 값
+(`Thumb`·`Index`·`Middle`·`Ring`·`Baby`·`Palm`)으로 지정하고, 로봇 핸드 모델마다 제공하는 촉각 영역은
+[`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-구조체) 구조체의 `tactile_areas` 필드로
+확인합니다. 다음은 `tactile_areas` 필드의 모든 촉각 영역을 영역
+이름과 함께 출력하는 예입니다.
 
-접촉 판정 임계값은 SDK가 기준을 제시하지 않습니다. 접촉이 없는 상태의 값을 tactile bias로 설정하고
-bias와의 차이를 확인하십시오.
+```cpp
+const ah2::HandDescription& description = hand.get_description();
+ah2::HandState state(description);
+hand.get_state(state);
+
+// 첫 줄: taxel이 가장 많은 영역까지의 인덱스
+std::size_t max_taxels = 0;
+for (ah2::TactileArea area : description.tactile_areas) {
+  max_taxels = std::max(max_taxels, state.tactile[area].size());
+}
+std::printf("%-6s", "area");
+for (std::size_t i = 0; i < max_taxels; ++i) {
+  std::printf(" %6zu", i);
+}
+std::printf("\n");
+
+for (ah2::TactileArea area : description.tactile_areas) {
+  std::printf("%-6s", ah2::to_string(area));
+  for (std::int32_t value : state.tactile[area]) {
+    std::printf(" %6d", value);
+  }
+  std::printf("\n");
+}
+```
+
+첫 줄에 taxel 인덱스가 출력되고, 첫 줄 아래에 촉각 영역 하나가 한 줄로 출력됩니다. 각 줄에는 영역의 taxel 값이 인덱스
+순서대로 출력됩니다. 다음은 출력의 일부이며 값은 예시입니다.
+
+```text
+area        0      1      2      3      4      5 ...
+Thumb     512    498    530    521    507    515 ...
+Index     488    502   1840   2213    495    510 ...
+...
+Palm      530    519    524    508    511    527 ...
+```
+
+#### 7.2.2 Taxel 하나의 값
+
+taxel 하나는 촉각 영역과 영역 안의 인덱스로 읽습니다. 다음은 검지 영역의 7번 taxel을 읽는 예입니다.
+
+```cpp
+const std::int32_t value = state.tactile[ah2::TactileArea::Index][7];   // 검지 영역의 7번 taxel
+```
+
+[1.3 촉각 센서](01_specification.md#3-촉각-센서)의 그림에 적힌 taxel 번호가 영역 안의 인덱스입니다.
+
+#### 7.2.3 Bias 제거
+
+촉각 raw 값에서 bias를 제거하려면 아무것도 닿지 않은 상태에서
+[`set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) 함수를 호출합니다. 다음은 bias를
+설정한 뒤 bias를 뺀 값과 설정된 bias를 읽는 예입니다.
 
 ```cpp
 // 아무것도 로봇 핸드에 닿지 않은 상태에서 호출합니다
 hand.set_tactile_bias();
 
-// 다음 cycle부터 적용되므로 한 cycle 뒤에 읽습니다
+// 다음 주기부터 적용되므로 10 ms 기다린 뒤 읽습니다
 std::this_thread::sleep_for(std::chrono::milliseconds(10));
-const HandState state = hand.get_state();            // tactile 필드는 bias와의 차이
-const TactileState bias = hand.get_tactile_bias();   // 빼고 있는 값
+ah2::HandState state(hand.get_description());
+hand.get_state(state);                                    // tactile 필드는 raw 값에서 bias를 뺀 값
+const ah2::TactileState bias = hand.get_tactile_bias();   // 설정된 촉각 bias
 ```
 
-| 호출 | 결과 |
-|---|---|
-| [`set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) | 요청만 하고 바로 반환합니다. 다음 cycle의 raw 값이 bias가 됩니다 |
-| [`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) | 요청만 하고 바로 반환합니다. 다음 cycle부터 bias가 `0`입니다 |
-| [`get_tactile_bias()`](07_cpp_api_reference/hand.md#handget_tactile_bias) | 지금 빼고 있는 값을 반환합니다. 설정하지 않았으면 모두 `0`입니다 |
+- 다음 주기부터 `state.tactile` 필드는 taxel마다 raw 값에서 bias를 뺀 값이며, 음수일 수 있습니다.
+- bias는 [`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) 함수를 호출할 때까지 유지되고
+  `disconnect()`·`clear_fault()` 뒤에도 남습니다.
+- `set_tactile_bias()`·`reset_tactile_bias()` 함수는 `Connected`·`Running` 상태에서 요청을 허용하고 `true`를
+  반환합니다. 그 밖의 상태에서는 요청을 거부하고 `false`를 반환합니다.
 
-bias가 적용된 cycle부터 `state.tactile` 필드는 taxel마다 raw 값에서 bias를 뺀 값이며, 이 값은
-음수일 수 있습니다. bias가 적용되면 log에 `tactile bias set` 줄이 남습니다. bias는
-`reset_tactile_bias()`를 호출할 때까지 유지되고 `reconnect()`와 `disconnect()` 뒤에도 남습니다.
+### 7.3 CommandedState
 
-두 함수는 `Connected`·`Running`·`Stopped`에서 호출할 수 있고 토크가 필요하지 않습니다.
-`set_tactile_bias()`는 state를 수신하지 못하는 동안 `CommunicationLost` 예외를 던집니다.
-
-> [!NOTE]
-> bias는 한 cycle의 값이라 그 순간의 noise가 함께 들어갑니다. 온도와 오래 쥐고 있던 상태도 값을
-> 바꾸므로, 오래 실행하는 애플리케이션은 접촉이 없을 때 `set_tactile_bias()`를 다시 호출하십시오.
-
-### 7.4 CommandedState
-
-`commanded` 필드는 마지막으로 받은 명령과 그 적용 여부를 담습니다.
+`commanded` 필드(`CommandedState` 구조체)는 이번 주기에 로봇 핸드를 제어하는 명령과
+액추에이터에 송신한 값을 포함합니다.
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `commanded.selected_source` | [`CommandSource`](07_cpp_api_reference/types_state.md#enum-commandsource) | 제어 주체 |
-| `commanded.controller_input_mode` | [`CommandMode`](07_cpp_api_reference/types_command.md#enum-commandmode) | 마지막으로 받은 명령의 종류 |
-| `commanded.controller_input` | `std::array<double, 16>` | 마지막으로 받은 명령의 `target` |
-| `commanded.controller_output_type` | [`OutputType`](07_cpp_api_reference/types_state.md#enum-outputtype) | `controller_output` 값의 종류 |
-| `commanded.controller_output` | `std::array<double, 16>` | 명령을 변환해 로봇 핸드로 보내는 최종 값(actuator 위치나 effort) |
+| `commanded.command_mode` | [`CommandMode`](07_cpp_api_reference/types_command.md#commandmode-열거형) | 명령 구조체의 종류<br>`Idle`·`JointPosition`·`JointImpedance`·`ActuatorPosition`·`ActuatorEffort` |
+| `commanded.target` | `std::vector<double>` | 명령의 `target` 필드 값<br>관절 명령: 길이 `active_joint_count`, 능동 관절(active joint) 순서<br>액추에이터 명령: 길이 `actuator_count`, 액추에이터 순서<br>`Idle`: 길이 0 |
+| `commanded.setpoint_mode` | [`SetpointMode`](07_cpp_api_reference/types_state.md#setpointmode-열거형) | `setpoint` 필드 값의 종류<br>`None`: 송신 값 없음<br>`ActuatorPosition`: 액추에이터 위치 [엔코더 카운트]<br>`ActuatorEffort`: 액추에이터 effort [정격 전류의 0.1%] |
+| `commanded.setpoint` | `std::vector<double>` | SDK가 명령으로 계산해 액추에이터에 송신한 목표 값<br>길이: `actuator_count`<br>순서: 액추에이터 순서 |
+| `commanded.source` | [`CommandSource`](07_cpp_api_reference/types_state.md#commandsource-열거형) | 이번 주기에 로봇 핸드를 제어하는 주체<br>`None`: 송신 값 없음(`Connected` 상태, stop을 송신하지 않는 `Faulted` 상태)<br>`Command`: `set_command()` 함수에 전달한 명령<br>`Internal`: SDK 자체 동작 |
 
-#### 7.4.1 제어 주체(`selected_source`)
+`source` 필드 값이 `Command`가 아니면 `target`·`setpoint` 필드는 NaN입니다.
 
-| `selected_source` | 명령 적용 | 상황 |
-|---|---|---|
-| `Command` | 적용됨 | `lifecycle` 값이 `Running`이고 homing을 마침 |
-| `Internal` | 적용 안 됨 | `lifecycle` 값이 `Stopped`, homing 진행 중, homing 전 |
-| `None` | 적용 안 됨 | `lifecycle` 값이 `Connected`·`Faulted` |
-
-명령이 적용되지 않은 cycle에는 `controller_input_mode` 필드가 명령의 종류를 유지하고, `controller_output_type`
-필드는 `None`이며, `controller_input`·`controller_output` 필드는 모두 NaN입니다.
-
-#### 7.4.2 명령 입력과 controller 출력(`controller_input`·`controller_output`)
-
-명령이 적용된 cycle(`selected_source` 값이 `Command`)에는 명령의 종류에 따라 다음 값이 담깁니다.
-
-| 보낸 명령 | `controller_input_mode` | `controller_input` | `controller_output_type` | `controller_output` |
-|---|---|---|---|---|
-| [`JointPositionCommand`](07_cpp_api_reference/types_command.md#jointpositioncommand) | `JointPosition` | 동작 범위 안으로 투영한 active joint 각도[rad] | `ActuatorPosition` | actuator 위치[encoder count] |
-| [`JointImpedanceCommand`](07_cpp_api_reference/types_command.md#jointimpedancecommand) | `JointImpedance` | 동작 범위 안으로 투영한 active joint 각도[rad] | `ActuatorEffort` | actuator effort[정격 전류의 0.1%] |
-| [`ActuatorPositionCommand`](07_cpp_api_reference/types_command.md#actuatorpositioncommand) | `ActuatorPosition` | actuator 위치[encoder count] | `ActuatorPosition` | actuator 위치[encoder count] |
-| [`ActuatorEffortCommand`](07_cpp_api_reference/types_command.md#actuatoreffortcommand) | `ActuatorEffort` | actuator effort[정격 전류의 0.1%] | `ActuatorEffort` | actuator effort[정격 전류의 0.1%] |
-| [`Idle`](07_cpp_api_reference/types_command.md#idle) | `Idle` | 모두 NaN | `ActuatorEffort` | 모두 `0` |
-
-- `controller_input` 필드는 joint 명령이면 active joint 순서이고, 그 밖에는 actuator 순서입니다.
-  `controller_output` 필드는 actuator 순서입니다.
-- joint 명령은 finger별 [동작 범위](12_workspace_limits.md) 안으로 투영됩니다.
-- 정격 전류는 400 mA이고, effort `1000`이 100%입니다.
-- 명령이 로봇 핸드로 보내는 값으로 바뀌는 과정은 [5.1 명령 타입](#51-명령-타입)에 있습니다.
-
-다음은 로봇 핸드로 보낸 actuator 위치를 읽어 측정 위치와의 오차를 계산하는 예입니다.
-
-```cpp
-if (state.commanded.controller_output_type == ah2::OutputType::ActuatorPosition) {
-  const double error = state.commanded.controller_output[0] - state.actuators.position_count[0];
-}
-```
-
-추종을 확인할 때는 같은 공간끼리 비교하십시오. `controller_output_type`이 `ActuatorPosition`일 때의
-`controller_output` 필드와 `state.actuators.position_count` 필드가 짝입니다. rad 단위인 joint 명령의
-`controller_input` 값에서 encoder count를 빼면 의미가 없습니다.
-
-effort 계열은 짝이 없습니다. `controller_output_type`이 `ActuatorEffort`일 때 `controller_output` 값은 정격
-전류의 0.1% 단위이고 측정값 `actuators.current_mA` 필드는 mA라, 두 값을 직접 비교할 수 없습니다.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/command/command_flow_dark.svg">
+  <img src="../assets/command/command_flow.svg" alt="명령 종류별로 거치는 controller와 액추에이터에 송신하는 값">
+</picture>
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다.
+> 7장의 내용은 다음 예제로 확인할 수 있습니다.
 >
-> - [`14_read_state.cpp`](../../cpp/examples/14_read_state.cpp): 필드를 차례로 출력하며 `run()`을
->   호출하기 전에 `controller_output_type` 필드가 `None`인 것과 두 호출이 각각 버퍼를 개별적으로
->   읽는 것을 확인합니다.
-> - [`15_tactile.cpp`](../../cpp/examples/15_tactile.cpp): 접촉이 없는 상태에서 `set_tactile_bias()`로
->   bias를 설정하고, 이후 bias와의 차이를 finger와 palm 영역별로 갱신해 출력합니다. 토크를 걸지 않습니다.
+> - [`14_read_state.cpp`](../../cpp/examples/14_read_state.cpp): `run()` 함수를 호출하기 전의 `setpoint_mode`
+>   필드를 출력한 뒤, [6.5.1.1 Joint position](#511-joint-position)의 예시 값을 한 번 전달하고 `Ctrl-C`를 입력받을
+>   때까지 전달한 target, 적용된 target, 측정 값을 갱신해 출력합니다.
+> - [`15_tactile.cpp`](../../cpp/examples/15_tactile.cpp): 접촉이 없는 상태에서 `set_tactile_bias()` 함수로
+>   bias를 설정하고, 이후 bias와의 차이를 손가락과 손바닥 영역별로 갱신해 출력합니다. 토크를 걸지 않습니다.
 
 ## 8. Diagnostics
 
-[`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics)는 SDK와 제어·통신 루프의 상태를 한 구조체에 모은 것이며, [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)가 반환합니다.
-호출은 다음 한 줄입니다.
+[`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics-구조체) 구조체는 로봇 핸드와 제어·통신 루프의 상태를
+한 구조체에 모은 것이며, [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) 함수로 값을 읽습니다.
+
+메모리를 새로 할당하지 않도록, `Diagnostics` 객체는 루프 밖에서 생성하고 루프 안에서 `get_diagnostics()` 함수에
+전달하십시오. 다음은 `Diagnostics` 객체를 생성하고 루프에서 `alert` 필드를 확인하는 예입니다.
 
 ```cpp
-const ah2::Diagnostics diag = hand.get_diagnostics();
-```
+ah2::Diagnostics diagnostics(hand.get_description());   // 루프 밖에서 생성
 
-제어·통신 루프가 정상적으로 동작하는 동안 각 필드는 Expected 열의 값을 가집니다. 값이 다르면
-If not 열의 절을 보십시오.
-
-| 필드 | 기대 값 | 아니면 |
-|---|---|---|
-| `lifecycle` | `Running` | [9.4 Faulted에서 복구](#94-faulted에서-복구) |
-| `homing_state` | `Succeeded` | [3. Homing](#3-homing) |
-| `nan_command_count` | 늘지 않음 | [5.2 검사와 clamp](#52-검사와-clamp) |
-| `actuator_health` | fault 없음 | [8.1 Actuator fault](#81-actuator-fault) |
-
-제어·통신 루프의 상태는 다음 네 필드로 확인합니다.
-
-| 필드 | 설명 |
-|---|---|
-| `control_cycles` | 제어·통신 루프 누적 cycle |
-| `deadline_misses` | 계산 시간이 목표 주기를 넘긴 cycle 누적 |
-| `last_period_ms` | cycle 시작 사이의 간격 |
-| `last_compute_ms` | 마지막 cycle의 계산 시간(RX→FK→IK→TX) |
-
-제어·통신 루프의 동작 여부는 `control_cycles`와 `state.timestamp` 필드를 함께 확인합니다. 양쪽이
-함께 증가하면 정상이고, 모두 정지하면 `lifecycle` 값이 `Faulted`이거나 제어·통신 루프가 중단된
-상태이며, `timestamp` 값이 `0`이면 아직 유효한 state가 없습니다. 두 값은 `Faulted`가 아닌 동안
-프레임 수신 여부와 무관하게 매 cycle 갱신되므로 RX 생존의 근거가 되지 않습니다. RX가 중단되면 약
-100 ms 후 `lifecycle` 값이 `Faulted`로 전이하고, 전이 시점부터 양쪽이 정지하며 자동 재연결 중에도
-정지 상태를 유지합니다.
-
-주기 준수 여부는 `deadline_misses` 필드로 확인합니다. 500 Hz면 목표 주기가 2 ms이고, 계산 시간이 목표
-주기를 넘긴 cycle이 누적됩니다. 순간적으로 급증한 값보다 일정 구간의 증가율을 확인하십시오.
-증가율은 두 값의 증분으로 계산합니다.
-
-```text
-miss_rate = Δdeadline_misses / Δcontrol_cycles
-```
-
-임계값은 CPU·payload·controller와 허용 위험에 따라 달라지므로 SDK가 기준을 제시하지 않습니다.
-
-### 8.1 Actuator fault
-
-actuator fault는 `actuator_health` 필드의 `fault` 배열에 actuator마다 담깁니다. 다음은 fault가 발생한
-actuator를 출력하는 예입니다.
-
-```cpp
-const auto diag = hand.get_diagnostics();
-
-for (std::size_t i = 0; i < ah2::kActuatorCount; ++i) {
-  const auto fault = diag.actuator_health.fault[i];
-  if (fault != ah2::ActuatorFault::None) {
-    std::cerr << "actuator " << i << ": " << ah2::to_string(fault) << '\n';
+while (running) {
+  hand.get_diagnostics(diagnostics);
+  if (diagnostics.alert != ah2::Alert::None) {
+    std::cerr << ah2::to_string(diagnostics.alert) << ", error_code " << diagnostics.error_code << '\n';
   }
 }
 ```
 
-fault가 발생한 actuator는 제어·통신 루프가 fault reset을 반복 시도합니다. fault가 있거나
-enable되지 않은 actuator는 명령 적용 대상에서 mask됩니다. 그 actuator로 보내는 위치는 측정 위치로
-대체되고 effort는 `0`이 됩니다. 보내는 위치를 `0`으로 떨어뜨리면 로봇 핸드가 급격히 움직이기 때문입니다.
+`Diagnostics` 구조체의 필드는 다음과 같습니다. `Running` 상태에서 제어·통신 루프가 정상적으로 동작하면 각 필드는 정상 값
+열의 값을 가집니다.
 
-다만 fault가 발생해도 SDK는 스스로 정지하지 않습니다. 대응은 애플리케이션이 결정합니다. 값의 종류는
-[`ActuatorFault`](07_cpp_api_reference/types_state.md#enum-actuatorfault) enum에, fault가 보고됐을 때 남는 log와 조치는
-[오류 메시지의 E504](13_error_messages.md#6-e5xx-hardwarefault)에 있습니다.
+| 필드 | 타입 | 설명 | 정상 값 |
+|---|---|---|---|
+| `alert` | [`Alert`](07_cpp_api_reference/types_diagnostics.md#alert-열거형) | 알림 수준 | `None` |
+| `lifecycle` | [`HandLifecycle`](07_cpp_api_reference/types_state.md#handlifecycle-열거형) | 현재 lifecycle | `Running` |
+| `homing_state` | [`HomingState`](07_cpp_api_reference/types_state.md#homingstate-열거형) | 호밍 진행 상황 | `Succeeded` |
+| `error_code` | `std::uint16_t` | `Faulted` 상태로 전환한 원인의 error code | `0` |
+| `actuator_health` | [`std::vector<ActuatorHealth>`](07_cpp_api_reference/types_diagnostics.md#actuatorhealth-구조체) | 액추에이터별 상태 | 모든 액추에이터의 `actuator_error_code`와 `issue`가 `None` |
+| `comms_health` | [`CommsHealth`](07_cpp_api_reference/types_diagnostics.md#commshealth-구조체) | 데이터 종류별 수신·송신 상태와 주기 | `receive_status`와 `transmit_status`의 모든 값이 `Ok` |
+| `loop_health` | [`LoopHealth`](07_cpp_api_reference/types_diagnostics.md#loophealth-구조체) | 제어·통신 루프의 주기와 처리 시간 | `period_ms` 2 ms 근처 |
+| `rejected_command_count` | `std::uint64_t` | 값 검사에서 거부된 명령의 누적 개수 | 증가하지 않는 값 |
 
-`disabled_actuators` 필드에 지정한 인덱스는 보고 자체가 이루어지지 않으므로, 지정한 목록을 함께 남겨야
-"정상이어서 fault가 없는 actuator"와 "보고 대상이 아닌 actuator"를 구분할 수 있습니다.
+### 8.1 알림 수준
 
-### 8.2 Diagnostics 기록
+`alert` 필드는 다른 필드에서 감지한 문제의 알림 수준입니다. `alert` 필드 값이 `None`이 아니면 다음 표의 조건에 해당하는
+필드에서 원인을 확인합니다. `Disconnected` 상태에서는 언제나 `None`입니다.
 
-진단 기록은 나중에 원인을 추적하기 위한 것이므로, 다음 항목을 같은 시각에 남기십시오.
+| 값 | 조건 |
+|---|---|
+| `Error` | `lifecycle`: `Faulted`<br>`transmit_status`: `Failed`<br>액추에이터 데이터의 `receive_status`: `Lost`·`Inactive`<br>`issue`: `None`이 아닌 액추에이터<br>`Running` 상태에서 `enabled`: `false`인 액추에이터 |
+| `Warn` | `actuator_error_code`: `None`이 아닌 액추에이터<br>촉각 데이터의 `receive_status`: `Lost`·`Inactive`<br>`period_ms`: 3 ms 이상 |
+| `None` | `Error`·`Warn` 조건에 하나도 해당하지 않는 경우 |
 
-- `state.timestamp` 필드와 읽은 시점의 monotonic 시각
-- [`ActuatorState`](07_cpp_api_reference/types_state.md#actuatorstate)의 position·velocity·current
-- [`JointState`](07_cpp_api_reference/types_state.md#jointstate)의 position
-- `state.commanded` 필드 전체
-- 함께 읽은 `Diagnostics` 전체
-- [`get_max_effort()`](07_cpp_api_reference/hand.md#handget_max_effort)와
-  [`get_controller_config()`](07_cpp_api_reference/hand.md#handget_controller_config)가 반환하는 설정값
+### 8.2 Lifecycle
 
-한 번의 호출로 얻은 `Diagnostics`에는 두 시점이 섞여 있으므로, 기록을 맞출 때는 cycle 번호가 아니라
-`state.timestamp` 필드와 monotonic 시각을 사용하십시오.
+`lifecycle` 필드는 [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle) 함수가 반환하는 값과 같은 현재
+lifecycle입니다. 상태별 의미와 전이는 [6.2 Lifecycle](#2-lifecycle)에 있습니다. `Faulted` 상태이면 원인을 `error_code`
+필드로 확인합니다.
 
-`controller_output` 필드는 `controller_output_type` 필드와 함께 기록하십시오. `controller_output` 값의 단위가
-`controller_output_type`에 따라 달라지고, `controller_output_type`이 `None`이면 명령이 적용되지 않은 cycle이라
-명령을 변환한 값이 없습니다. 이때 NaN인 `controller_output` 값을 `0`으로 바꿔 기록하면 무토크 명령과 구분되지 않습니다.
+### 8.3 호밍 상태
+
+`homing_state` 필드는 호밍 진행 상황입니다. 호밍 절차는 [6.3 호밍](#3-호밍)에 있습니다.
+
+| 값 | 의미 |
+|---|---|
+| `NotRun` | 호밍을 수행하지 않은 상태. `connect()` 함수 호출 직후와 `Faulted` 상태에서 `clear_fault()` 함수를 호출한 뒤 |
+| `InProgress` | 호밍 진행 중 |
+| `Succeeded` | 호밍 완료<br>`lifecycle`이 `Running`이면 `set_command()` 함수가 명령을 허용하는 값 |
+| `Failed` | 호밍 실패 |
+
+### 8.4 Error code
+
+`error_code` 필드는 로봇 핸드를 `Faulted` 상태로 전환한 원인의 error code이고, `Faulted` 상태가 아니면 `0`입니다. error
+code별 원인과 조치는 [13. 오류 메시지와 조치](13_error_messages.md)에 있습니다. `error_code` 필드 값을
+[`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect-함수) 함수에 전달하면 다시 시도해 복구할 수 있는
+실패인지 판단합니다([6.9.1 예외](#91-예외)).
+
+### 8.5 액추에이터 상태
+
+`actuator_health` 필드는 `ActuatorHealth` 구조체의
+vector이고, 원소는 액추에이터 순서이며 길이는 `actuator_count` 필드 값입니다.
+
+#### 8.5.1 상태 값
+
+| 필드 | 타입 | 설명 | 정상 값 |
+|---|---|---|---|
+| `enabled` | `bool` | 액추에이터가 enable된 상태인지 여부 | `Running` 상태: `true`<br>그 밖의 상태: `false` |
+| `actuator_error_code` | [`ActuatorErrorCode`](07_cpp_api_reference/types_diagnostics.md#actuatorerrorcode-열거형) | 액추에이터가 현재 보고하는 오류 | `None` |
+| `issue` | [`ActuatorIssue`](07_cpp_api_reference/types_diagnostics.md#actuatorissue-열거형) | SDK가 액추에이터별로 감지해 기록한 문제 | `None` |
+
+다음은 문제가 있는 액추에이터를 출력하는 예입니다.
+
+```cpp
+const ah2::HandDescription& description = hand.get_description();
+ah2::Diagnostics diagnostics(description);
+hand.get_diagnostics(diagnostics);
+
+std::printf("%-16s %-21s %s\n", "actuator", "issue", "actuator_error_code");
+for (std::size_t i = 0; i < description.actuator_count; ++i) {
+  const ah2::ActuatorHealth& actuator = diagnostics.actuator_health[i];
+  if (actuator.issue != ah2::ActuatorIssue::None ||
+      actuator.actuator_error_code != ah2::ActuatorErrorCode::None) {
+    std::printf("%-16s %-21s %s\n", description.actuator_names[i].c_str(),
+                ah2::to_string(actuator.issue), ah2::to_string(actuator.actuator_error_code));
+  }
+}
+```
+
+첫 줄에 열 이름이 출력되고, 첫 줄 아래에 `issue` 필드나 `actuator_error_code` 필드 값이 `None`이 아닌 액추에이터만 한 줄씩
+출력됩니다. 다음은 액추에이터 2개에 문제가 있을 때의 출력 예입니다.
+
+```text
+actuator         issue                 actuator_error_code
+thumb_actuator2  None                  OverCurrentError
+middle_actuator3 NoResponse            None
+```
+
+#### 8.5.2 오류를 보고한 액추에이터
+
+오류를 보고한 액추에이터에 대한 SDK의 동작은 다음과 같습니다.
+
+- `actuator_error_code` 필드 값이 `None`이 아니거나 `enabled` 필드 값이 `false`인 액추에이터는 SDK가 다시 enable할
+  때까지 명령을 따르지 않습니다. 나머지 액추에이터는 명령을 계속 따릅니다.
+- 액추에이터가 다시 enable되지 않으면 로봇 핸드는 `Faulted` 상태로 전환합니다. 전환 조건은 `actuator_safety_policy`
+  필드 값에 따라 다르며 [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) 열거형에 있습니다.
+
+`actuator_error_code` 값별 원인은 [13.9.1 액추에이터 error code](13_error_messages.md#91-액추에이터-error-code)에, `issue` 값이
+기록되는 조건은 [13.9.2 액추에이터 issue](13_error_messages.md#92-액추에이터-issue)에 있습니다.
+
+### 8.6 통신 상태
+
+`comms_health` 필드(`CommsHealth` 구조체)는 데이터 종류별 수신·송신
+상태와 주기를 포함합니다. 각 배열은 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-구조체)
+구조체의 `receive_names`·`transmit_names` 필드와 같은 순서입니다.
+
+#### 8.6.1 상태 값
+
+| 필드 | 타입 | 설명 | 정상 값 |
+|---|---|---|---|
+| `receive_status` | `std::vector<CommsStatus>` | 데이터 종류별 수신 상태 | `Ok` |
+| `receive_interval_ms` | `std::vector<float>` | 데이터 종류별 수신 주기(ms) | 액추에이터 데이터: 2 ms 근처<br>촉각 데이터: 10 ms 근처 |
+| `transmit_status` | `std::vector<CommsStatus>` | 명령 송신 상태 | `Ok` |
+| `transmit_interval_ms` | `std::vector<float>` | 명령 송신 주기(ms) | 2 ms 근처 |
+
+주기 값은 상태가 `Ok`일 때만 숫자이고, 그 밖의 상태에서는 NaN입니다. 상태 값은
+[`CommsStatus`](07_cpp_api_reference/types_diagnostics.md#commsstatus-열거형) 열거형입니다.
+
+| 값 | 수신 | 송신 |
+|---|---|---|
+| `Inactive` | 이번 연결에서 아직 한 번도 수신되지 않은 상태 | 명령을 송신하지 않는 상태 |
+| `Ok` | 100 ms 안에 수신된 상태 | 100 ms 안에 송신된 상태 |
+| `Lost` | 수신이 시작된 뒤 100 ms 넘게 수신되지 않은 상태 | - |
+| `Failed` | - | 송신에 실패해 `Faulted` 상태가 된 상태 |
+
+#### 8.6.2 통신 끊김
+
+SDK는 액추에이터 데이터 수신, 촉각 데이터 수신, 명령 송신을 각각 감시합니다. 통신이 끊기면 SDK는 다음과 같이
+동작합니다.
+
+| 끊긴 통신 | 판정 기준 | SDK 동작 | `error_code` |
+|---|---|---|---|
+| 액추에이터 데이터 수신 | `position`·`velocity`·`current`: 100 ms 동안 수신 없음<br>`status`: 500 ms 동안 수신 없음 | `Faulted` 상태로 전환하고 송신 중단 | E403 |
+| 명령 송신 | 송신 실패 | `Faulted` 상태로 전환하고 송신 중단 | E404 |
+| 촉각 데이터 수신 | 100 ms 동안 수신 없음 | `tactile_safety_policy` 필드 값에 따라 다름<br>`LooseSafe`: warning log 기록<br>`Safe`: warning log 기록, `run()`·`home()` 함수 호출 실패<br>`StrictSafe`: `Connected` 상태에서는 warning log 기록, `run()`·`home()` 함수 호출 실패<br>`StrictSafe`: `Running` 상태에서는 stop을 송신하고 `Faulted` 상태로 전환 | E403 |
+
+촉각 데이터 수신이 끊겼다가 다시 수신되면 SDK는 info log를 기록합니다. 끊김과 회복이 1 s 안에 반복되면 첫 끊김과 첫
+회복만 기록하고, 그 뒤의 횟수는 1 s가 지난 뒤 warning log 한 줄로 기록합니다.
+
+> [!WARNING]
+> 액추에이터 데이터 수신이나 명령 송신이 끊기면 액추에이터는 stop 명령을 수신하지 못하므로 마지막으로 수신한 명령을
+> 유지합니다.
+
+수신 상태가 `Lost`인 데이터 종류의 값은 마지막으로 수신한 값으로 조회됩니다.
+
+통신 끊김으로 `Faulted` 상태가 되면 `error_code` 필드 값은 E403이나 E404이고, 끊긴 데이터는 `comms_health` 필드에서
+수신 상태가 `Lost`이거나 송신 상태가 `Failed`인 항목입니다. 다음은 `Faulted` 상태를 처리하는 코드에서 끊긴 데이터의
+이름을 출력하는 예입니다.
+
+```cpp
+const ah2::HandDescription& description = hand.get_description();
+ah2::Diagnostics diagnostics(description);
+hand.get_diagnostics(diagnostics);
+
+for (std::size_t i = 0; i < description.receive_names.size(); ++i) {
+  if (diagnostics.comms_health.receive_status[i] == ah2::CommsStatus::Lost) {
+    std::cerr << "receive lost: " << description.receive_names[i] << '\n';
+  }
+}
+for (std::size_t i = 0; i < description.transmit_names.size(); ++i) {
+  if (diagnostics.comms_health.transmit_status[i] == ah2::CommsStatus::Failed) {
+    std::cerr << "transmit failed: " << description.transmit_names[i] << '\n';
+  }
+}
+```
+
+원인은 로봇 핸드의 전원, 케이블 연결, CAN interface 상태([4. CAN FD 설정](04_can_fd_setup.md))에서 찾습니다. 원인을
+해결한 뒤 다시 제어하는 방법은 [6.9.3 Faulted 상태](#93-faulted-상태)에 있습니다.
+
+### 8.7 제어·통신 루프 상태
+
+`loop_health` 필드(`LoopHealth` 구조체)는 제어·통신 루프의 주기와 처리
+시간을 포함합니다.
+
+| 필드 | 타입 | 설명 | 정상 값 |
+|---|---|---|---|
+| `cycles` | `std::uint64_t` | 제어·통신 루프의 누적 실행 횟수 | 계속 증가하는 값 |
+| `deadline_misses` | `std::uint64_t` | 제어·통신 루프 1회의 처리 시간이 제어·통신 주기(2 ms)를 초과한 횟수 | 증가하지 않는 값 |
+| `period_ms` | `double` | 최근 1 s 동안 측정한 제어·통신 주기의 평균 | 2 ms 근처 |
+| `compute_ms` | `double` | 마지막으로 실행한 제어·통신 루프 1회의 처리 시간 | 2 ms 미만 |
+
+`period_ms` 값이 3 ms 이상이면 `alert` 필드 값이 `Warn`이 됩니다. `deadline_misses` 값이 계속 증가하면 실시간 커널
+설정([3. 실시간 설정](03_real_time_kernel_setup.md))을 확인합니다.
+
+### 8.8 거부된 명령 수
+
+`rejected_command_count` 필드는 값 검사에서 거부된 `set_command()` 함수 호출의 누적 개수입니다. 검사 조건은
+[6.5.2.2 값에 따른 거부](#522-값에-따른-거부)에 있습니다. 상태 때문에 거부된 호출([6.5.2.1 상태에 따른 거부](#521-상태에-따른-거부))은
+`rejected_command_count` 값에 포함되지 않습니다.
 
 > [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다.
+> 8장의 내용은 다음 예제로 확인할 수 있습니다.
 >
 > - [`16_diagnostics.cpp`](../../cpp/examples/16_diagnostics.cpp): 진단 값만 읽어 출력하는
->   monitor입니다. 네 필드와 구간별 증가율, actuator fault를 갱신해 출력하고, 종료할 때 8.2의 기록
->   항목을 한 번에 출력합니다. 토크를 걸지 않으므로 다른 프로그램과 함께 실행할 수 있습니다.
+>   모니터 프로그램입니다. `alert`·`loop_health` 필드와 액추에이터의 `issue`·`actuator_error_code` 필드를 갱신해 출력합니다.
 
-## 9. 오류 처리
+## 9. 오류 확인과 복구
 
-이 장은 SDK 호출이 실패했을 때 그것을 알아채고 제어를 다시 시작하는 방법을 다룹니다. 여기서 호출
-실패는 `connect()`·`run()`·`home()` 같은 호출이 요청한 동작을 끝내지 못한 경우이며, SDK는 이를 항상
-예외로 알립니다.
+SDK는 애플리케이션이 호출한 SDK 함수와 SDK 내부의 제어·통신 루프, 2곳에서 오류를 감지합니다. 애플리케이션은 감지된
+오류를 다음 4가지로 확인합니다.
 
-이름이 비슷한 세 가지를 구별하십시오.
+| 확인 수단 | 발생하는 경우 |
+|---|---|
+| 예외 | SDK 함수와 생성자의 호출 실패 |
+| `false` 반환 | `set_*()`·[`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) 함수의 요청 거부 |
+| `lifecycle` 값 `Faulted` | 제어·통신 루프의 오류 감지 |
+| log | `false`를 반환한 호출의 거부 사유, 제어·통신 루프가 감지한 사건 |
 
-| 종류 | 내용 | 확인 방법 | 절 |
-|---|---|---|---|
-| 호출 실패 | 호출이 요청한 동작을 끝내지 못함 | 예외 | 9.1~9.3 |
-| `Faulted` | 통신과 제어가 멈춘 hand의 상태 | `lifecycle` 값 | [9.4 Faulted에서 복구](#94-faulted에서-복구) |
-| actuator fault | actuator가 보고한 오류. lifecycle은 그대로 | `actuator_health` | [8.1 Actuator fault](#81-actuator-fault) |
+다음 그림은 SDK 함수와 제어·통신 루프에서 감지한 오류를 애플리케이션이 예외, `lifecycle` 값, log로 확인하는 경로입니다.
 
-값이 유효하지 않아 적용되지 않은 명령도 예외가 아니며, `nan_command_count` 값과 warning log로
-확인합니다([5.2 검사와 clamp](#52-검사와-clamp)).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/error_handling/error_handling_dark.svg">
+  <img src="../assets/error_handling/error_handling.svg" alt="오류가 시작되는 2곳에서 예외, lifecycle, log가 애플리케이션까지 가는 길">
+</picture>
 
 ### 9.1 예외
 
-[`Exception`](07_cpp_api_reference/types_error.md#exception--stdruntime_error)은 `std::runtime_error`를
-상속하고, 실패 분류인 [`ErrorKind`](07_cpp_api_reference/types_error.md#enum-errorkind) enum 값과 오류
-번호를 함께 담습니다. `what()`은 오류 번호를 앞에 붙인 메시지입니다.
+SDK가 던지는 예외는 모두 애플리케이션이 호출한 SDK 함수와 생성자에서 발생하며, 예외 객체의 타입은
+[`Exception`](07_cpp_api_reference/types_error.md#exception-클래스) 클래스입니다. 다음 함수와 생성자는 표에 적은 경우에
+예외를 던집니다.
 
-SDK는 던진 예외를 log에 남기지 않습니다. 실패를 기록하려면 catch에서 `what()`을 한 번 남기십시오.
-같은 실패가 주기마다 반복되는 loop라면, 반복을 얼마나 줄여 남길지도 애플리케이션이 정합니다.
+| 함수 | 예외를 던지는 경우 |
+|---|---|
+| [`connect()`](07_cpp_api_reference/hand.md#handconnect)<br>[`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect)<br>[`run()`](07_cpp_api_reference/hand.md#handrun)<br>[`stop()`](07_cpp_api_reference/hand.md#handstop)<br>[`home()`](07_cpp_api_reference/hand.md#handhome)<br>[`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) | 상태 전이에 실패한 경우 |
+| [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-구조체) 생성자<br>[`HandManager::create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate)<br>[`get_description(HandModel)`](07_cpp_api_reference/types_description.md#get_description-함수) | 필드나 인자 값이 범위 밖인 경우(E101~E103) |
+| [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint-함수)<br>[`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator-함수) | 모델 값이 범위 밖인 경우(E103)<br>배열 길이가 다른 경우(E109) |
+| [`JointPositionCommand::clamp()`](07_cpp_api_reference/types_command.md#jointpositioncommandclamp)<br>[`JointImpedanceCommand::clamp()`](07_cpp_api_reference/types_command.md#jointimpedancecommandclamp) | `target` 필드의 길이가 `active_joint_count` 값과 다른 경우(E109) |
+| [`Taxels::operator[]`](07_cpp_api_reference/types_state.md#taxels-클래스) | `index` 인자가 `size()` 이상인 경우(E110) |
+| `get_description()`을 제외한 `Hand` 클래스의 `get_*()` 조회 함수 | 파기된 `HandCore` 객체를 가리키는 `Hand` 객체에서 호출한 경우(E207)<br>SDK 내부에서 예상하지 못한 예외가 발생한 경우(E901) |
 
-다음은 예외에서 분류·번호·사유를 읽는 예입니다.
+`Faulted` 상태에서 호출할 수 있는 상태 전이 함수는 `clear_fault()`·`disconnect()` 함수뿐입니다.
+
+catch 블록에서는 `Exception` 객체의 다음 멤버 함수를 호출합니다. `Exception` 클래스는 `std::runtime_error`를
+상속합니다.
+
+| 값 | 멤버 함수 | 용도 |
+|---|---|---|
+| error code | `code()` | 실패 원인에 따라 처리를 나눌 때 사용<br>error code별 원인과 조치: [13. 오류 메시지와 조치](13_error_messages.md) |
+| 오류 메시지 | `what()` | 애플리케이션 log에 기록 |
+
+다음은 `connect()` 함수를 호출하기 전에 `run()` 함수를 호출해 발생한 예외를 `code()` 함수의 반환값으로 구분해 처리하는
+예입니다. error code는 [`error_code`](07_cpp_api_reference/types_error.md#error_code-네임스페이스) 네임스페이스의 상수와
+비교합니다.
 
 ```cpp
 try {
   hand.run();
 } catch (const ah2::Exception& error) {
-  const ah2::ErrorKind kind = error.kind();   // 무엇을 점검해야 하는지
-  const std::uint16_t code  = error.code();   // 오류 번호. E202이면 202
-  const char* reason        = error.what();   // "[right] [E202] cannot run hand: not connected"
-
-  // 세 값의 처리는 application이 결정합니다. 구조는 9.3 Recovery patterns에 있습니다
+  std::cerr << error.what() << '\n';
+  if (error.code() == ah2::error_code::kNotConnected) {
+    hand.connect();   // 연결되지 않아 예외를 던졌으므로 연결한 뒤 run() 함수를 다시 호출합니다
+    hand.run();
+  }
 }
 ```
 
-`what()`에 오류 번호가 들어 있으므로 사유를 상위에 전달할 때는 `what()`만 넘겨도 됩니다. 전달받은
-값으로 제어를 재개하는 방법은 [9.3 복구 패턴](#93-복구-패턴)에 있고, 상위에 사유를
-반환하는 예는 9.3.2에 있습니다.
+`connect()` 함수 호출 전에 `run()` 함수를 호출하면 `what()` 함수는 다음 문자열을 반환합니다.
 
-번호별 원인과 조치는 [오류 메시지](13_error_messages.md)에서 찾고, 번호의 범위와 분류는
-[1.2 번호 범위](13_error_messages.md#12-번호-범위)에 있습니다. 분류와 번호는 log에 기록해 원인을
-찾을 때 씁니다. 복구 절차는 분류나 번호가 아니라 lifecycle로 정하십시오. 같은 번호가 서로 다른
-lifecycle에서 발생하기 때문입니다. 다만 `HandFaulted`는 호출한 순간 `Faulted`였다는 뜻이므로,
-이 분류를 받았다면 [9.4 Faulted에서 복구](#94-faulted에서-복구)의 절차를 따르면 됩니다.
+```text
+[left] [E202] cannot run hand: not connected
+```
 
-### 9.2 실패 감지
+같은 호출을 다시 시도해 복구할 수 있는 실패인지는 `ah2` 네임스페이스의
+[`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect-함수) 함수에 예외 객체나 error code를 전달해
+판단합니다. 반환값과 error code에 따른 조치는 다음과 같습니다.
 
-실패를 감지하는 경로는 두 가지이고, 경로마다 감지하는 실패가 다릅니다.
-
-| 경로 | 감지 대상 |
-|---|---|
-| 예외 | 애플리케이션이 호출한 함수가 실패한 경우 |
-| [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)의 `lifecycle` | 제어·통신 루프가 스스로 정지한 경우 |
-
-`Faulted` 상태로의 전이는 제어·통신 루프만 수행합니다. 로봇 핸드가 자세를 유지하는 동안 통신이
-끊기면 다음 호출 전까지 예외가 발생하지 않으므로, `lifecycle` 필드를 주기적으로 읽어야 제때
-감지합니다. [`get_state()`](07_cpp_api_reference/hand.md#handget_state)와 `get_diagnostics()`는 `Faulted` 상태에서도 예외를 던지지 않으므로
-감시에 사용할 수 있습니다.
-
-반대로 예외가 발생했다고 `Faulted` 상태가 된 것도 아닙니다. [`connect()`](07_cpp_api_reference/hand.md#handconnect)가 실패하면
-`Disconnected` 상태로 되돌아가고, [`run()`](07_cpp_api_reference/hand.md#handrun)·[`stop()`](07_cpp_api_reference/hand.md#handstop)·[`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect)가 확인에 실패하면
-lifecycle은 유지됩니다. 자세한 내용은 [2.3 전이 확인](#23-전이-확인)에 있습니다.
-
-예외 없이 lifecycle이 바뀌는 경우도 있습니다. `auto_reconnect` 값이 `true`이면 복구하는 동안
-`Faulted` 상태에서 `Connected` 상태를 지나 `Running` 상태까지 자동으로 복귀하고, 다른 경로가 `stop()`을 호출하면
-`Stopped` 상태가 됩니다. 어느 쪽도 호출이 실패한 것이 아니므로 예외는 발생하지 않습니다. 그래서
-`lifecycle` 필드를 매 주기 확인하는 9.3.1 구조가 예외 없는 lifecycle 변화까지 반영합니다.
-
-### 9.3 복구 패턴
-
-복구를 어느 단계부터 수행할지는 현재 lifecycle이 결정합니다. 직전에 호출한 함수를 기억할 필요가
-없습니다.
-
-| Lifecycle | 재개 지점 |
-|---|---|
-| `Faulted` | `reconnect()` ([9.4 Faulted에서 복구](#94-faulted에서-복구)) |
-| `Disconnected` | `connect()` |
-| `Connected` · `Stopped` | `run()` |
-| `Running` | 곧바로 명령 전송 |
-
-전이 호출은 모두 블로킹입니다. 대기하는 동안 제어·통신 루프는 계속 동작하고 actuator는 마지막
-명령을 유지하므로 위험하지는 않지만, 호출한 스레드가 확인에 소요되는 시간만큼 정지합니다.
-호출별 시간은
-[2.2 상태 전이 호출](#22-상태-전이-호출)에 있습니다.
-
-애플리케이션은 lifecycle을 누가 정하느냐에 따라 아래 세 가지 구조로 나눌 수 있습니다. 어느 구조든
-예외는 한 곳에서 받으면 됩니다.
-
-| 패턴 | Lifecycle 관리 주체 | catch |
+| `can_reconnect()` | error code | 조치 |
 |---|---|---|
-| [Self-managed](#931-직접-관리하는-lifecycle) | 루프가 결정합니다. 항상 `Running`을 유지합니다 | 루프 안에 하나 |
-| [Externally managed](#932-외부에서-관리하는-lifecycle) | 외부가 결정합니다. `run`·`stop`·`disconnect`를 지시받습니다 | 요청 처리 함수에 하나 |
-| [실패 시 종료](#933-실패-시-종료) | 결정하지 않습니다. 순서대로 호출하고 실패하면 종료합니다 | 전체를 감싸는 하나 |
+| `true` | E3xx, E401, E403, E404 | 케이블, 전원, CAN interface를 확인해 원인을 해결한 뒤 다시 연결<br>`Disconnected` 상태: `connect()` 함수<br>`Connected` 상태: `run()` 함수<br>`Faulted` 상태: `clear_fault()` 함수 |
+| `false` | E1xx, E2xx | 애플리케이션 코드의 인자 값, `HandConfig` 필드 값, 호출 순서 수정 |
+| `false` | E402, E5xx | [13. 오류 메시지와 조치](13_error_messages.md)의 조치를 수행한 뒤 `clear_fault()` 함수로 복구 |
+| `false` | E6xx, E9xx | SDK 내부 오류이므로 문의 |
 
-`auto_reconnect`와 `auto_home` 값과 관계없이 세 구조를 그대로 쓸 수 있습니다. 예제마다 두 값을
-다르게 둔 것은 여러 경우를 보여 주기 위해서이고, 두 값이 복구에 주는 영향은 9.4에서 다룹니다.
+`can_reconnect()` 함수는 error code만으로 판단합니다. 다시 연결에 성공했는지는 `connect()` 함수나 `clear_fault()`
+함수가 예외를 던지는지로 확인합니다. `connect()` 함수가 예외를 던지면 lifecycle은 `Disconnected`이고,
+`clear_fault()` 함수가 예외를 던지면 호출 전 lifecycle이 유지됩니다.
 
-세 예제에서 `ah2::` 접두어가 없는 이름은 애플리케이션이 채울 자리이고, 필요한 항목은 각 예제
-상단의 선언에 명시했습니다.
+### 9.2 거부
 
-#### 9.3.1 직접 관리하는 lifecycle
+다음 함수는 요청을 거부하면 `false`를 반환하고, SDK가 거부 사유를 log에 남깁니다.
 
-self-managed 구조는 매 주기 lifecycle을 확인해 미완료 단계를 수행한 뒤 명령을 전송합니다. 첫
-주기에는 `Disconnected` 상태가므로 같은 switch가 초기 연결까지 처리합니다.
+- [`set_command()`](07_cpp_api_reference/hand.md#handset_command)
+- [`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort)
+- [`set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config)
+- [`set_workspace_clamp()`](07_cpp_api_reference/hand.md#handset_workspace_clamp)
+- [`set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias)
+- `reset_tactile_bias()`
 
-루프가 담당하는 것은 lifecycle을 `Running`으로 유지하는 일이고, 명령의 출처는 무관합니다.
-`next_command()`는 코드에 고정한 궤적일 수도, 파일에서 읽은 기록일 수도, 상위 제어기가 전송한
-목표일 수도 있습니다. 다만 상위에서 수신하는 경우라면 복구하는 동안 상위와의 통신이 중단된다는 점을
-감안하십시오. 상위가 중단을 허용하지 못하면 9.3.2 구조가 적합합니다.
+`Faulted` 상태에서는 `set_command()`·`set_tactile_bias()`·`reset_tactile_bias()` 함수가 요청을 거부합니다.
+`set_max_effort()`·`set_controller_config()`·`set_workspace_clamp()` 함수는 `Faulted` 상태에서도 요청을 허용합니다.
 
-다음은 lifecycle 확인과 명령 전송을 한 루프에 둔 예입니다.
+다음은 거부된 호출에 대해 SDK가 남긴 log의 예입니다.
+
+```text
+[left] [E205] cannot set command: not homed
+[left] [E107] cannot set controller config: joint impedance stiffness must be finite and in [0, 1]
+```
+
+### 9.3 Faulted 상태
+
+제어·통신 루프는 오류를 감지하면 `Faulted` 상태로 전환합니다. 원인별 error code는
+[13.1.3 Faulted에서 거부된 호출](13_error_messages.md#13-faulted에서-거부된-호출)에 있고, 로봇 핸드가 `Faulted`
+상태로 전환된 원인의 error code는 [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics-구조체) 구조체의
+`error_code` 필드에 있습니다.
+
+SDK 함수를 호출하지 않는 동안 발생한 `Faulted` 상태 전환은
+[`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle) 함수를 주기적으로 호출해 확인하십시오.
+
+`Faulted` 상태에서 다시 제어하려면 다음 순서를 따릅니다.
+
+1. `error_code` 필드 값으로 [13. 오류 메시지와 조치](13_error_messages.md)에서 조치를 확인합니다. 조치가
+   `clear_fault()` 함수 호출뿐이면 2단계로 넘어갑니다.
+2. `clear_fault()` 함수를 호출합니다. 성공하면 `Connected` 상태입니다.
+3. `run()` 함수를 호출합니다. `auto_home` 필드가 `false`이면 `home()` 함수도 호출해야 명령이 허용됩니다.
+
+다음은 2단계와 3단계를 호출하는 예입니다.
 
 ```cpp
-#include <cstdio>
-#include <string>
-#include <aidin_hand2/aidin_hand2.hpp>
+hand.clear_fault();   // 성공하면 Connected
+hand.run();           // auto_home=true이면 run() 함수가 호밍까지 마치고 반환합니다
+```
 
-namespace ah2 = aidin_hand2;
+- `Faulted` 상태에서 호출한 `clear_fault()` 함수가 실패하면 실패의 error code가 새 `error_code` 값이 되고 `Faulted` 상태로
+  남습니다. `homing_state` 필드 값은 실패가 E3xx이면 `clear_fault()` 함수 호출 전의 값이고, 그 밖의 실패이면
+  `NotRun`입니다. 원인을 해결한 뒤 다시 호출하십시오.
+- SDK는 `Faulted` 상태를 스스로 해제하지 않습니다. 자동으로 다시 시도하려면 애플리케이션이 `error_code` 필드를
+  `can_reconnect()` 함수에 전달해 판단하고 `clear_fault()` 함수를 호출합니다.
+- `max_effort` 값, controller 설정, 촉각 bias는 유지됩니다.
 
-// ------------------------------ Application ---------------------------------
-// 목표를 만드는 방법과 주기를 맞추는 방법은 application마다 다릅니다
+`Connected` 상태에서 호출한 `clear_fault()` 함수는 연결을 유지한 채 액추에이터 오류만 해제하고, `homing_state` 필드는
+바꾸지 않습니다. `run()` 함수가 E502 예외를 던지면 `Connected` 상태에서 `clear_fault()` 함수를 호출해 액추에이터 오류를
+해제합니다.
 
-bool shutdown_requested()
-{
-  // 종료 신호를 확인해 반환합니다
-  return false;
-}
+### 9.4 Log
 
-ah2::JointPositionCommand next_command()
-{
-  // 이번 주기에 보낼 목표를 만들어 반환합니다. 여기서는 고정 자세를 예로 들었습니다
-  ah2::JointPositionCommand command;
-  command.target = {
-      0.20,  0.35,  0.10, 0.25,   // thumb   j0 j1 j2 j3
-      0.08,  0.45,  0.30,         // index   j1 j2 j3
-      0.04,  0.55,  0.40,         // middle
-     -0.04,  0.65,  0.50,         // ring
-     -0.08,  0.75,  0.60};        // baby
-  return command;
-}
+SDK는 `false`를 반환한 호출의 거부 사유와 제어·통신 루프가 감지한 사건을 log에 남깁니다. SDK가 던진 예외는 log에
+남지 않으므로, 예외의 `what()` 문자열은 애플리케이션이 log에 남깁니다. log는 다음 3곳의 sink로 출력됩니다.
 
-void wait_next_period()
-{
-  // 다음 주기까지 기다립니다
-}
+| Sink | 설정 함수 | 출력되는 곳 |
+|---|---|---|
+| 콘솔 | [`set_log_level()`](07_cpp_api_reference/logging.md#set_log_level-함수) | 터미널(`stderr`) |
+| 파일 | [`set_log_directory()`](07_cpp_api_reference/logging.md#set_log_directory-함수) | log 파일<br>기본 폴더: `~/.aidin_hand/log` |
+| 콜백 | [`set_log_callback()`](07_cpp_api_reference/logging.md#set_log_callback-함수) | 애플리케이션의 콜백 |
 
-// ------------------------------ Control loop --------------------------------
+애플리케이션 logger로 log를 출력하려면 `set_log_callback()` 함수로 콜백을 설정합니다. sink별 설정과 log의 형식은
+[8. C++ 로깅](08_cpp_logging.md)에 있습니다.
 
-int main()
-{
+### 9.5 복구
+
+복구(`Running` 상태 도달)는 호출이 실패했거나 `Faulted` 상태로 전환된 뒤 상태 전이 함수를 다시 호출하는
+과정입니다. `auto_home` 필드가 `false`이면 `Running` 상태에 도달한 뒤 `home()` 함수도 호출해야 명령이 허용됩니다.
+
+#### 9.5.1 Lifecycle별 다음 호출
+
+복구할 때는 `get_lifecycle()` 함수가 반환하는 값에 따라 다음 함수를 호출합니다. 성공·실패 열은 호출한 뒤의
+lifecycle입니다.
+
+| 현재 lifecycle | 다음 호출 | 성공 | 실패 |
+|---|---|---|---|
+| `Faulted` | `clear_fault()`([6.9.3 Faulted 상태](#93-faulted-상태)의 순서) | `Connected` | `Faulted`. 실패의 error code가 새 원인 |
+| `Disconnected` | `connect()` | `Connected` | `Disconnected` |
+| `Connected` | `run()` | `Running` | `Connected`<br>stop 확인이 수신되지 않으면 `Faulted` |
+| `Running` | 없음. 복구 완료 | - | - |
+
+상태 전이 함수는 전이를 확인하면 반환하고, 제한 시간 안에 확인하지 못하면 예외를 던집니다. 함수별 제한 시간은
+[6.2.2 상태 전이 호출](#22-상태-전이-호출)의 제한 시간 열에 있습니다. 상태 전이 함수를 호출하는 동안에는 애플리케이션
+루프가 다음 주기로 넘어가지 않습니다.
+
+#### 9.5.2 복구 결정
+
+SDK는 `Faulted` 상태를 스스로 해제하지 않습니다. 복구를 시작할지 결정하는 주체에 따라 애플리케이션 구성은 다음
+3가지입니다.
+
+| 복구 결정 | 동작 | 예제 |
+|---|---|---|
+| 애플리케이션이 자동으로 결정 | `can_reconnect()` 함수가 `true`: 다음 주기에 [6.9.5.1 Lifecycle별 다음 호출](#951-lifecycle별-다음-호출) 표의 함수부터 다시 호출<br>`can_reconnect()` 함수가 `false`: 애플리케이션 루프 종료 | [`17_fault_recovery.cpp`](../../cpp/examples/17_fault_recovery.cpp)<br>[`18_self_managed.cpp`](../../cpp/examples/18_self_managed.cpp) |
+| 사람이나 상위 프로그램이 결정 | lifecycle과 error code를 상위 프로그램으로 송신<br>외부 요청 1개마다 상태 전이 함수 1개 호출 | [`19_external_server.cpp`](../../cpp/examples/19_external_server.cpp)<br>[`19_external_client.cpp`](../../cpp/examples/19_external_client.cpp) |
+| 다시 시도하지 않는 애플리케이션 | 실패하면 프로그램 종료<br>원인을 해결한 뒤 다시 실행 | [`20_exit_on_failure.cpp`](../../cpp/examples/20_exit_on_failure.cpp) |
+
+다음은 애플리케이션이 자동으로 결정하는 경우의 애플리케이션 루프입니다. 매 주기 lifecycle에 따라 남은 상태 전이
+함수를 호출한 뒤 명령을 전달하고, 실패하면 `can_reconnect()` 함수로 다시 시도할지 판단합니다.
+
+```cpp
+ah2::JointPositionCommand command(hand.get_description());
+ah2::Diagnostics diagnostics(hand.get_description());
+bool retry_allowed = false;   // 실패 원인을 판단한 뒤에만 clear_fault() 함수를 호출합니다
+
+while (!g_shutdown.load()) {
   try {
-    ah2::HandConfig config{"can0", ah2::HandSide::Right, ah2::HandModel::Gen2};
-    config.auto_home           = true;   // run()이 homing까지 처리합니다
-    config.auto_reconnect      = true;   // 통신 오류는 제어·통신 루프가 복구합니다
-    config.auto_reconnect_home = true;
-
-    // manager가 scope를 벗어나면 소유한 hand를 파기합니다. 파기는 quick stop을 확인하고
-    // 연결을 끊으므로 stop()·disconnect()를 따로 부르지 않아도 됩니다
-    ah2::HandManager manager;
-    ah2::Hand hand = manager.create(config);
-    hand.set_max_effort(1000.0);         // lifecycle과 무관하므로 여기서 설정합니다
-
-    // 마지막으로 출력한 사유. 주기마다 반복되는 실패는 한 번만 출력합니다
-    std::string last_error;
-
-    while (!shutdown_requested()) {
-      try {
-        switch (hand.get_diagnostics().lifecycle) {
-          case ah2::HandLifecycle::Faulted:      hand.reconnect();  [[fallthrough]];
-          case ah2::HandLifecycle::Disconnected: hand.connect();    [[fallthrough]];
-          case ah2::HandLifecycle::Connected:
-          case ah2::HandLifecycle::Stopped:      hand.run();        break;
-          case ah2::HandLifecycle::Running:      break;
-        }
-        hand.set_command(next_command());
-        last_error.clear();
-      } catch (const ah2::Exception& error) {
-        // 이 주기를 건너뛰면 다음 주기의 switch가 남은 단계를 수행합니다
-        if (last_error != error.what()) std::fprintf(stderr, "%s\n", error.what());
-        last_error = error.what();
-      }
-      wait_next_period();
+    switch (hand.get_lifecycle()) {
+      case ah2::HandLifecycle::Faulted:
+        if (!retry_allowed) break;
+        hand.clear_fault();
+        hand.run();
+        break;
+      case ah2::HandLifecycle::Disconnected: hand.connect(); [[fallthrough]];
+      case ah2::HandLifecycle::Connected:    hand.run();     break;
+      case ah2::HandLifecycle::Running:      break;
+    }
+    fill_next_command(command);
+    if (hand.set_command(command)) {
+      retry_allowed = false;
+    } else if (hand.get_lifecycle() == ah2::HandLifecycle::Faulted) {
+      hand.get_diagnostics(diagnostics);
+      if (!ah2::can_reconnect(diagnostics.error_code)) break;   // 다시 연결해도 해결되지 않으므로 루프를 끝냅니다
+      retry_allowed = true;
     }
   } catch (const ah2::Exception& error) {
-    // 시작하지 못했습니다. config가 거부됐거나 hand를 만들지 못한 경우입니다
-    std::fprintf(stderr, "%s\n", error.what());
-    return 1;
+    if (!ah2::can_reconnect(error)) break;
+    retry_allowed = true;
   }
-  return 0;
+  wait_next_period();
 }
 ```
 
-try가 둘이지만 역할이 다릅니다. 바깥은 시작하지 못한 경우라 종료하고, 안쪽은 운전 중 실패라
-다음 주기로 이어갑니다. 안쪽 실패는 복구될 때까지 주기마다 같은 사유로 반복되므로, 사유가 바뀔
-때만 출력합니다.
+- `auto_home` 필드를 `true`로 가정하므로 `run()` 함수가 호밍까지 마치고 반환합니다.
+- `Faulted` 상태를 처음 확인한 주기에는 `clear_fault()` 함수를 호출하지 않습니다. `set_command()` 함수가 반환한
+  `false`의 원인을 `can_reconnect()` 함수로 판단한 뒤, 다음 주기에 `clear_fault()` 함수를 호출합니다.
+- 다른 스레드가 `stop()` 함수를 호출하면 `run()` 함수는 예외 없이 반환하고 `set_command()` 함수는 `false`를
+  반환합니다. lifecycle이 `Faulted`가 아니므로 루프는 끝나지 않고, 다음 주기에 `run()` 함수를 다시 호출합니다.
 
-switch를 catch가 아니라 try 안에 배치한 이유는 셋입니다. `reconnect()` 같은 복구 호출도
-실패할 수 있으므로 복구 실패까지 같은 catch가 잡아야 하고, 첫 주기가 `Disconnected` 상태라 초기
-연결까지 같은 코드가 처리하며, 예외 없이 lifecycle이 바뀌는
-상황([9.2](#92-실패-감지))도 반영하기 때문입니다. `get_diagnostics()`는 lock-free
-버퍼를 읽을 뿐이고 `Running` 상태이면 switch가 곧바로 끝나므로 매 주기 확인해도 부담이 없습니다.
+다시 시도하지 않는 프로그램은 [`HandManager`](07_cpp_api_reference/hand_manager.md#handmanager-클래스) 객체를 `try`
+밖에 선언합니다. 예외로 `try`를 빠져나와도 `HandManager` 객체가 소멸하면서 stop을 확인하고 연결을
+끊습니다([6.10 프로그램 종료](#10-프로그램-종료)).
 
-#### 9.3.2 외부에서 관리하는 lifecycle
+## 10. 프로그램 종료
 
-externally managed 구조는 외부가 `run`·`stop`·`disconnect`까지 지시합니다. 루프가 스스로 `run()`을
-호출하면 사용자가 내린 `stop()` 지시를 무효화하게 되므로, 9.3.1의 switch를 사용하지 마십시오.
+[`HandManager`](07_cpp_api_reference/hand_manager.md#handmanager-클래스) 객체가 스코프를 벗어나거나 [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy)·
+[`destroy_all()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy_all) 함수를 호출하면 SDK가 stop을 확인한
+뒤 연결을 끊습니다. 파기하지 않고 `exit()`나 잡지 않은 예외로 끝날 때의 동작은
+[`~HandManager()`](07_cpp_api_reference/hand_manager.md#handmanagerhandmanager-1)에 있습니다.
 
-다음은 외부 요청을 받아 lifecycle을 전이하는 예이며, 복구까지 사용자가 지시하도록
-`auto_reconnect` 값을 껐습니다. 통신 오류만 SDK가 처리하도록 하려면 켜 두어도 되고, 켜 두면 사용자가
-`Reconnect`를 지시할 일이 줄어듭니다.
+[`connect()`](07_cpp_api_reference/hand.md#handconnect) 함수는 애플리케이션이 시그널 핸들러를 설치하지 않은 시그널에 SDK의 시그널 핸들러를 설치합니다.
+시그널을 수신했을 때의 동작은 다음과 같습니다.
+
+| 애플리케이션의 시그널 핸들러 | 시그널을 수신했을 때 |
+|---|---|
+| 설치하지 않은 시그널 | SDK의 시그널 핸들러가 `Running` 상태인 로봇 핸드에 stop 송신<br>이어서 시그널의 기본 동작 실행 |
+| 설치한 시그널 | 애플리케이션의 시그널 핸들러만 실행 |
+
+대상 시그널(`SIGINT`·`SIGTERM`·`SIGTSTP` 등)과 시그널별 기본 동작은 `connect()` 함수의 레퍼런스에 있습니다.
+
+애플리케이션의 시그널 핸들러는 종료 요청 플래그만 설정하고, 애플리케이션 루프가 끝난 뒤 `HandManager` 객체가 소멸하게
+하십시오. 다음은 시그널 핸들러를 설치하여 종료 요청 플래그만 설정하는 예입니다.
 
 ```cpp
-#include <cstdio>
-#include <optional>
-#include <string>
-#include <aidin_hand2/aidin_hand2.hpp>
-
-namespace ah2 = aidin_hand2;
-
-// ------------------------------ Application ---------------------------------
-// 명령을 받고 결과를 보내는 방법은 통신 방식에 따라 다릅니다
-
-enum class Kind { Connect, Disconnect, Run, Stop, Home, Reconnect, Command };
-
-struct Request {
-  Kind kind;
-  ah2::JointPositionCommand command;   // kind가 Command일 때만 씁니다
-};
-
-bool shutdown_requested()
-{
-  // 종료 신호를 확인해 반환합니다
-  return false;
-}
-
-std::optional<Request> poll_request()
-{
-  // 외부에서 들어온 명령을 하나 꺼냅니다. 없으면 nullopt를 반환합니다
-  return std::nullopt;
-}
-
-void send_state(ah2::HandLifecycle lifecycle, ah2::HomingState homing)
-{
-  // 현재 상태를 client에 내보냅니다
-}
-
-void send_response(const Request& request, bool ok, const std::string& reason)
-{
-  // 명령 처리 결과를 보냅니다. 실패하면 reason에 사유가 들어 있습니다
-}
-
-void wait_next_period()
-{
-  // 다음 주기까지 기다립니다
-}
-
-// ------------------------------ Command loop --------------------------------
+std::atomic<bool> g_shutdown{false};
 
 int main()
 {
-  try {
-    ah2::HandConfig config{"can0", ah2::HandSide::Right, ah2::HandModel::Gen2};
-    config.auto_home      = false;   // homing 시점을 사용자가 지시하게 둡니다
-    config.auto_reconnect = false;   // 복구도 사용자가 지시하게 둡니다
-
-    // manager가 scope를 벗어나면 소유한 hand를 파기하며 quick stop까지 확인합니다
-    ah2::HandManager manager;
-    ah2::Hand hand = manager.create(config);
-
-    while (!shutdown_requested()) {
-      // 명령이 없는 동안에도 Faulted가 될 수 있으므로 상태는 계속 내보냅니다.
-      // get_diagnostics()는 Faulted에서도 예외를 던지지 않습니다
-      const ah2::Diagnostics diag = hand.get_diagnostics();
-      send_state(diag.lifecycle, diag.homing_state);
-
-      if (auto request = poll_request(); request) {
-        try {
-          switch (request->kind) {
-            case Kind::Connect:    hand.connect();                    break;
-            case Kind::Disconnect: hand.disconnect();                 break;
-            case Kind::Run:        hand.run();                        break;
-            case Kind::Stop:       hand.stop();                       break;
-            case Kind::Home:       hand.home();                       break;
-            case Kind::Reconnect:  hand.reconnect();                  break;
-            case Kind::Command:    hand.set_command(request->command); break;
-          }
-          send_response(*request, true, "");
-        } catch (const ah2::Exception& error) {
-          // 재시도하지 않고 사유를 보냅니다. 다시 시도할지는 사용자가 정합니다
-          send_response(*request, false, error.what());
-        }
-      }
-      wait_next_period();
-    }
-  } catch (const ah2::Exception& error) {
-    std::fprintf(stderr, "%s\n", error.what());
-    return 1;
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
   }
-  return 0;
-}
-```
-
-#### 9.3.3 실패 시 종료
-
-exit on failure 구조는 한 번 실행하고 종료하는 프로그램에서 전체를 하나의 try로 감쌉니다. 복구할
-이유가 없으므로 실패하면 그대로 종료합니다. homing만 수행하는 캘리브레이션, 상태를 한 번 읽는
-진단 도구, 정해진 자세를 재생하는 테스트가 해당합니다. 실패하면 원인을 해결한 뒤 다시
-실행합니다.
-
-다음은 logging 설정부터 종료까지 순서대로 호출하는 예입니다. AIDIN Hand Gen2가 실제로 움직이므로
-target과 effort 상한은 환경에 맞게 변경하십시오. log 설정은 [C++ 로깅](08_cpp_logging.md)에
-있습니다.
-
-```cpp
-#include <chrono>
-#include <cstdio>
-#include <thread>
-#include <aidin_hand2/aidin_hand2.hpp>
-
-namespace ah2 = aidin_hand2;
-
-int main()
-{
-  ah2::set_log_level(ah2::LogLevel::Info);
-  ah2::set_log_to_console(true);
-  ah2::set_log_to_file("/var/log/my_robot/aidin-hand2.log");   // create()보다 먼저 정합니다
-
-  // main을 벗어날 때 소유한 hand를 파기하며 quick stop까지 확인하므로,
-  // 예외로 빠져나온 경로에서도 actuator가 토크를 낸 채 남지 않습니다
   ah2::HandManager manager;
-  int exit_code = 0;
-
-  try {
-    ah2::HandConfig config{"can0", ah2::HandSide::Right, ah2::HandModel::Gen2};
-    config.auto_home = true;
-
-    ah2::Hand hand = manager.create(config);
-    hand.connect();
-    hand.set_max_effort(1000.0);
-    hand.run();                          // homing까지 여기서 끝납니다
-
-    ah2::JointPositionCommand command;
-    command.target = {
-        0.20,  0.35,  0.10, 0.25,   // thumb   j0 j1 j2 j3
-        0.08,  0.45,  0.30,         // index   j1 j2 j3
-        0.04,  0.55,  0.40,         // middle
-       -0.04,  0.65,  0.50,         // ring
-       -0.08,  0.75,  0.60};        // baby
-    hand.set_command(command);
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-  } catch (const ah2::Exception& error) {
-    std::fprintf(stderr, "%s\n", error.what());   // SDK는 던진 예외를 log에 남기지 않습니다
-    exit_code = 1;
-  }
-
-  ah2::flush_log();
-  return exit_code;
+  // ... while (!g_shutdown.load()) { ... }
 }
 ```
 
-### 9.4 Faulted에서 복구
-
-`Faulted` 상태에서 벗어나는 public 수단은 [`reconnect()`](07_cpp_api_reference/hand.md#handreconnect) 하나입니다. 물리적 원인을 제거한 뒤에도 계속
-실패하면 해당 hand를 파기하고 새로 생성하는 방법이 있습니다. [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy)는 어느 상태에서든
-호출할 수 있으므로 [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate)로 재시작합니다.
-
-복구를 누가 수행하는지는 `auto_reconnect` 값이 결정합니다.
-
-| `auto_reconnect` | 복구 주체 | 애플리케이션 |
-|---|---|---|
-| `false` (기본) | 애플리케이션 | `Faulted`를 확인하고 `reconnect()`를 호출합니다 |
-| `true` | 제어·통신 루프 | 통신 오류라면 대기합니다. 제어·통신 루프 예외라면 직접 호출해야 합니다 |
-
-#### 9.4.1 수동 복구
-
-수동 복구는 `Faulted` 상태를 확인한 애플리케이션이 `reconnect()`부터 순서대로 호출하는 절차입니다.
-
-```cpp
-hand.reconnect();   // 성공하면 Connected
-hand.run();         // auto_home=true이면 homing까지 여기서 끝납니다
-```
-
-`reconnect()`가 되돌리는 것은 `homing_state` 필드와 직전 명령입니다([5.3 명령 유지](#53-명령-유지)).
-`max_effort` 값과 [`ControllerConfig`](07_cpp_api_reference/types_config.md#controllerconfig) 설정은 그대로 유지됩니다. 이후 절차는
-`auto_home` 값에 따라 갈립니다.
-
-- `auto_home=true`(기본) → 이어지는 `run()`이 homing부터 수행합니다.
-  [`home()`](07_cpp_api_reference/hand.md#handhome)을 따로 호출할 필요가 없습니다.
-- `auto_home=false` → `run()`이 곧바로 `Running` 상태가 되지만 명령이 [`Idle`](07_cpp_api_reference/types_command.md#idle)이라
-  actuator가 무토크 상태로 남습니다. `home()`이 성공하기 전에는 `Idle`이 아닌 명령이 거부되므로
-  `home()`을 호출하십시오.
-
-#### 9.4.2 자동 복구
-
-`auto_reconnect=true`이면 제어·통신 루프가 스스로 복구합니다. 다만 정지한 원인에 따라 갈립니다.
-
-- 통신 오류 → 연결이 복구될 때까지 재시도합니다
-- 제어·통신 루프 예외 → 동작하지 않습니다. `reconnect()`를 직접 호출하십시오
-
-둘 중 어느 쪽인지는 [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics)의
-`fault_code` 필드로 갈립니다. `404`·`405`면 통신 오류이고 `702`면 제어·통신 루프 예외입니다.
-`Faulted`에서 거부된 호출은 원인과 상관없이 `HandFaulted`(E601)를 던지고, 같은 원인 번호를 메시지
-괄호 안에 적습니다([E6xx `HandFaulted`](13_error_messages.md#7-e6xx-handfaulted)).
-
-자동 복구는 [9.4.1](#941-수동-복구)의 수동 절차와 **동작이 다릅니다.** 제어를 스스로 다시
-요구하므로, `run()`을 따로 호출하지 않아도 actuator enable이 확인되는 시점에 `Running` 상태로
-복귀합니다.
-`auto_reconnect_home=true`이면 재개 전에 homing도 수행합니다.
-
-`homing_state` 값은 `auto_reconnect_home` 값과 무관하게 `NotRun`으로 돌아갑니다. 그래서
-`auto_reconnect_home=false`로 두면 복구 뒤 `Idle`이 아닌
-[`set_command()`](07_cpp_api_reference/hand.md#handset_command)가 `WrongCallOrder`
-예외로 거부되므로, 애플리케이션이 `home()`을 직접 호출해야 합니다.
-
-`auto_reconnect_timeout_ms` 값이 `0`이면 제한이 없으므로, 오래 복구 중인 상태를 정상 운전으로
-오해하지 않도록 `lifecycle`과 `control_cycles` 필드를 따로 감시하십시오. 시한을 넘기면 자동 복구를 포기하고
-`Faulted` 상태로 남으므로 `reconnect()`를 직접 호출해야 합니다.
-
-> [!TIP]
-> 이 장의 내용은 다음 예제로 확인할 수 있습니다. 뒤의 세 항목이 9.3의 세 구조에 각각 대응합니다.
+> [!WARNING]
+> `Running` 상태에서 다음 경우가 발생하면 SDK가 stop을 송신할 수 없어 액추에이터가 마지막 명령을 유지할 수 있으므로, 로봇 핸드를
+> 멈추려면 로봇 핸드의 전원을 차단해야 합니다.
 >
-> - [`17_fault_recovery.cpp`](../../cpp/examples/17_fault_recovery.cpp): 예외를 처리하며 `kind()`로
->   점검 대상을 구분하고, `Faulted` 상태에서 복구해 명령을 다시 전송합니다. 복구 시도 횟수에 상한을
->   둡니다.
-> - [`18_self_managed.cpp`](../../cpp/examples/18_self_managed.cpp): 9.3.1의 구조입니다. 매 cycle
->   lifecycle을 읽어 빠진 단계를 채우므로 첫 cycle이 초기 연결을 수행합니다.
-> - [`19_external_server.cpp`](../../cpp/examples/19_external_server.cpp) ·
->   [`19_external_client.cpp`](../../cpp/examples/19_external_client.cpp): 9.3.2의 구조입니다. server가
->   로봇 핸드를 소유하고 client는 요청만 보냅니다. server를 먼저 실행하십시오.
-> - [`20_exit_on_failure.cpp`](../../cpp/examples/20_exit_on_failure.cpp): 9.3.3의 구조입니다. 첫
->   실패에서 종료하며, 소멸자가 실패 경로에서도 동작하도록
->   [`HandManager`](07_cpp_api_reference/hand_manager.md#handmanager)를 `try` 밖에 선언합니다.
+> - `SIGKILL`·`SIGSTOP` 수신 또는 `_exit()` 함수로 종료
+> - 디버거의 프로그램 일시 정지
+> - 제어·통신 루프 스레드의 비정상 종료
+> - PC 전원 차단, CAN 케이블·어댑터 분리

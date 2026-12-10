@@ -1,7 +1,10 @@
 #include "hand_core/controllers/joint_position_controller.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+
+#include "types/actuator_constants.hpp"
 
 namespace aidin_hand2::controllers
 {
@@ -11,7 +14,7 @@ namespace
 
 constexpr double kPi = 3.14159265358979323846;
 
-// 21-joint FK output → the 16 active joints (each digit's last entry is the passive q4).
+// FK joints without each digit's passive q4
 std::array<double, kActiveJointCount> active_joints_of(
     const std::array<double, kJointCount>& joints)
 {
@@ -35,7 +38,7 @@ std::array<double, kActiveJointCount> active_joints_of(
   return active;
 }
 
-// Matched-pole low-pass coefficient: alpha = 1 - exp(-dt/tau), tau = 1/(2*pi*fc). cutoff <= 0 gives 1.0.
+// Matched-pole low-pass coefficient, 1 for cutoff <= 0
 double lowpass_alpha(double cutoff_freq, double dt_seconds)
 {
   if (!(cutoff_freq > 0.0)) return 1.0;
@@ -51,22 +54,19 @@ JointPositionController::JointPositionController(long period_nanoseconds, const 
   reset();
 }
 
-// Marks the filter unset so the next compute() re-seeds held_ and section_.
 void JointPositionController::reset()
 {
   held_.fill(std::numeric_limits<double>::quiet_NaN());
 }
 
-// Active joint target(rad) → deadband → low-pass → IK → CSP frames.
-void JointPositionController::compute(const JointPositionCommand& command,
-                                      const ControllerConfig::JointPositionController& config,
-                                      const HandState& state, canfd::CommandFrames& frames)
+void JointPositionController::compute(const JointPositionTarget& command,
+                                      const JointPositionConfig& config,
+                                      const HandSnapshot& state, canfd::CommandFrames& frames)
 {
   if (config.cutoff_freq != cutoff_freq_) {
     cutoff_freq_ = config.cutoff_freq;
     alpha_       = lowpass_alpha(cutoff_freq_, dt_seconds_);
   }
-  // Off is deadband 0 with alpha 1 — the same path, so the state stays on the target.
   const double deadband = config.filter_enabled ? config.deadband : 0.0;
   const double alpha    = config.filter_enabled ? alpha_ : 1.0;
 
@@ -74,17 +74,17 @@ void JointPositionController::compute(const JointPositionCommand& command,
 
   std::array<double, kActiveJointCount> filtered{};
   for (std::size_t i = 0; i < kActiveJointCount; ++i) {
-    // Seed from the measured pose on (re-)entry; from the target if FK gave NaN.
+    // Seed from the measured pose on entry, from the target where FK gave NaN
     if (std::isnan(held_[i])) {
       const double seed = std::isfinite(measured[i]) ? measured[i] : command.target[i];
       held_[i] = seed;
       section_[i].fill(seed);
     }
 
-    // 1) Send-on-delta deadband: a target within one band of the last accepted value is dropped.
+    // Send-on-delta deadband, dropping a target within one band of the last accepted one
     if (std::abs(command.target[i] - held_[i]) >= deadband) held_[i] = command.target[i];
 
-    // 2) 3rd-order low-pass as first-order sections in cascade; alpha 1 passes the target through.
+    // 3rd-order low-pass as first-order sections in cascade, alpha 1 passing the target through
     if (alpha >= 1.0) {
       section_[i].fill(held_[i]);
     } else {
@@ -95,14 +95,12 @@ void JointPositionController::compute(const JointPositionCommand& command,
     filtered[i] = section_[i][2];
   }
 
-  // 3) IK: active_joint(rad) → actuator position (count).
   std::array<int, kActuatorCount> actuator_cnt{};
   solver_.ik_joint_to_actuator(filtered, actuator_cnt);
 
-  // 4) CSP command.
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     frames.mode_of_operation[i] = canfd::mode_of_operation::kCSP;
-    frames.target_position[i]   = static_cast<std::int32_t>(actuator_cnt[i]);
+    frames.target_position[i]   = static_cast<std::int32_t>(std::max(actuator_cnt[i], kMinTargetCount));
   }
 }
 

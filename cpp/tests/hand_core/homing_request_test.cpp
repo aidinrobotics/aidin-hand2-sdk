@@ -9,18 +9,16 @@ using namespace aidin_hand2;
 
 namespace aidin_hand2::test
 {
-// Reaches the lifecycle, the RX confirmation and homing_state, a friend in hand_core.hpp
+// Reaches the lifecycle and homing_state, a friend in hand_core.hpp
 struct HandCoreTestPeer {
-  // Connected with no RX confirmed, so request_control() refuses
-  static void connected_without_rx(HandCore& core)
+  static void connected(HandCore& core)
   {
     core.requested_lifecycle_.store(HandLifecycle::Connected);
     core.lifecycle_.store(HandLifecycle::Connected);
-    core.check_communication_.store(false);
   }
   static void set_homing_state(HandCore& core, HomingState state) { core.homing_state_.store(state); }
   static HomingState homing_state(const HandCore& core) { return core.homing_state_.load(); }
-  // Back to Disconnected, so the destructor has nothing to stop
+  // Ends in Disconnected, where the destructor has nothing to stop
   static void disconnected(HandCore& core)
   {
     core.requested_lifecycle_.store(HandLifecycle::Disconnected);
@@ -42,15 +40,17 @@ void check(bool ok, const char* what)
   }
 }
 
-// The interface does not exist, so request_control() reports it gone
+// home() on a Connected hand in TactileOnly is refused with E104
 void test_state_kept(HomingState before, const char* what)
 {
-  HandCore core(HandConfig{"aidin_no_if", HandSide::Left, HandModel::Gen2});
-  test::HandCoreTestPeer::connected_without_rx(core);
+  HandConfig config{"aidin_no_if", HandSide::Left, HandModel::Gen2};
+  config.connection_mode = ConnectionMode::TactileOnly;
+  HandCore core(config);
+  test::HandCoreTestPeer::connected(core);
   test::HandCoreTestPeer::set_homing_state(core, before);
 
   const Status status = core.home();
-  check(status.kind() == ErrorKind::CommunicationLost, what);
+  check(status.code == error_code::kTactileOnly, what);
   check(test::HandCoreTestPeer::homing_state(core) == before, what);
 
   test::HandCoreTestPeer::disconnected(core);

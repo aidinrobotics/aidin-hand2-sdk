@@ -9,15 +9,18 @@
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "hand_core/kinematics/kinematics.hpp"
 #include "types/actuator_constants.hpp"
+#include "types/hand_command.hpp"
 
 namespace aidin_hand2::controllers
 {
 
-// Row-major 16 x 16
+// Row-major, the row axis named at each use
 using JointJacobian = std::array<double, kActiveJointCount * kActuatorCount>;
 
-// Nm per active joint, K * (target - position) - 2 * damping ratio * sqrt(K * inertia) * velocity
-// K is hard_stiffness times stiffness (0..1); count_per_joint is count per rad, row actuator
+// Nm per active joint, K * (target - position) - c * velocity
+//   K                hard stiffness times stiffness 0..1, the long finger j3 from the pose
+//   c                2 * damping ratio * sqrt(K * inertia)
+//   count_per_joint  count per rad, row actuator
 std::array<double, kActiveJointCount> joint_impedance_torque(
     const std::array<double, kActiveJointCount>& hard_stiffness, const ActuatorConstants& actuator,
     const std::array<double, kActiveJointCount>& target, const std::array<double, kActiveJointCount>& position,
@@ -30,9 +33,8 @@ std::array<double, kActuatorCount> joint_torque_to_effort(
     const ActuatorConstants& actuator, const std::array<double, kActiveJointCount>& torque,
     const JointJacobian& joint_per_count);
 
-// Joint space impedance: joint_impedance_torque at the FK pose, then joint_torque_to_effort,
-// sent as CST
-// The target passes the low-pass and the velocity limit and keeps off the hard stop
+// Joint space impedance at the FK pose, sent as CST
+// target -> low-pass -> velocity limit -> off hard stop -> joint torque -> effort
 class JointImpedanceController
 {
  public:
@@ -41,18 +43,18 @@ class JointImpedanceController
                            const ActuatorConstants& actuator);
 
   // Fills mode_of_operation and target_effort in frames
-  void compute(const JointImpedanceCommand& command,
-               const ControllerConfig::JointImpedanceController& config, const HandState& state,
+  void compute(const JointImpedanceTarget& command,
+               const JointImpedanceSettings& config, const HandSnapshot& state,
                const std::array<double, kActuatorCount>& max_effort, canfd::CommandFrames& frames);
 
   // Next entry starts the target from the measured pose and the stiffness at its setting
   void reset();
 
  private:
-  // rad, the command target through the low-pass, the velocity limit and the hard stop margin
+  // rad, command_target through the low-pass, the velocity limit and off the hard stop
   std::array<double, kActiveJointCount> filtered_target(
       const std::array<double, kActiveJointCount>& command_target,
-      const ControllerConfig::JointImpedanceController& config,
+      const JointImpedanceSettings& config,
       const std::array<double, kActiveJointCount>& measured);
 
   const kinematics::Solver& solver_;

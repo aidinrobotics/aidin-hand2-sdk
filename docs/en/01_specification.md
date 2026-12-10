@@ -1,15 +1,15 @@
 [← AIDIN Hand Gen2 SDK](../../README.md) | English | [한국어](../ko/01_specification.md)
 
-# Specification
+# Specifications
 
-The hardware specification of the AIDIN Hand Gen2.
+The hardware specifications of the AIDIN Hand Gen2.
 
 ## Contents
 
 &nbsp;&nbsp;[**1. Key specifications**](#1-key-specifications)<br>
 &nbsp;&nbsp;[**2. Joints and actuators**](#2-joints-and-actuators)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.1 Active joints](#21-active-joints)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.2 All joints](#22-all-joints)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.1 All joints](#21-all-joints)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.2 Active joints](#22-active-joints)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[2.3 Actuators](#23-actuators)<br>
 &nbsp;&nbsp;[**3. Tactile sensors**](#3-tactile-sensors)
 
@@ -29,107 +29,128 @@ The overall width is 243.5 mm with the thumb extended as shown.
 | Joint speed | 140°/s |
 | Size | 220 × 95 × 75.5 mm |
 | Weight | 1.25 kg |
-| Tactile sensor | 143 EA (finger 85 EA, palm 58 EA) |
+| Tactile sensor | 143 taxels (finger 85, palm 58) |
 | Tactile sampling rate | 100 Hz |
 | Communication | CAN FD |
 | Control rate | 500 Hz |
 | Mount | ISO 9409-1-50-4-M6 |
 | Model | `HandModel::Gen2`, `HandModel::Gen2B` |
 
-`HandModel::Gen2B` is announced separately when the robot hand is delivered. Use `HandModel::Gen2`
-otherwise.
+`HandModel::Gen2B` is announced separately when the robot hand is delivered. Use `HandModel::Gen2` otherwise.
 
 ## 2. Joints and actuators
 
-The figure shows the joint positions and the positive rotation directions of both hands with every
-joint at 0 rad. The middle, ring and baby fingers match the index finger, so only their positions
-are marked.
+### 2.1 All joints
+
+The robot hand has 21 joints, including the passive `joint4`. The figure shows the index of each joint and the positive
+rotation directions of both hands with every joint at 0 rad. The rotation directions are drawn on the index finger
+only, and the middle, ring and baby fingers match it.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/joints_dark.svg">
-  <img src="../assets/specification/joints.svg" alt="AIDIN Hand Gen2 joint positions and rotation directions">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/joint_index_dark.svg">
+  <img src="../assets/specification/joint_index.svg" alt="AIDIN Hand Gen2 joint indexes and rotation directions">
 </picture>
 
-### 2.1 Active joints
-
-The joint arrays of commands and controller settings hold the 16 active joints. The four thumb
-joints come first, followed by three each for the index, middle, ring and baby fingers. The index in
-the table is the array position.
-
-| Array index | Active joint |
-|---|---|
-| 0~3 | `thumb_joint0`~`thumb_joint3` |
-| 4~6 | `index_joint1`~`index_joint3` |
-| 7~9 | `middle_joint1`~`middle_joint3` |
-| 10~12 | `ring_joint1`~`ring_joint3` |
-| 13~15 | `baby_joint1`~`baby_joint3` |
-
-### 2.2 All joints
-
-The joint array that includes the passive `joint4` has 21 entries. The `joints` field of
-[`HandState`](07_cpp_api_reference/types_state.md#handstate) follows this order.
-
-| Array index | Joint | Active joint index |
+| Joint | Joint motion | Index |
 |---|---|---|
-| 0~3 | `thumb_joint0`~`thumb_joint3` | 0~3 |
-| 4 | `thumb_joint4` | passive |
-| 5~7 | `index_joint1`~`index_joint3` | 4~6 |
-| 8 | `index_joint4` | passive |
-| 9~11 | `middle_joint1`~`middle_joint3` | 7~9 |
-| 12 | `middle_joint4` | passive |
-| 13~15 | `ring_joint1`~`ring_joint3` | 10~12 |
-| 16 | `ring_joint4` | passive |
-| 17~19 | `baby_joint1`~`baby_joint3` | 13~15 |
-| 20 | `baby_joint4` | passive |
+| `thumb_joint0` | CMC rotation | 0 |
+| `thumb_joint1` | CMC flexion/extension | 1 |
+| `thumb_joint2` | CMC abduction/adduction | 2 |
+| `thumb_joint3` | MCP flexion/extension | 3 |
+| `thumb_joint4` | IP flexion/extension | 4 |
+| `index_joint1` | MCP abduction/adduction | 5 |
+| `index_joint2` | MCP flexion/extension | 6 |
+| `index_joint3` | PIP flexion/extension | 7 |
+| `index_joint4` | DIP flexion/extension | 8 |
+| `middle_joint1` | MCP abduction/adduction | 9 |
+| `middle_joint2` | MCP flexion/extension | 10 |
+| `middle_joint3` | PIP flexion/extension | 11 |
+| `middle_joint4` | DIP flexion/extension | 12 |
+| `ring_joint1` | MCP abduction/adduction | 13 |
+| `ring_joint2` | MCP flexion/extension | 14 |
+| `ring_joint3` | PIP flexion/extension | 15 |
+| `ring_joint4` | DIP flexion/extension | 16 |
+| `baby_joint1` | MCP abduction/adduction | 17 |
+| `baby_joint2` | MCP flexion/extension | 18 |
+| `baby_joint3` | PIP flexion/extension | 19 |
+| `baby_joint4` | DIP flexion/extension | 20 |
+
+The CMC of the thumb has 3 axes, and `thumb_joint0`, `thumb_joint1` and `thumb_joint2` each drive a different axis.
+Unlike the four fingers (index, middle, ring and baby), the thumb uses `joint1` for flexion and `joint2` for abduction.
+
+### 2.2 Active joints
+
+The 16 active joints are the joints without the passive `joint4`. The figure shows the index of each active joint
+in the same pose.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/active_joint_index_dark.svg">
+  <img src="../assets/specification/active_joint_index.svg" alt="AIDIN Hand Gen2 active joint indexes and rotation directions">
+</picture>
+
+| Active joint | Index |
+|---|---|
+| `thumb_joint0` | 0 |
+| `thumb_joint1` | 1 |
+| `thumb_joint2` | 2 |
+| `thumb_joint3` | 3 |
+| `index_joint1` | 4 |
+| `index_joint2` | 5 |
+| `index_joint3` | 6 |
+| `middle_joint1` | 7 |
+| `middle_joint2` | 8 |
+| `middle_joint3` | 9 |
+| `ring_joint1` | 10 |
+| `ring_joint2` | 11 |
+| `ring_joint3` | 12 |
+| `baby_joint1` | 13 |
+| `baby_joint2` | 14 |
+| `baby_joint3` | 15 |
 
 ### 2.3 Actuators
 
-The actuator array has 16 entries, and its finger order matches the active joints.
+There are 16 actuators, in the same finger order as the active joints.
 
-| Array index | Actuator |
+| Actuator | Index |
 |---|---|
-| 0~3 | `thumb_actuator0`~`thumb_actuator3` |
-| 4~6 | `index_actuator1`~`index_actuator3` |
-| 7~9 | `middle_actuator1`~`middle_actuator3` |
-| 10~12 | `ring_actuator1`~`ring_actuator3` |
-| 13~15 | `baby_actuator1`~`baby_actuator3` |
+| `thumb_actuator0` | 0 |
+| `thumb_actuator1` | 1 |
+| `thumb_actuator2` | 2 |
+| `thumb_actuator3` | 3 |
+| `index_actuator1` | 4 |
+| `index_actuator2` | 5 |
+| `index_actuator3` | 6 |
+| `middle_actuator1` | 7 |
+| `middle_actuator2` | 8 |
+| `middle_actuator3` | 9 |
+| `ring_actuator1` | 10 |
+| `ring_actuator2` | 11 |
+| `ring_actuator3` | 12 |
+| `baby_actuator1` | 13 |
+| `baby_actuator2` | 14 |
+| `baby_actuator3` | 15 |
 
-A joint and an actuator at the same index do not correspond one to one. The SDK converts values
-between the two spaces with the kinematics ([6.6 Kinematics](06_cpp_usage_guide.md#6-kinematics)).
+The actuators move the fingers through a linkage mechanism, so they do not map one to one to the joints.
 
 ## 3. Tactile sensors
 
-Each number in the figure is one taxel, a single sensing point. The figure shows both hands from the
-palm side. The thumb is set upright beside the hand so its
-pads face you.
+Each number in the figure is one taxel. The figure shows both hands from the palm side.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_flat_dark.svg">
-  <img src="../assets/specification/tactile_flat.svg" alt="AIDIN Hand Gen2 tactile sensor numbers, 0~142">
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_area_dark.svg">
+  <img src="../assets/specification/tactile_area.svg" alt="AIDIN Hand Gen2 taxel numbers by tactile area">
 </picture>
 
-**(SDK)**
+The figure number is the index within the area, and each area counts from 0. The palm is one area of 58 taxels, and the bracket in the
+figure spans the palm numbers 0~57.
 
-The `tactile` field of `HandState` maps to the figure numbers as follows. The finger index follows
-the order of the [`Finger`](07_cpp_api_reference/types_description.md#enum-finger) enum.
+| Tactile area | Index |
+|---|---|
+| Thumb (`TactileArea::Thumb`) | 0~16 |
+| Index (`TactileArea::Index`) | 0~16 |
+| Middle (`TactileArea::Middle`) | 0~16 |
+| Ring (`TactileArea::Ring`) | 0~16 |
+| Baby (`TactileArea::Baby`) | 0~16 |
+| Palm (`TactileArea::Palm`) | 0~57 |
 
-| Region | Figure number | `tactile` field | Field index |
-|---|---|---|---|
-| thumb | 0~16 | `tactile.fingers[0]` | figure number |
-| index | 17~33 | `tactile.fingers[1]` | figure number − 17 |
-| middle | 34~50 | `tactile.fingers[2]` | figure number − 34 |
-| ring | 51~67 | `tactile.fingers[3]` | figure number − 51 |
-| baby | 68~84 | `tactile.fingers[4]` | figure number − 68 |
-| palm | 85~142 | `tactile.palm` | figure number − 85 |
-
-How to read the tactile values and handle the bias is in
-[6.7.3 TactileState](06_cpp_usage_guide.md#73-tactilestate).
-
-The next figure shows the tactile numbers of the ROS 2 wrapper, per array, for reference.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../assets/specification/tactile_dark.svg">
-  <img src="../assets/specification/tactile.svg" alt="AIDIN Hand Gen2 tactile sensor numbers, per array">
-</picture>
-
-**(ROS 2)**
+Taxel 7 of the index finger is `state.tactile[TactileArea::Index][7]`.

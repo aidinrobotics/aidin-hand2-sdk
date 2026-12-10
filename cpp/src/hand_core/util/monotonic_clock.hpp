@@ -22,7 +22,7 @@ inline void sleep_until_nanoseconds(long absolute_nanoseconds)
   clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, nullptr);
 }
 
-// Epoch based, so it lines up with ROS header.stamp, rosbag and other sensors
+// Epoch based, the clock of ROS header.stamp and rosbag
 inline long system_nanoseconds()
 {
   timespec now{};

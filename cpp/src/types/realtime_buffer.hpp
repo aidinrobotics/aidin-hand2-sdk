@@ -7,7 +7,7 @@ namespace aidin_hand2
 {
 
 // Lock-free handoff of the latest value between one producer and one consumer
-// The index word orders both directions, so the writer never reuses a slot the reader still holds
+// The writer never reuses a slot the reader still holds
 template <class T>
 class RealtimeBuffer
 {
@@ -20,7 +20,7 @@ class RealtimeBuffer
 
   void write(const T& v)
   {
-    // acquire pairs with the reader's release, so the slot is free to overwrite
+    // acquire pairs with the reader's release, freeing the slot to overwrite
     const unsigned s = state_.load(std::memory_order_acquire);
     slot_[wr(s)] = v;
     unsigned cur = s, next;
@@ -32,7 +32,7 @@ class RealtimeBuffer
         std::memory_order_relaxed));
   }
 
-  // Fills out and returns true only when a new value is waiting
+  // True with out filled when a new value is waiting
   bool read(T& out)
   {
     unsigned cur = state_.load(std::memory_order_acquire);

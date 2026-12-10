@@ -4,16 +4,18 @@
 
 | 심볼 | 종류 | 설명 |
 |---|---|---|
-| [`CommandMode`](#enum-commandmode) | enum | 활성 controller |
-| [`Idle`](#idle) | struct | 모든 actuator의 effort를 `0`으로 |
-| [`JointPositionCommand`](#jointpositioncommand) | struct | joint 위치 목표 |
-| [`JointImpedanceCommand`](#jointimpedancecommand) | struct | joint impedance 목표 |
-| [`ActuatorPositionCommand`](#actuatorpositioncommand) | struct | actuator 위치 목표 |
-| [`ActuatorEffortCommand`](#actuatoreffortcommand) | struct | actuator effort 목표 |
+| [`CommandMode`](#commandmode-열거형) | 열거형 | 명령 구조체의 종류 |
+| [`Idle`](#idle-구조체) | 구조체 | 모든 액추에이터에 effort `0`을 송신하는 명령 |
+| [`JointPositionCommand`](#jointpositioncommand-구조체) | 구조체 | joint position controller가 처리하는 관절 각도 명령 |
+| [`JointImpedanceCommand`](#jointimpedancecommand-구조체) | 구조체 | joint impedance controller가 처리하는 관절 각도 명령 |
+| [`ActuatorPositionCommand`](#actuatorpositioncommand-구조체) | 구조체 | 액추에이터 위치 명령 |
+| [`ActuatorEffortCommand`](#actuatoreffortcommand-구조체) | 구조체 | 액추에이터 effort 명령 |
+
+이 문서의 열거형 값은 바뀌지 않으며, 추가되는 값은 다음 번호를 사용합니다.
 
 ---
 
-## enum `CommandMode`
+## `CommandMode` 열거형
 
 ```cpp
 enum class CommandMode {
@@ -27,91 +29,147 @@ enum class CommandMode {
 constexpr const char* to_string(CommandMode mode) noexcept;
 ```
 
-[`set_command()`](hand.md#handset_command) 인자 type과 1:1입니다. [`get_command_mode()`](hand.md#handget_command_mode)가
-반환하고, [`CommandedState::controller_input_mode`](types_state.md#commandedstate) 필드에 담깁니다. 각 값은 바뀌지
-않으며, mode가 추가되면 다음 번호를 씁니다.
+[`set_command()`](hand.md#handset_command) 함수에 전달한 명령 구조체의 종류입니다. 값 하나가 명령 구조체 하나에
+대응합니다(`JointPosition`: `JointPositionCommand` 구조체). [`get_command_mode()`](hand.md#handget_command_mode) 함수가
+반환하고, [`CommandedState::command_mode`](types_state.md#commandedstate-구조체) 필드에 저장됩니다.
 
 ---
 
-## `Idle`
+## `Idle` 구조체
 
 ```cpp
 struct Idle {};
 ```
 
-멤버가 없습니다. 모든 actuator의 effort를 `0`으로 보냅니다. actuator는 enable된 채로 남으므로 직접
-관절을 움직이면 약간 저항이 느껴집니다. 힘을 완전히 빼려면 [`stop()`](hand.md#handstop)을 쓰십시오.
+`Idle` 명령은 액추에이터를 enable한 채 `Running` 상태를 유지하고 모든 액추에이터에 effort `0`을 송신합니다. 제어를
+끝내려면 [`Hand::stop()`](hand.md#handstop) 함수를 호출합니다.
 
 ---
 
-## `JointPositionCommand`
+## `JointPositionCommand` 구조체
+
+### `JointPositionCommand::JointPositionCommand()`
+
+```cpp
+explicit JointPositionCommand(const HandDescription& description);
+JointPositionCommand() = delete;
+```
+
+`target` 필드의 길이를 `description` 인자의 `active_joint_count` 필드 값으로 맞추고 모든 값을 `0`으로 초기화합니다.
+
+**Parameters**     ｜ `description`: 명령으로 제어할 로봇 핸드의 [`HandDescription`](types_description.md#handdescription-구조체)
+
+### 멤버 변수
 
 | 필드 | 타입 | 단위 | 설명 |
 |---|---|---|---|
-| `target` | `std::array<double, kActiveJointCount>` | rad | active joint 위치 목표 16개 |
-
----
+| `target` | `std::vector<double>` | rad | 능동 관절(active joint)마다의 관절 각도<br>길이: [`active_joint_count`](types_description.md#handdescription-구조체) |
 
 ### `JointPositionCommand::clamp()`
 
 ```cpp
-void clamp();
+void clamp(const HandDescription& description, WorkspaceClamp mode = WorkspaceClamp::Nearest);
 ```
 
-`target` 필드를 finger별 동작 범위 안으로 투영합니다.
+`target` 필드를 손가락별 동작 범위 안으로 투영합니다.
 
-**Notes**          ｜ [`set_command()`](hand.md#handset_command)가 joint 명령을 받을 때 같은 투영을
-수행하므로, 보내기 전에 결과를 미리 확인할 때만 직접 호출하십시오. 범위 모델은
-[Joint 동작 범위](../12_workspace_limits.md)에 있습니다.
+**Parameters**     ｜ `description`: 명령으로 제어할 로봇 핸드의 `HandDescription` 구조체 · `mode`: 범위 밖 값을 투영하는 방식([`WorkspaceClamp`](types_config.md#workspaceclamp-열거형))<br>
+**Throws**         ｜ E109(`target`의 길이가 `active_joint_count` 필드 값과 다른 경우). 예외를 던지면 `target` 필드에 값을 쓰지 않습니다<br>
+**Notes**          ｜ [`get_workspace_clamp()`](hand.md#handget_workspace_clamp) 함수의 반환값을 `mode` 인자로 전달하면
+[`set_command()`](hand.md#handset_command) 함수가 투영하는 결과와 같습니다. 범위 모델은
+[12. 관절 동작 범위](../12_workspace_limits.md)에 있습니다
 
 ---
 
-## `JointImpedanceCommand`
+## `JointImpedanceCommand` 구조체
+
+### `JointImpedanceCommand::JointImpedanceCommand()`
+
+```cpp
+explicit JointImpedanceCommand(const HandDescription& description);
+JointImpedanceCommand() = delete;
+```
+
+`target` 필드의 길이를 `description` 인자의 `active_joint_count` 필드 값으로 맞추고 모든 값을 `0`으로 초기화합니다.
+
+**Parameters**     ｜ `description`: 명령으로 제어할 로봇 핸드의 [`HandDescription`](types_description.md#handdescription-구조체)
+
+### 멤버 변수
 
 | 필드 | 타입 | 단위 | 설명 |
 |---|---|---|---|
-| `target` | `std::array<double, kActiveJointCount>` | rad | active joint 위치 목표 16개 |
+| `target` | `std::vector<double>` | rad | 능동 관절(active joint)마다의 관절 각도<br>길이: [`active_joint_count`](types_description.md#handdescription-구조체) |
 
-gain은 명령이 아니라
-[`ControllerConfig::JointImpedanceController`](types_config.md#controllerconfigjointimpedancecontroller)에 있습니다.
+액추에이터로 송신하는 effort의 크기는 [`set_max_effort()`](hand.md#handset_max_effort) 함수로 설정한 max effort 이하로
+제한됩니다.
 
----
+강성과 저역 통과 필터는 [`JointImpedanceConfig`](types_config.md#jointimpedanceconfig-구조체) 구조체를
+[`set_controller_config()`](hand.md#handset_controller_config) 함수에 전달해 설정합니다.
 
 ### `JointImpedanceCommand::clamp()`
 
 ```cpp
-void clamp();
+void clamp(const HandDescription& description, WorkspaceClamp mode = WorkspaceClamp::Nearest);
 ```
 
-[`JointPositionCommand::clamp()`](#jointpositioncommandclamp)와 같습니다.
+[`JointPositionCommand::clamp()`](#jointpositioncommandclamp) 함수와 같습니다.
 
 ---
 
-## `ActuatorPositionCommand`
+## `ActuatorPositionCommand` 구조체
+
+### `ActuatorPositionCommand::ActuatorPositionCommand()`
+
+```cpp
+explicit ActuatorPositionCommand(const HandDescription& description);
+ActuatorPositionCommand() = delete;
+```
+
+`target` 필드의 길이를 `description` 인자의 `actuator_count` 필드 값으로 맞추고 모든 값을 `0`으로 초기화합니다.
+
+**Parameters**     ｜ `description`: 명령으로 제어할 로봇 핸드의 [`HandDescription`](types_description.md#handdescription-구조체)
+
+### 멤버 변수
 
 | 필드 | 타입 | 단위 | 설명 |
 |---|---|---|---|
-| `target` | `std::array<double, kActuatorCount>` | encoder count | actuator 위치 목표 16개 |
+| `target` | `std::vector<double>` | 엔코더 카운트 | 액추에이터마다의 위치<br>길이: [`actuator_count`](types_description.md#handdescription-구조체) |
+
+`target` 필드의 값 중 `1000`보다 작은 값은 `1000`으로 송신됩니다.
 
 ---
 
-## `ActuatorEffortCommand`
+## `ActuatorEffortCommand` 구조체
+
+### `ActuatorEffortCommand::ActuatorEffortCommand()`
+
+```cpp
+explicit ActuatorEffortCommand(const HandDescription& description);
+ActuatorEffortCommand() = delete;
+```
+
+`target` 필드의 길이를 `description` 인자의 `actuator_count` 필드 값으로 맞추고 모든 값을 `0`으로 초기화합니다.
+
+**Parameters**     ｜ `description`: 명령으로 제어할 로봇 핸드의 [`HandDescription`](types_description.md#handdescription-구조체)
+
+### 멤버 변수
 
 | 필드 | 타입 | 단위 | 설명 |
 |---|---|---|---|
-| `target` | `std::array<double, kActuatorCount>` | 정격 전류의 0.1% | effort 목표 16개 |
+| `target` | `std::vector<double>` | 정격 전류의 0.1% | 액추에이터마다의 effort<br>길이: [`actuator_count`](types_description.md#handdescription-구조체) |
 
-부호가 방향이고, 크기는 `max_effort` 값까지만 나갑니다. 정격 전류는 모든 actuator가 400 mA이므로
-`1000`(100%)이 400 mA에 해당합니다.
+`target` 필드 값의 부호는 effort의 방향을 나타냅니다. 액추에이터로 송신하는 effort의 크기는
+[`set_max_effort()`](hand.md#handset_max_effort) 함수로 설정한 max effort 이하로 제한되고, 정격 전류는 400 mA입니다.
 
 ---
 
 ## 검사
 
-아래 중 하나라도 걸리면 명령 전체가 버려지고 직전 명령이 그대로 유지됩니다.
+[`set_command()`](hand.md#handset_command) 함수는 `target` 필드에 다음 표의 값이 있으면 명령을 거부하고 `false`를
+반환합니다. SDK는 직전 명령을 계속 송신하고, [`Diagnostics`](types_diagnostics.md#diagnostics-구조체) 구조체의
+`rejected_command_count` 필드가 1 증가합니다.
 
-| 조건 | 결과 |
+| 명령 구조체 | 거부되는 값 |
 |---|---|
-| `target` 필드에 NaN 또는 Inf | 예외 없음. warning log, `Diagnostics::nan_command_count` 증가 |
-| `ActuatorPositionCommand::target`이 `int32` 범위 밖 | 예외 없음. warning log, `Diagnostics::nan_command_count` 증가 |
-| `homing_state != Succeeded` ([`Idle`](#idle) 제외) | `WrongCallOrder` |
+| 모든 명령 | NaN 또는 Inf |
+| `ActuatorPositionCommand` | `int32` 범위 밖 |

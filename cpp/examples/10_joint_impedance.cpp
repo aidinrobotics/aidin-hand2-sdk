@@ -1,35 +1,25 @@
 // Copyright (c) AIDIN ROBOTICS Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// AIDIN Hand Gen2 SDK, JointImpedanceCommand, the same target through a different controller
+// AIDIN Hand Gen2 SDK, JointImpedanceCommand, joint angles through the joint impedance controller
 //
-// JointImpedanceCommand and JointPositionCommand carry exactly the same thing: 16 joint angles
-// in rad. The command type is what picks the controller, and the controller decides what
-// reaches the drives — a position for one, an effort for the other.
+// The command is 16 joint angles in rad, which the controller turns into an effort toward each
+// target. This example sends the example pose once and holds it until Ctrl-C, showing one ring
+// finger axis. The controller is still in development and its behaviour may change.
 //
-// So this example sends one target both ways and prints the controller output each time. The
-// variant that comes back is the difference, and it is the whole difference: the target
-// arrays are identical.
-//
-// Under impedance the pose is a suggestion. The finger stops wherever the effort balances
-// against what is holding it, so grasping an object gives a force that follows the
-// displacement rather than a position that has to be reached.
-//
-// The controller is still in development. It works, but its behaviour may change in a later
-// version, so do not build on it yet.
-//
-// Run as: 10_joint_impedance [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Needs a real hand. home() drives every finger into its hard stop, and the fingers then flex
-// toward a grasp pose. Put a soft object in the hand for the impedance pass.
+// Run as: 10_joint_impedance [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand. home() drives every finger into its hard stop, and the fingers then move to
+// the example pose. Press a finger to feel the force follow the displacement.
 
-#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -37,38 +27,37 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the loops to stop. The HandManager destructor is what confirms the quick
-// stop and closes the link, so the point is to leave the loop and reach that destructor.
+// A signal only asks the loop to stop, so the HandManager destructor still stops the hand.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example10]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
 
-  // The index finger, watched through three different index spaces. A command is indexed by
-  // active joint and state.joints by joint index, and the two differ because each finger's
-  // passive joint takes the last slot of its group — so active 5 is joint 6. Actuator 5 belongs
-  // to the same finger, but an actuator index and a joint index of the same number are not the
-  // same axis, which is why all three are named separately here.
-  constexpr std::size_t kActive   = 5;  // active joint index, what the command carries
-  constexpr std::size_t kJoint    = 6;  // the same axis in state.joints
-  constexpr std::size_t kActuator = 5;  // one of this finger's three actuators
+  constexpr std::chrono::milliseconds kRefresh{100};
 
-  // One target, used by both command types below
-  const std::array<double, kActiveJointCount> target = {
-      0.20, 0.35, 0.10, 0.25,   // thumb   j0 j1 j2 j3
-      0.08, 0.45, 0.30,         // index   j1 j2 j3
-      0.04, 0.55, 0.40,         // middle
-      -0.04, 0.65, 0.50,        // ring
-      -0.08, 0.75, 0.60};       // baby
+  // Ring j2 as an active joint index, and one of the ring finger's three actuators.
+  constexpr std::size_t kActive   = 11;
+  constexpr std::size_t kActuator = 11;
 
   try {
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
@@ -76,77 +65,86 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
+
+    JointImpedanceConfig controller(description);
+    controller.stiffness = {
+        0.8, 0.8, 0.6, 0.8,   // thumb   j0 j1 j2 j3
+        0.8, 0.6, 0.8,        // index   j1 j2 j3
+        0.8, 0.6, 0.8,        // middle
+        0.8, 0.6, 0.8,        // ring
+        0.8, 0.6, 0.8};       // baby
+    hand.set_controller_config(controller);
     hand.set_max_effort(500.0);
+
     hand.run();
     hand.home();
 
-    // 1) The position command first, so there is something to compare against. The output is
-    //    an actuator position, and the finger drives to it however hard the cap allows.
-    JointPositionCommand position;
-    position.target = target;
-    hand.set_command(position);
-    std::printf("[example] JointPositionCommand, mode = %s\n", to_string(hand.get_command_mode()));
+    // 1) The example pose in active joint order. Index and middle j1 lie outside the workspace,
+    //    so the SDK clamps them.
+    JointImpedanceCommand pose(description);
+    pose.target = {
+        1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3   90  0  0 70 deg
+       -0.2618, 0.0,    0.0,             // index   j1 j2 j3     -15  0  0
+        0.2618, 0.0,    0.0,             // middle                15  0  0
+        0.0,    1.5708, 1.3963,          // ring                   0 90 80
+        0.0,    1.5708, 1.3963};         // baby                   0 90 80
+    if (!hand.set_command(pose)) return 1;
 
-    for (int i = 0; i < 20 && !g_shutdown.load(); ++i) {
-      const HandState state = hand.get_state();
-      std::printf("\r\033[K  [example] output %-16s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
-                  to_string(state.commanded.controller_output_type), kActuator,
-                  state.commanded.controller_output[kActuator],
-                  kActive, state.joints.position_rad[kJoint],
-                  state.actuators.current_mA[kActuator]);
-      std::fflush(stdout);
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // 2) The command holds until Ctrl-C. The reached angle settles short of the target.
+    const std::size_t joint = description.active_joints[kActive];
+    HandState state(description);
+    print_line("info", "holding the example pose, ctrl-c to finish");
+    while (!g_shutdown.load()) {
+      hand.get_state(state);
+      print_live("ring j2 target %+.3f reached %+.3f rad  |  actuator %zu %6d mA",
+                 pose.target[kActive], state.joints.position_rad[joint],
+                 kActuator, state.actuators.current_mA[kActuator]);
+      std::this_thread::sleep_for(kRefresh);
     }
-    std::printf("\n\n");
+    std::printf("\n");
 
-    // 2) Back to the open pose between the two passes, so the impedance pass starts from a
-    //    position error rather than from where the position controller already parked.
-    JointPositionCommand open;
-    open.target.fill(0.0);
-    hand.set_command(open);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2000));
-
-    // 3) Gains before the command. The stiffness is a level 0..1 of each joint's hard stiffness
-    //    and the damping follows it — set here explicitly so this pass does not depend on
-    //    whatever ran before it.
-    ControllerConfig controller;
-    controller.joint_impedance_controller.stiffness.fill(0.5);
-    hand.set_controller_config(controller);
-
-    // 4) The same 16 numbers, assigned to the other struct. Nothing else changed.
-    JointImpedanceCommand impedance;
-    impedance.target = target;
-    hand.set_command(impedance);
-    std::printf("[example] JointImpedanceCommand with the identical target, mode = %s\n",
-                to_string(hand.get_command_mode()));
-
-    for (int i = 0; i < 30 && !g_shutdown.load(); ++i) {
-      const HandState state = hand.get_state();
-      std::printf("\r\033[K  [example] output %-16s  actuator %zu %8.0f  |  active %zu reached %+.3f rad  %6d mA",
-                  to_string(state.commanded.controller_output_type), kActuator,
-                  state.commanded.controller_output[kActuator],
-                  kActive, state.joints.position_rad[kJoint],
-                  state.actuators.current_mA[kActuator]);
-      std::fflush(stdout);
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-    std::printf("\n\n");
-
-    // 5) The reached angle is the interesting column. Under position control it converges on
-    //    the target; under impedance it settles short of it, by however much friction and the
-    //    object take, and the effort is what stayed constant instead.
-    std::printf("[example] the target was the same both times, so the difference is the controller\n\n");
-
-    // 6) Both command types are clamped and validated the same way — the projection into the
-    //    reachable workspace applies to a joint command whichever controller consumes it.
-    hand.set_command(Idle{});
     hand.stop();
-    std::printf("[example] done — the command struct picks the controller, not a mode setting\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    print_line("error", "%s", error.what());
     return 1;
   }
 
   return 0;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace

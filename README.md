@@ -9,7 +9,7 @@
 
 <h1>AIDIN Hand Gen2 SDK</h1>
 
-The SDK for the AIDIN Hand Gen2, a robot hand with integrated tactile sensors. It provides C++ and Python APIs.
+The SDK for the AIDIN Hand Gen2, a robot hand with integrated tactile sensors. It provides C++ and Python (planned) APIs.
 
 [![version](https://img.shields.io/badge/version-0.9.1-blue)](CHANGELOG.md) [![build + unit tests](https://img.shields.io/github/actions/workflow/status/aidinrobotics/aidin-hand2-sdk/ci.yml?branch=main&label=x86_64%20%C2%B7%20arm64%20%7C%20Ubuntu%2022.04%20%7C%2024.04)](https://github.com/aidinrobotics/aidin-hand2-sdk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/aidinrobotics/aidin-hand2-sdk?label=License)](LICENSE)
 
@@ -34,9 +34,9 @@ The configuration below is verified for building and running the SDK.
 | Python bindings (planned) | Python ≥ 3.10, numpy |
 | ROS 2 wrapper (optional) | Humble |
 
-A PREEMPT_RT kernel is recommended for 500 Hz real-time control. Custom or RT-patched kernels (e.g. Jetson) may ship without the CAN driver. Enable it yourself.
+The real-time permission (`sudo scripts/setup_realtime.sh`) is required on a computer that controls the robot hand, and a PREEMPT_RT kernel is recommended. Custom or RT-patched kernels (e.g. Jetson) may ship without the CAN driver. Enable it yourself.
 
-See [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD setup](docs/en/04_can_fd_setup.md) for setup steps.
+See [Real-time setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD setup](docs/en/04_can_fd_setup.md) for setup steps.
 
 ## Architecture
 
@@ -47,29 +47,16 @@ See [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD s
 
 For the lifecycle and the command/state API, see the [C++ usage guide](docs/en/06_cpp_usage_guide.md).
 
+## Hand Viewer
 
 The joint names this documentation uses and each joint's rotation direction can be
-checked by moving them in the viewer below.
+checked by moving them in the viewer below. You can test the Kapandji motion.
 
 <div align="center">
 
 <a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/readme/viewer_preview.webp" alt="AIDIN Hand Gen2 joint viewer"></a>
 
 </div>
-
-## Testing
-
-Build and unit tests (hardware-independent). GitHub Actions runs them on every push and pull request against `main`, on the GitHub-hosted Ubuntu 22.04 and 24.04 runners for both x86_64 and arm64, and runs the unit tests again under ThreadSanitizer. The badge above reports the latest result.
-
-| Platform | build + unit tests |
-|---|---|
-| x86_64 · Ubuntu 22.04 | ✅ |
-| x86_64 · Ubuntu 24.04 | ✅ |
-| arm64 · Ubuntu 22.04 | ✅ |
-| arm64 · Ubuntu 24.04 | ✅ |
-
-The table covers the build and the unit tests only. CAN FD, PREEMPT_RT and the 500 Hz loop are
-kernel-side and are verified on the device.
 
 ## Build from source
 
@@ -103,7 +90,7 @@ sudo ldconfig
 
 ### Getting started
 
-- [Real-time kernel setup](docs/en/03_real_time_kernel_setup.md): PREEMPT_RT kernel and real-time settings
+- [Real-time setup](docs/en/03_real_time_kernel_setup.md): real-time permission (required) and PREEMPT_RT kernel (recommended)
 - [CAN FD setup](docs/en/04_can_fd_setup.md): driver check and CAN FD interface bring-up
 - [Build and installation](docs/en/05_sdk_build_and_install.md): build, test, install, and verify with the example
 
@@ -113,16 +100,16 @@ sudo ldconfig
 - [API reference](docs/en/07_cpp_api_reference.md): per-header symbols with field, unit, and contract
 - [C++ logging](docs/en/08_cpp_logging.md): log sinks, callbacks, and reading a record
 
-### Python guide
+### Python guide (planned)
 
-- [Python usage guide](docs/en/09_python_usage_guide.md): lifecycle, ownership, and command modes (planned)
-- [Python API reference](docs/en/10_python_api_reference.md): type, unit, state, and diagnostics contracts (planned)
-- [Python logging](docs/en/11_python_logging.md): log sinks, callbacks, and diagnostics (planned)
+- [Python usage guide](docs/en/09_python_usage_guide.md): lifecycle, ownership, and command modes
+- [Python API reference](docs/en/10_python_api_reference.md): type, unit, state, and diagnostics contracts
+- [Python logging](docs/en/11_python_logging.md): log sinks, callbacks, and diagnostics
 
 ### Operations
 
 - [Joint limits](docs/en/12_workspace_limits.md): the range commands are clamped to
-- [Error messages](docs/en/13_error_messages.md): the cause and remedy for each error code
+- [Error messages](docs/en/13_error_messages.md): the cause and fix for each error code
 
 ## Related repositories
 

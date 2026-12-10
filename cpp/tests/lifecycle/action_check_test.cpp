@@ -1,13 +1,5 @@
-// 목적: lifecycle 전이 표(check_action_allowed)와 원인 렌더 헬퍼를 검증.
-//   (1) destroyed gate — 모든 action 거부(WrongCallOrder)
-//   (2) 전이 표 — (HandAction × HandLifecycle) 전 셀의 허용/거부 + 거부 시 ErrorKind
-//   (3) Faulted 거부 — 원인과 상관없이 E601, 원인 번호는 stop_cause_code(E404 / E405 / E702, 기록 없음 0)
-//   (4) SetCommand homed gate — 미원점 거부, 원점 통과
-//   (5) 원인 문구 — stop_cause_phrase / receive_anomaly_suffix / transmit_errno_suffix
-//   (6) 요구/사실 분리 — 판정은 요구 기준, 관측 Faulted 가 요구를 지배
-//   (7) 거부 문구 — 원인만, 조치 안내 없이 정확한 문장과 번호
-// 방법: (1)~(6)은 공개 계약(Status.ok()/kind, 문구의 의미 있는 substring)만 assert. 전이 표는
-//       소스(action_check.cpp)의 셀 전수와 1:1. (7)은 문서가 인용하는 문장이라 정확히 비교한다.
+// check_action_allowed: the action table, the destroyed, Faulted and homed gates
+// The cause phrases and the exact refusal messages
 
 #include <cstdio>
 #include <string>
@@ -30,170 +22,166 @@ void check(bool ok, const char* what)
 
 bool contains(const std::string& s, const char* sub) { return s.find(sub) != std::string::npos; }
 
-// 기본 원인 = 루프 예외. Faulted 거부는 원인과 상관없이 HandFaulted. 통신 원인은 개별 케이스에서 지정.
-StopCause loop_cause() { return StopCause{RealtimeEventKind::ControlLoopFailure, 0, 0}; }
+// The cause of every Faulted cell, which the refusal must carry
+constexpr std::uint16_t kCause = error_code::kReceiveLost;
 
-// 한 셀 판정: 허용 여부 + (거부면) ErrorKind 까지.
-void cell(HandAction a, HandLifecycle lc, const StopCause& cause, bool homed,
-          bool want_ok, ErrorKind want_kind, const char* tag)
+// One cell, want_code 0 = allowed
+void cell(HandAction a, HandLifecycle lc, bool homed, std::uint16_t want_code, const char* tag)
 {
-  // 정착 상태는 요구와 사실이 같고, Faulted 는 Running 을 요구하던 중 관측된 사실이다.
-  const HandLifecycle requested =
-      lc == HandLifecycle::Faulted ? HandLifecycle::Running : lc;
-  const Status s = check_action_allowed(a, requested, lc, /*destroyed=*/false, cause, homed);
-  check(s.ok() == want_ok, tag);
-  if (!want_ok) check(s.kind() == want_kind, tag);
+  // Faulted is observed with Running requested, every other state is both
+  const HandLifecycle requested = lc == HandLifecycle::Faulted ? HandLifecycle::Running : lc;
+  const std::uint16_t fault_code = lc == HandLifecycle::Faulted ? kCause : 0;
+  const Status s = check_action_allowed(a, requested, lc, /*destroyed=*/false, fault_code, homed);
+  if (s.code != want_code) {
+    std::printf("FAIL: %s (got E%u, want E%u)\n", tag, unsigned{s.code}, unsigned{want_code});
+    ++g_failures;
+  }
 }
 
 void test_destroyed_gate()
 {
-  const HandAction actions[] = {HandAction::Connect,  HandAction::Disconnect, HandAction::Run,
-                                HandAction::Stop,      HandAction::Home,       HandAction::Reconnect,
+  const HandAction actions[] = {HandAction::Connect,    HandAction::Disconnect, HandAction::ClearFault,
+                                HandAction::Run,        HandAction::Stop,       HandAction::Home,
                                 HandAction::SetCommand, HandAction::SetTactileBias,
                                 HandAction::ResetTactileBias};
   for (HandAction a : actions) {
-    // lifecycle/homed 와 무관하게 파기면 WrongCallOrder 거부.
-    const Status s = check_action_allowed(a, HandLifecycle::Connected, HandLifecycle::Connected,
-                                          /*destroyed=*/true, loop_cause(), /*homed=*/true);
-    check(!s.ok() && s.kind() == ErrorKind::WrongCallOrder, "destroyed → 모든 action 거부(WrongCallOrder)");
+    // E207 whatever the lifecycle and homing, ahead of the Faulted cause
+    const Status s = check_action_allowed(a, HandLifecycle::Running, HandLifecycle::Faulted,
+                                          /*destroyed=*/true, kCause, /*homed=*/true);
+    check(s.code == error_code::kHandDestroyed, "destroyed refuses every action with E207");
   }
 }
 
 void test_transition_table()
 {
-  const StopCause lf = loop_cause();  // Faulted → HandFaulted
-  const bool H = true;                // homed (SetCommand 외엔 무관)
+  using L = HandLifecycle;
+  const bool H = true;  // homed, which only SetCommand reads
+  const std::uint16_t ok = 0;
+  const std::uint16_t already = error_code::kAlreadyConnected;
+  const std::uint16_t not_connected = error_code::kNotConnected;
+  const std::uint16_t not_running = error_code::kNotRunning;
+  const std::uint16_t hand_running = error_code::kHandRunning;
 
-  // ── Connect: Disconnected 허용, Connected 는 postcondition 을 이미 만족해 no-op ──
-  cell(HandAction::Connect, HandLifecycle::Disconnected, lf, H, true,  ErrorKind::None, "Connect@Disconnected 허용");
-  cell(HandAction::Connect, HandLifecycle::Connected,    lf, H, true,  ErrorKind::None, "Connect@Connected 허용(no-op은 메서드 몫)");
-  cell(HandAction::Connect, HandLifecycle::Running,      lf, H, false, ErrorKind::WrongCallOrder, "Connect@Running 거부");
-  cell(HandAction::Connect, HandLifecycle::Stopped,      lf, H, false, ErrorKind::WrongCallOrder, "Connect@Stopped 거부");
-  cell(HandAction::Connect, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "Connect@Faulted 거부(HandFaulted)");
+  // Connect, Connected already meets its postcondition and the method no-ops
+  cell(HandAction::Connect, L::Disconnected, H, ok, "Connect@Disconnected allowed");
+  cell(HandAction::Connect, L::Connected,    H, ok, "Connect@Connected allowed, the method no-ops");
+  cell(HandAction::Connect, L::Running,      H, already, "Connect@Running refused");
+  cell(HandAction::Connect, L::Faulted,      H, kCause, "Connect@Faulted refused with the cause");
 
-  // ── Disconnect: Faulted 외 전부 허용, Disconnected 는 no-op ──
-  cell(HandAction::Disconnect, HandLifecycle::Disconnected, lf, H, true,  ErrorKind::None, "Disconnect@Disconnected 허용(no-op은 메서드 몫)");
-  cell(HandAction::Disconnect, HandLifecycle::Connected,    lf, H, true,  ErrorKind::None, "Disconnect@Connected 허용");
-  cell(HandAction::Disconnect, HandLifecycle::Running,      lf, H, true,  ErrorKind::None, "Disconnect@Running 허용(확인은 메서드 몫)");
-  cell(HandAction::Disconnect, HandLifecycle::Stopped,      lf, H, true,  ErrorKind::None, "Disconnect@Stopped 허용");
-  cell(HandAction::Disconnect, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "Disconnect@Faulted 거부(HandFaulted)");
+  // Disconnect, allowed everywhere, Disconnected no-ops and Faulted only closes
+  cell(HandAction::Disconnect, L::Disconnected, H, ok, "Disconnect@Disconnected allowed, the method no-ops");
+  cell(HandAction::Disconnect, L::Connected,    H, ok, "Disconnect@Connected allowed");
+  cell(HandAction::Disconnect, L::Running,      H, ok, "Disconnect@Running allowed, the method stops first");
+  cell(HandAction::Disconnect, L::Faulted,      H, ok, "Disconnect@Faulted allowed");
 
-  // ── Run: Connected/Running/Stopped 허용 ──
-  cell(HandAction::Run, HandLifecycle::Disconnected, lf, H, false, ErrorKind::WrongCallOrder, "Run@Disconnected 거부");
-  cell(HandAction::Run, HandLifecycle::Connected,    lf, H, true,  ErrorKind::None, "Run@Connected 허용");
-  cell(HandAction::Run, HandLifecycle::Running,      lf, H, true,  ErrorKind::None, "Run@Running 허용(no-op은 메서드 몫)");
-  cell(HandAction::Run, HandLifecycle::Stopped,      lf, H, true,  ErrorKind::None, "Run@Stopped 허용");
-  cell(HandAction::Run, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "Run@Faulted 거부(HandFaulted)");
+  // ClearFault, Faulted reopens first, Connected clears and checks only
+  cell(HandAction::ClearFault, L::Disconnected, H, not_connected, "ClearFault@Disconnected refused with E202");
+  cell(HandAction::ClearFault, L::Connected,    H, ok, "ClearFault@Connected allowed, clear and check");
+  cell(HandAction::ClearFault, L::Running,      H, hand_running, "ClearFault@Running refused with E206");
+  cell(HandAction::ClearFault, L::Faulted,      H, ok, "ClearFault@Faulted allowed, back to normal");
 
-  // ── Stop: Running/Stopped 허용 · Connected 거부 ──
-  cell(HandAction::Stop, HandLifecycle::Disconnected, lf, H, false, ErrorKind::WrongCallOrder, "Stop@Disconnected 거부");
-  cell(HandAction::Stop, HandLifecycle::Connected,    lf, H, false, ErrorKind::WrongCallOrder, "Stop@Connected 거부(미실행)");
-  cell(HandAction::Stop, HandLifecycle::Running,      lf, H, true,  ErrorKind::None, "Stop@Running 허용");
-  cell(HandAction::Stop, HandLifecycle::Stopped,      lf, H, true,  ErrorKind::None, "Stop@Stopped 허용(no-op은 메서드 몫)");
-  cell(HandAction::Stop, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "Stop@Faulted 거부(HandFaulted)");
+  // Run
+  cell(HandAction::Run, L::Disconnected, H, not_connected, "Run@Disconnected refused");
+  cell(HandAction::Run, L::Connected,    H, ok, "Run@Connected allowed");
+  cell(HandAction::Run, L::Running,      H, ok, "Run@Running allowed, the method no-ops");
+  cell(HandAction::Run, L::Faulted,      H, kCause, "Run@Faulted refused with the cause");
 
-  // ── Home: Connected/Running/Stopped 허용 ──
-  cell(HandAction::Home, HandLifecycle::Disconnected, lf, H, false, ErrorKind::WrongCallOrder, "Home@Disconnected 거부");
-  cell(HandAction::Home, HandLifecycle::Connected,    lf, H, true,  ErrorKind::None, "Home@Connected 허용");
-  cell(HandAction::Home, HandLifecycle::Running,      lf, H, true,  ErrorKind::None, "Home@Running 허용");
-  cell(HandAction::Home, HandLifecycle::Stopped,      lf, H, true,  ErrorKind::None, "Home@Stopped 허용");
-  cell(HandAction::Home, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "Home@Faulted 거부(HandFaulted)");
+  // Stop, Connected is already torque free and the method no-ops
+  cell(HandAction::Stop, L::Disconnected, H, not_connected, "Stop@Disconnected refused");
+  cell(HandAction::Stop, L::Connected,    H, ok, "Stop@Connected allowed, the method no-ops");
+  cell(HandAction::Stop, L::Running,      H, ok, "Stop@Running allowed");
+  cell(HandAction::Stop, L::Faulted,      H, kCause, "Stop@Faulted refused with the cause");
 
-  // ── Reconnect: Faulted 만 허용 (유일 복구 경로) ──
-  cell(HandAction::Reconnect, HandLifecycle::Disconnected, lf, H, false, ErrorKind::WrongCallOrder, "Reconnect@Disconnected 거부");
-  cell(HandAction::Reconnect, HandLifecycle::Connected,    lf, H, false, ErrorKind::WrongCallOrder, "Reconnect@Connected 거부(fault 아님)");
-  cell(HandAction::Reconnect, HandLifecycle::Running,      lf, H, false, ErrorKind::WrongCallOrder, "Reconnect@Running 거부(fault 아님)");
-  cell(HandAction::Reconnect, HandLifecycle::Stopped,      lf, H, false, ErrorKind::WrongCallOrder, "Reconnect@Stopped 거부(fault 아님)");
-  cell(HandAction::Reconnect, HandLifecycle::Faulted,      lf, H, true,  ErrorKind::None, "Reconnect@Faulted 허용");
+  // Home
+  cell(HandAction::Home, L::Disconnected, H, not_connected, "Home@Disconnected refused");
+  cell(HandAction::Home, L::Connected,    H, ok, "Home@Connected allowed");
+  cell(HandAction::Home, L::Running,      H, ok, "Home@Running allowed");
+  cell(HandAction::Home, L::Faulted,      H, kCause, "Home@Faulted refused with the cause");
 
-  // ── SetCommand(homed=true): Running 만 허용 ──
-  cell(HandAction::SetCommand, HandLifecycle::Disconnected, lf, H, false, ErrorKind::WrongCallOrder, "SetCommand@Disconnected 거부");
-  cell(HandAction::SetCommand, HandLifecycle::Connected,    lf, H, false, ErrorKind::WrongCallOrder, "SetCommand@Connected 거부(TX 없음)");
-  cell(HandAction::SetCommand, HandLifecycle::Running,      lf, H, true,  ErrorKind::None, "SetCommand@Running 허용");
-  cell(HandAction::SetCommand, HandLifecycle::Stopped,      lf, H, false, ErrorKind::WrongCallOrder, "SetCommand@Stopped 거부(run 먼저)");
-  cell(HandAction::SetCommand, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "SetCommand@Faulted 거부(HandFaulted)");
+  // SetCommand, homed
+  cell(HandAction::SetCommand, L::Disconnected, H, not_connected, "SetCommand@Disconnected refused");
+  cell(HandAction::SetCommand, L::Connected,    H, not_running, "SetCommand@Connected refused, nothing is sent");
+  cell(HandAction::SetCommand, L::Running,      H, ok, "SetCommand@Running allowed");
+  cell(HandAction::SetCommand, L::Faulted,      H, kCause, "SetCommand@Faulted refused with the cause");
 
-  // ── SetTactileBias / ResetTactileBias: RT 루프가 도는 Connected/Running/Stopped 허용 ──
+  // SetTactileBias and ResetTactileBias, allowed while the RT loop runs
   for (HandAction a : {HandAction::SetTactileBias, HandAction::ResetTactileBias}) {
-    cell(a, HandLifecycle::Disconnected, lf, H, false, ErrorKind::WrongCallOrder, "TactileBias@Disconnected 거부");
-    cell(a, HandLifecycle::Connected,    lf, H, true,  ErrorKind::None, "TactileBias@Connected 허용(토크 불필요)");
-    cell(a, HandLifecycle::Running,      lf, H, true,  ErrorKind::None, "TactileBias@Running 허용");
-    cell(a, HandLifecycle::Stopped,      lf, H, true,  ErrorKind::None, "TactileBias@Stopped 허용");
-    cell(a, HandLifecycle::Faulted,      lf, H, false, ErrorKind::HandFaulted, "TactileBias@Faulted 거부(HandFaulted)");
+    cell(a, L::Disconnected, H, not_connected, "TactileBias@Disconnected refused");
+    cell(a, L::Connected,    H, ok, "TactileBias@Connected allowed, no torque needed");
+    cell(a, L::Running,      H, ok, "TactileBias@Running allowed");
+    cell(a, L::Faulted,      H, kCause, "TactileBias@Faulted refused with the cause");
   }
 }
 
-void test_faulted_rejection_and_cause_code()
+void test_faulted_rejection_uses_cause()
 {
-  // Faulted 거부의 번호는 원인과 상관없이 E601 이다. Run@Faulted 로 관찰.
-  auto rejection_for = [](RealtimeEventKind reason) {
+  auto rejection_for = [](std::uint16_t cause) {
     return check_action_allowed(HandAction::Run, HandLifecycle::Running, HandLifecycle::Faulted,
-                                false, StopCause{reason, 0, 0}, true).code;
+                                false, cause, true);
   };
-  check(rejection_for(RealtimeEventKind::ReceiveSilence) == 601, "Faulted 거부: ReceiveSilence → E601");
-  check(rejection_for(RealtimeEventKind::TransmitFailure) == 601, "Faulted 거부: TransmitFailure → E601");
-  check(rejection_for(RealtimeEventKind::ControlLoopFailure) == 601, "Faulted 거부: ControlLoopFailure → E601");
-  check(rejection_for(RealtimeEventKind::HomingFailed) == 601, "Faulted 거부: 기록 없는 원인 → E601");
+  for (const std::uint16_t cause :
+       {error_code::kReceiveLost, error_code::kTransmitFailed, error_code::kStopUnconfirmed,
+        error_code::kStopTimeout, error_code::kErrorLimitReached, error_code::kControlLoopTerminated,
+        error_code::kNoFirstFrame, error_code::kInterfaceDown, error_code::kNoResponse,
+        error_code::kErrorClearFailed}) {
+    check(rejection_for(cause).code == cause, "Faulted refusal carries the cause number");
+  }
 
-  // 원인 번호는 RT log 가 같은 원인에 붙이는 번호와 같고, Diagnostics::fault_code 가 이 값을 쓴다.
-  auto code_for = [](RealtimeEventKind reason) { return stop_cause_code(StopCause{reason, 0, 0}); };
-  check(code_for(RealtimeEventKind::ReceiveSilence) == 404, "원인 번호: ReceiveSilence → 404");
-  check(code_for(RealtimeEventKind::TransmitFailure) == 405, "원인 번호: TransmitFailure → 405");
-  check(code_for(RealtimeEventKind::ControlLoopFailure) == 702, "원인 번호: ControlLoopFailure → 702");
-  check(code_for(RealtimeEventKind::HomingFailed) == 0, "원인 번호: 그 외 → 0");
+  // A Faulted with no cause recorded is a broken SDK invariant
+  check(rejection_for(0).code == error_code::kInternalError, "Faulted with no cause recorded refuses with E902");
 }
 
 void test_setcommand_homed_gate()
 {
-  const StopCause lf = loop_cause();
-  // 미원점 → 거부(WrongCallOrder), 원점 → 허용. (Faulted 아닌 상태에서)
-  cell(HandAction::SetCommand, HandLifecycle::Running, lf, /*homed=*/false, false,
-       ErrorKind::WrongCallOrder, "SetCommand 미원점 거부");
-  cell(HandAction::SetCommand, HandLifecycle::Running, lf, /*homed=*/true, true,
-       ErrorKind::None, "SetCommand 원점 허용");
-  // Faulted 는 homed 여부와 무관하게 먼저 거부(부검만 허용).
-  cell(HandAction::SetCommand, HandLifecycle::Faulted, lf, /*homed=*/false, false,
-       ErrorKind::HandFaulted, "SetCommand@Faulted 는 homed 이전에 거부");
+  using L = HandLifecycle;
+  // Refused with E205 before homing, allowed after, outside Faulted
+  cell(HandAction::SetCommand, L::Running, /*homed=*/false, error_code::kNotHomed, "SetCommand unhomed refused");
+  cell(HandAction::SetCommand, L::Running, /*homed=*/true, 0, "SetCommand homed allowed");
+  // Faulted refuses first, homed or not
+  cell(HandAction::SetCommand, L::Faulted, /*homed=*/false, kCause, "SetCommand@Faulted refused ahead of homing");
 }
 
 void test_cause_phrases()
 {
-  // stop_cause_phrase — "E<번호> <사건>". 사건은 RT log 줄과 같은 말이고, 세부(errno·수신 이상)는 log 줄에만.
-  check(stop_cause_phrase(StopCause{RealtimeEventKind::ReceiveSilence, 528594,
-                                    static_cast<int>(canfd::DecodeResult::ConflictingCommand)}) ==
-            "E404 communication lost", "phrase: ReceiveSilence");
-  check(stop_cause_phrase(StopCause{RealtimeEventKind::TransmitFailure, 42, 6}) == "E405 CAN TX failed",
-        "phrase: TransmitFailure");
-  check(stop_cause_phrase(StopCause{RealtimeEventKind::ControlLoopFailure, 7, 0}) ==
-            "E702 control loop terminated", "phrase: ControlLoopFailure");
-  check(stop_cause_phrase(StopCause{RealtimeEventKind::HomingFailed, 0, 0}).empty(),
-        "phrase: 기록 없는 원인 → 빈 문자열");
+  // fault_phrase, the event of a cause number in the words of its RT log line
+  // The detail such as errno or the receive anomaly stays in the log line
+  check(fault_phrase(error_code::kReceiveLost) == "communication lost", "phrase: E403");
+  check(fault_phrase(error_code::kTransmitFailed) == "CAN TX failed", "phrase: E404");
+  check(fault_phrase(error_code::kStopUnconfirmed) == "stop not confirmed", "phrase: E402");
+  check(fault_phrase(error_code::kStopTimeout) == "stop timed out", "phrase: E505");
+  check(fault_phrase(error_code::kErrorLimitReached) == "actuator error limit reached", "phrase: E507");
+  check(fault_phrase(error_code::kControlLoopTerminated) == "control loop terminated", "phrase: E602");
+  check(fault_phrase(error_code::kOtherMaster) == "another master commanding this hand", "phrase: E307");
+  check(fault_phrase(error_code::kNoFirstFrame) == "fault clear failed", "phrase: clear_fault() reopen failed");
+  check(fault_phrase(error_code::kInterfaceDown) == "fault clear failed", "phrase: clear_fault() interface failed");
+  check(fault_phrase(error_code::kNoResponse) == "fault clear failed", "phrase: clear_fault() no response");
+  check(fault_phrase(error_code::kErrorClearFailed) == "actuator errors not cleared", "phrase: E506");
+  check(fault_phrase(0).empty(), "phrase: 0 is empty");
 
-  // transmit_errno_suffix — 0/음수 생략, 양수는 errno 포함.
-  check(transmit_errno_suffix(0).empty(), "errno suffix: 0 → 빈 문자열");
-  check(contains(transmit_errno_suffix(6), "errno 6"), "errno suffix: 6 포함");
+  // transmit_errno_suffix, empty for 0 or less, the errno otherwise
+  check(transmit_errno_suffix(0).empty(), "errno suffix: 0 is empty");
+  check(contains(transmit_errno_suffix(6), "errno 6"), "errno suffix: 6 is named");
 
-  // receive_anomaly_suffix — 다른 master 의 command 만 덧붙는다. 그 밖의 수신 이상은 원인을 특정하지 못한다.
+  // receive_anomaly_suffix, only another master's command is named
   using canfd::DecodeResult;
   check(receive_anomaly_suffix(static_cast<int>(DecodeResult::Decoded)).empty(),
-        "anomaly: Decoded → 빈 문자열");
+        "anomaly: Decoded is empty");
   check(receive_anomaly_suffix(static_cast<int>(DecodeResult::ConflictingCommand)) ==
             ", last RX error: conflicting command",
         "anomaly: ConflictingCommand");
   check(receive_anomaly_suffix(static_cast<int>(DecodeResult::LengthError)).empty(),
-        "anomaly: LengthError → 빈 문자열");
+        "anomaly: LengthError is empty");
   check(receive_anomaly_suffix(static_cast<int>(DecodeResult::Unknown)).empty(),
-        "anomaly: Unknown → 빈 문자열");
+        "anomaly: Unknown is empty");
   check(receive_anomaly_suffix(static_cast<int>(DecodeResult::Error)).empty(),
-        "anomaly: Error → 빈 문자열");
+        "anomaly: Error is empty");
 }
 
-// 거부 문구 — 원인만 담고 조치 안내(" — ...")는 붙지 않는다.
+// Refusal messages carry the cause and no remedy
 void test_rejection_messages()
 {
-  const StopCause lf = loop_cause();
-  auto status = [&lf](HandAction a, HandLifecycle requested, HandLifecycle observed, bool homed = true) {
-    return check_action_allowed(a, requested, observed, /*destroyed=*/false, lf, homed);
+  auto status = [](HandAction a, HandLifecycle requested, HandLifecycle observed, bool homed = true) {
+    return check_action_allowed(a, requested, observed, /*destroyed=*/false, 0, homed);
   };
   auto expect = [](const Status& got, unsigned code, const char* message, const char* what) {
     if (got.code != code || got.message != message) {
@@ -207,53 +195,95 @@ void test_rejection_messages()
          "Connect@Running");
   expect(status(HandAction::Run, L::Disconnected, L::Disconnected), 202, "cannot run hand: not connected",
          "Run@Disconnected");
+  expect(status(HandAction::ClearFault, L::Disconnected, L::Disconnected), 202,
+         "cannot clear fault: not connected", "ClearFault@Disconnected");
   expect(status(HandAction::SetCommand, L::Disconnected, L::Disconnected), 202,
          "cannot set command: not connected", "SetCommand@Disconnected");
-  expect(status(HandAction::Reconnect, L::Disconnected, L::Disconnected), 202,
-         "cannot reconnect hand: not connected", "Reconnect@Disconnected");
-  expect(status(HandAction::Stop, L::Connected, L::Connected), 204, "cannot stop hand: not running",
-         "Stop@Connected");
   expect(status(HandAction::SetCommand, L::Connected, L::Connected), 204, "cannot set command: not running",
          "SetCommand@Connected");
   expect(status(HandAction::SetCommand, L::Running, L::Running, /*homed=*/false), 205,
          "cannot set command: not homed", "SetCommand unhomed");
-  expect(status(HandAction::Reconnect, L::Running, L::Running), 206, "cannot reconnect hand: not faulted",
-         "Reconnect@Running");
-  expect(check_action_allowed(HandAction::Connect, L::Connected, L::Connected, /*destroyed=*/true, lf, true),
+  expect(status(HandAction::ClearFault, L::Running, L::Running), 206, "cannot clear fault: running",
+         "ClearFault@Running");
+  expect(check_action_allowed(HandAction::Connect, L::Connected, L::Connected, /*destroyed=*/true, 0, true),
          207, "cannot use hand: hand is destroyed", "destroyed");
-  expect(check_action_allowed(HandAction::Run, L::Running, L::Faulted, false,
-                              StopCause{RealtimeEventKind::ReceiveSilence, 5, 0}, true),
-         601, "cannot run hand: hand faulted (E404 communication lost)", "Run@Faulted");
-  expect(check_action_allowed(HandAction::Run, L::Running, L::Faulted, false,
-                              StopCause{RealtimeEventKind::HomingFailed, 0, 0}, true),
-         601, "cannot run hand: hand faulted", "Run@Faulted, cause not recorded");
+  expect(check_action_allowed(HandAction::Run, L::Running, L::Faulted, false, error_code::kReceiveLost, true),
+         403, "cannot run hand: hand faulted (communication lost)", "Run@Faulted E403");
+  expect(check_action_allowed(HandAction::Connect, L::Running, L::Faulted, false,
+                              error_code::kErrorLimitReached, true),
+         507, "cannot connect hand: hand faulted (actuator error limit reached)", "Connect@Faulted E507");
+  expect(check_action_allowed(HandAction::Home, L::Connected, L::Faulted, false, error_code::kNoResponse,
+                              true),
+         501, "cannot home hand: hand faulted (fault clear failed)", "Home@Faulted E501");
+  expect(check_action_allowed(HandAction::Run, L::Running, L::Faulted, false, 0, true), 902,
+         "cannot run hand: hand faulted", "Run@Faulted, cause not recorded");
 }
 
-// 요구와 사실이 어긋난 구간: 정지를 요구했지만 drive 가 확인 전(관측 Running)인 상태.
+// The table reads the request, and an observed Faulted rules over it
 void test_requested_versus_observed()
 {
-  const StopCause lf = loop_cause();
-  auto allowed = [&lf](HandAction a, HandLifecycle requested, HandLifecycle observed) {
-    return check_action_allowed(a, requested, observed, /*destroyed=*/false, lf, /*homed=*/true).ok();
+  auto allowed = [](HandAction a, HandLifecycle requested, HandLifecycle observed) {
+    const std::uint16_t fault_code = observed == HandLifecycle::Faulted ? kCause : 0;
+    return check_action_allowed(a, requested, observed, /*destroyed=*/false, fault_code, /*homed=*/true).ok();
   };
 
-  // 미확인 정지: 판정은 요구 기준이므로 command 는 거부되고, stop() 재호출은 통해야 한다.
-  check(!allowed(HandAction::SetCommand, HandLifecycle::Stopped, HandLifecycle::Running),
-        "요구 Stopped·관측 Running → SetCommand 거부");
-  check(allowed(HandAction::Stop, HandLifecycle::Stopped, HandLifecycle::Running),
-        "요구 Stopped·관측 Running → stop() 재호출 허용(재확인)");
+  // Stop requested, not yet confirmed: the request rules
+  check(!allowed(HandAction::SetCommand, HandLifecycle::Connected, HandLifecycle::Running),
+        "requested Connected, observed Running: SetCommand refused");
+  check(allowed(HandAction::Stop, HandLifecycle::Connected, HandLifecycle::Running),
+        "requested Connected, observed Running: stop() again allowed");
 
-  // enable 확인 전: 요구가 Running 이어도 command 는 거부된다 — 확인된 enable 만 command 를 싣는다.
+  // Run requested, not yet confirmed: a command is still refused
   check(!allowed(HandAction::SetCommand, HandLifecycle::Running, HandLifecycle::Connected),
-        "요구 Running·관측 Connected → SetCommand 거부(enable 미확인)");
+        "requested Running, observed Connected: SetCommand refused");
   check(allowed(HandAction::SetCommand, HandLifecycle::Running, HandLifecycle::Running),
-        "요구·관측 모두 Running → SetCommand 허용");
+        "requested and observed Running: SetCommand allowed");
 
-  // 관측 Faulted 는 요구와 무관하게 지배하고, Faulted 를 나열한 action 만 통과한다.
-  check(allowed(HandAction::Reconnect, HandLifecycle::Running, HandLifecycle::Faulted),
-        "관측 Faulted → reconnect() 허용");
+  // An observed Faulted rules, only the actions that list Faulted pass
+  check(allowed(HandAction::ClearFault, HandLifecycle::Running, HandLifecycle::Faulted),
+        "observed Faulted: clear_fault() allowed");
+  check(allowed(HandAction::Disconnect, HandLifecycle::Running, HandLifecycle::Faulted),
+        "observed Faulted: disconnect() allowed");
   check(!allowed(HandAction::Run, HandLifecycle::Running, HandLifecycle::Faulted),
-        "관측 Faulted → run() 거부");
+        "observed Faulted: run() refused");
+}
+
+// A reported model other than HandConfig::hand_model is refused, no report passes
+void test_hand_model_check()
+{
+  check(check_hand_model("connect hand", HandModel::Gen2, std::nullopt).ok(), "no reported model passes");
+  check(check_hand_model("connect hand", HandModel::Gen2, HandModel::Gen2).ok(), "the same model passes");
+
+  const Status refused = check_hand_model("connect hand", HandModel::Gen2, HandModel::Gen2B);
+  check(refused.code == error_code::kHandModelMismatch, "another model is refused with E111");
+  check(refused.message == "cannot connect hand: hand_model is gen2, the hand reports gen2b",
+        "the refusal names both models");
+}
+
+// Frame names in messages and in the Diagnostics block carry the CAN id of the hand's side
+void test_frame_ids_in_text()
+{
+  const auto mask = static_cast<std::uint16_t>((1U << static_cast<unsigned>(canfd::StateFrame::Position)) |
+                                               (1U << static_cast<unsigned>(canfd::StateFrame::Palm2)));
+  check(frame_list(mask, HandSide::Left) == "position (0x221), palm2 (0x238)", "frame list on the left");
+  check(frame_list(mask, HandSide::Right) == "position (0x121), palm2 (0x138)", "frame list on the right");
+
+  const auto status = static_cast<std::uint16_t>(1U << static_cast<unsigned>(canfd::StateFrame::StatusWord));
+  check(frame_list(status, HandSide::Right) == "status (0x124)", "the status frame is named status");
+
+  DiagnosticsSnapshot diagnostics{};
+  diagnostics.comms_health.receive_status.fill(CommsStatus::Ok);
+  diagnostics.comms_health.receive_interval_ms.fill(2.0F);
+  diagnostics.comms_health.transmit_status[0] = CommsStatus::Failed;
+  const std::string text = diagnostics_text(diagnostics, {}, {}, HandSide::Right);
+  check(text.find("frame       id     status    ms        frame       id     status    ms\n") != std::string::npos,
+        "frame table heading");
+  check(text.find("position    0x121  Ok        2.0       thumb       0x131  Ok        2.0\n") != std::string::npos,
+        "frame table row with ids");
+  check(text.find("status      0x124  Ok        2.0       ring        0x134  Ok        2.0\n") != std::string::npos,
+        "frame table names the status frame");
+  check(text.find("command     -      Failed    -         palm1_upper 0x136  Ok        2.0\n") != std::string::npos,
+        "frame table shows a failed transmit without an interval");
 }
 
 }  // namespace
@@ -262,11 +292,13 @@ int main()
 {
   test_destroyed_gate();
   test_transition_table();
-  test_faulted_rejection_and_cause_code();
+  test_faulted_rejection_uses_cause();
   test_setcommand_homed_gate();
   test_cause_phrases();
   test_requested_versus_observed();
   test_rejection_messages();
+  test_hand_model_check();
+  test_frame_ids_in_text();
   if (g_failures == 0) {
     std::printf("action_check_test: PASS\n");
   }

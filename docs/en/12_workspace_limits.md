@@ -2,15 +2,15 @@
 
 # Joint limits
 
-The SDK clamps joint-space commands ([`JointPositionCommand`](07_cpp_api_reference/types_command.md#jointpositioncommand),
-[`JointImpedanceCommand`](07_cpp_api_reference/types_command.md#jointimpedancecommand)) into the reachable
-workspace of each finger before IK. The SDK applies the range limits and the projection to the
-nearest reachable pose on its own, so sending a command needs nothing more. This document covers
-those ranges and how the clamp works.
+The SDK clamps joint-space commands ([`JointPositionCommand`](07_cpp_api_reference/types_command.md#jointpositioncommand-struct),
+[`JointImpedanceCommand`](07_cpp_api_reference/types_command.md#jointimpedancecommand-struct)) into the reachable
+workspace of each finger before IK. The SDK applies the projection automatically, so passing a command
+needs nothing more. You set the projection method with the
+[`set_workspace_clamp()`](07_cpp_api_reference/hand.md#handset_workspace_clamp) function. The range of each
+joint and the projection methods are described below.
 
-To compute the same limits yourself before sending a command, for example to settle a target in a
-higher-level controller, implement them from the formulas and tables in this document. The ranges
-and formulas are the same for hand models `Gen2` and `Gen2B`.
+To compute the same limits yourself before passing a command, for example to project a command into the
+joint range in a higher-level controller, implement them from the formulas and tables in this document.
 
 ## Contents
 
@@ -51,14 +51,14 @@ The notes in parentheses mean the following.
 
 - **(coupled)**: The two joints (abduction, flexion) share one workspace. The value in the table is
   that pair's maximum reach; the effective maximum shrinks with the angle of the other joint. The
-  boundaries are in [2.2 joint1 and joint2](#22-joint1-and-joint2) and
-  [3.1 joint1 and joint2](#31-joint1-and-joint2).
+  boundaries are in [12.2.2 joint1 and joint2](#22-joint1-and-joint2) and
+  [12.3.1 joint1 and joint2](#31-joint1-and-joint2).
 - **(lower bound depends on `joint1` and `joint2`)**: The lower bound of the long finger `joint3`
   varies between 0° and 5.7° with `joint1` and `joint2`; the upper bound of 80° does not depend on
-  the pose. The formula is in [3.2 joint3](#32-joint3).
+  the pose. The formula is in [12.3.2 joint3](#32-joint3).
 - **(passive)**: A joint command's `target` (16 entries) has no slot for `joint4`, so no command sets
   it; its angle depends on `joint3`. Read its current angle from `position_rad` in
-  [`JointState`](07_cpp_api_reference/types_state.md#jointstate). Its range in the tables is the
+  [`JointState`](07_cpp_api_reference/types_state.md#jointstate-struct) struct. Its range in the tables is the
   `joint4` angle with `joint3` at 0° and at its upper bound (80° for the long fingers, 75° for the
   thumb).
 
@@ -112,8 +112,13 @@ The thumb $y_{\max}$ consists of the following 4 segments.
 | Line | (58.4, 39.43) | (59, 0) | none | none |
 
 The SDK clamps a negative $x$ to 0°. When $(x, |y|)$ lies inside the workspace, it leaves the command
-as it is. Otherwise it moves the command to the nearest point on the boundary in Euclidean distance
-(the red arrows in the figure) and restores the sign of $y$. Both $x$ and $y$ can change.
+as it is. Otherwise it moves the command to one of the following points according to the configured
+[`WorkspaceClamp`](07_cpp_api_reference/types_config.md#workspaceclamp-enum) value and restores the sign of $y$.
+
+| Value | Point the command moves to |
+| :--- | :--- |
+| `Nearest` (default) | The nearest point on the boundary in Euclidean distance (the red arrows in the figure). Both $x$ and $y$ can change |
+| `PreserveFlexion` | $\bigl(x',\ \min(\lvert y \rvert,\ y_{\max}(x'))\bigr)$ with $x' = \min(x,\ 59°)$. $x$ does not change when it is at most 59° |
 
 ### 2.3 joint3
 
@@ -163,8 +168,13 @@ The long finger $y_{\max}$ consists of the following 5 segments.
 | Arc | (93.2, 12.4) | (96.2, 0) | (121.1992, 12.6111) | −28 |
 
 The SDK clamps a negative $x$ to 0°. When $(x, |y|)$ lies inside the workspace, it leaves the command
-as it is. Otherwise it moves the command to the nearest point on the boundary in Euclidean distance
-(the red arrows in the figure) and restores the sign of $y$. Both $x$ and $y$ can change.
+as it is. Otherwise it moves the command to one of the following points according to the configured
+[`WorkspaceClamp`](07_cpp_api_reference/types_config.md#workspaceclamp-enum) value and restores the sign of $y$.
+
+| Value | Point the command moves to |
+| :--- | :--- |
+| `Nearest` (default) | The nearest point on the boundary in Euclidean distance (the red arrows in the figure). Both $x$ and $y$ can change |
+| `PreserveFlexion` | $\bigl(x',\ \min(\lvert y \rvert,\ y_{\max}(x'))\bigr)$ with $x' = \min(x,\ 96.2°)$. $x$ does not change when it is at most 96.2° |
 
 ### 3.2 joint3
 

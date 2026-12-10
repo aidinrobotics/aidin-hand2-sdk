@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(aidin_hand2 VERSION 0.9.1 LANGUAGES CXX)
+project(aidin_hand2 VERSION 1.0.0 LANGUAGES CXX)
 
 # A printf format that no longer matches its argument is otherwise silent.
 add_compile_options(-Wall -Wextra)
@@ -64,9 +64,12 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/threads/hand_core_control_thread.cpp
   src/hand_core/threads/hand_core_event_logging_thread.cpp
   src/hand_core/lifecycle/action_check.cpp
+  src/hand_core/util/realtime_setup.cpp
+  src/hand_core/util/exit_guard.cpp
   src/hand_core/controllers/joint_position_controller.cpp
   src/hand_core/controllers/joint_impedance_controller.cpp
   src/hand_core/comms/hand_comms.cpp
+  src/hand_core/comms/tick_sync.cpp
   src/hand_core/comms/canfd/protocol.cpp
   src/hand_core/comms/canfd/transport.cpp
   src/hand_core/comms/state_machine/homing_sequence.cpp
@@ -76,8 +79,8 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/kinematics/hand_kinematics_public.cpp
   src/hand_core/kinematics/joint_clamp.cpp
   src/hand_core/model/model_composition.cpp
-  src/hand_core/model/gen2.cpp
-  src/hand_core/model/gen2b.cpp
+  src/hand_core/model/gen2/gen2.cpp
+  src/hand_core/model/gen2b/gen2b.cpp
   src/logging/logging.cpp
 )
 
@@ -130,10 +133,10 @@ target_link_options(aidin_hand2 PRIVATE
   "-Wl,--no-undefined"
   "-Wl,--exclude-libs,${_kin_exclude_libs}")
 
-# The soname moves with the minor, as SameMinorVersion below
+# The soname moves with the major, as SameMajorVersion below
 set_target_properties(aidin_hand2 PROPERTIES
   VERSION ${PROJECT_VERSION}
-  SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
+  SOVERSION ${PROJECT_VERSION_MAJOR})
 
 add_library(aidin_hand2::aidin_hand2 ALIAS aidin_hand2)
 
@@ -148,6 +151,8 @@ if(AIDIN_HAND2_BUILD_TESTS)
     canfd/transport_open
     controllers/joint_impedance_controller
     controllers/joint_position_controller
+    hand_core/alert
+    hand_core/clear_fault_reset
     hand_core/command_echo
     hand_core/command_to_frames
     hand_core/command_validators
@@ -155,8 +160,8 @@ if(AIDIN_HAND2_BUILD_TESTS)
     hand_core/failure_messages
     hand_core/fault_robustness
     hand_core/homing_request
-    hand_core/reconnect_reset
     hand_core/tactile_bias
+    hand_core/test_layout
     kinematics/joint_clamp
     kinematics/joint_vel_eff
     kinematics/kinematics_public
@@ -166,8 +171,12 @@ if(AIDIN_HAND2_BUILD_TESTS)
     state_machine/homing_sequence
     state_machine/homing_sequence_extra
     types/error
+    types/hand_description
+    types/hand_snapshot
     types/realtime_buffer
     types/realtime_event_ring
+    types/sized_command
+    types/sized_state
     types/to_string
   )
   foreach(test_path IN LISTS AIDIN_HAND2_TESTS)
@@ -181,10 +190,11 @@ if(AIDIN_HAND2_BUILD_TESTS)
   # Skipped where unprivileged user namespaces are restricted
   set_tests_properties(transport_open PROPERTIES SKIP_RETURN_CODE 77)
 
-  # Fails at build time: every check is a static_assert
-  add_executable(abi_lock_test tests/abi/abi_lock_test.cpp)
-  target_link_libraries(abi_lock_test PRIVATE aidin_hand2)
-  add_test(NAME abi_lock COMMAND abi_lock_test)
+  # Fails at build time when code written against a released minor no longer compiles or links,
+  # one file per minor, built together against the public headers only
+  add_executable(public_api_test tests/compat/public_api_1_0_test.cpp)
+  target_link_libraries(public_api_test PRIVATE aidin_hand2)
+  add_test(NAME public_api COMMAND public_api_test)
 
   # The shared library only, so that the catch is outside the library
   add_executable(exception_boundary_test tests/abi/exception_boundary_test.cpp)
@@ -197,6 +207,12 @@ if(AIDIN_HAND2_BUILD_TESTS)
       -DLIB=$<TARGET_FILE:aidin_hand2>
       -DALLOWED=${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/public_symbols.txt
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/exported_symbols.cmake)
+
+  # Fails when a public header names a count constant
+  add_test(NAME public_headers
+    COMMAND ${CMAKE_COMMAND}
+      -DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/public_headers.cmake)
 
   # spdlog and fmt are compiled in, so that one build runs on every supported distribution
   add_test(NAME needed_libraries
@@ -217,8 +233,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
   add_test(NAME kinematics_core COMMAND kinematics_core_test)
 
   # Built from source so that mock_transport.cpp takes the place of transport.cpp
-  add_executable(liveness_test
-    tests/liveness/liveness_test.cpp
+  set(AIDIN_HAND2_MOCK_SOURCES
     tests/liveness/mock_transport.cpp
     src/hand/hand.cpp
     src/hand/hand_manager.cpp
@@ -226,9 +241,12 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/threads/hand_core_control_thread.cpp
     src/hand_core/threads/hand_core_event_logging_thread.cpp
     src/hand_core/lifecycle/action_check.cpp
+    src/hand_core/util/realtime_setup.cpp
+    src/hand_core/util/exit_guard.cpp
     src/hand_core/controllers/joint_position_controller.cpp
     src/hand_core/controllers/joint_impedance_controller.cpp
     src/hand_core/comms/hand_comms.cpp
+    src/hand_core/comms/tick_sync.cpp
     src/hand_core/comms/canfd/protocol.cpp
     src/hand_core/comms/state_machine/homing_sequence.cpp
     src/hand_core/kinematics/kinematics.cpp
@@ -237,27 +255,53 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/kinematics/hand_kinematics_public.cpp
     src/hand_core/kinematics/joint_clamp.cpp
     src/hand_core/model/model_composition.cpp
-    src/hand_core/model/gen2.cpp
-    src/hand_core/model/gen2b.cpp
+    src/hand_core/model/gen2/gen2.cpp
+    src/hand_core/model/gen2b/gen2b.cpp
     src/logging/logging.cpp
   )
-  target_compile_features(liveness_test PRIVATE cxx_std_17)
-  target_include_directories(liveness_test PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}          # for tests/liveness/mock_transport.hpp
-    ${AIDIN_HAND2_GENERATED_INCLUDE_DIR}
+  foreach(test_name IN ITEMS liveness concurrency no_allocation workspace_clamp)
+    add_executable(${test_name}_test tests/liveness/${test_name}_test.cpp ${AIDIN_HAND2_MOCK_SOURCES})
+    target_compile_features(${test_name}_test PRIVATE cxx_std_17)
+    target_include_directories(${test_name}_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}          # for tests/liveness/mock_transport.hpp
+      ${AIDIN_HAND2_GENERATED_INCLUDE_DIR}
+    )
+    target_include_directories(${test_name}_test SYSTEM PRIVATE ${AIDIN_HAND2_SPDLOG_INCLUDE_DIR})
+    target_link_libraries(${test_name}_test PRIVATE
+      aidin_hand2_kinematics Threads::Threads)
+    if(NOT test_name STREQUAL "liveness")
+      add_test(NAME ${test_name} COMMAND ${test_name}_test)
+    endif()
+  endforeach()
+
+  # One ctest per liveness scenario so ctest -j runs them side by side; the names match liveness_test.cpp
+  set(AIDIN_HAND2_LIVENESS_SCENARIOS
+    full_lifecycle_bounded destroy_while_running_bounded silence_connect_bounded
+    unconfirmed_stop_faults host_allocation_while_running no_quick_stop_after_link_loss
+    realtime_setup_in_connection_info_only missing_tactile_frames_refuse_connect
+    loose_tactile_connects_without_tactile silent_actuator_is_no_response
+    tactile_lost_while_running tactile_only_reads_what_comes tactile_loss_repeats_are_counted
+    tactile_lost_while_connected
+    start_checks error_limit homing_failure_marks_actuators other_master transmit_health
+    transmit_frames cst_position_target status_word_loss_window frame_gap_schedule abrupt_end_stops_first
   )
-  target_include_directories(liveness_test SYSTEM PRIVATE ${AIDIN_HAND2_SPDLOG_INCLUDE_DIR})
-  target_link_libraries(liveness_test PRIVATE
-    aidin_hand2_kinematics Threads::Threads)
-  add_test(NAME liveness COMMAND liveness_test)
+  foreach(scenario IN LISTS AIDIN_HAND2_LIVENESS_SCENARIOS)
+    add_test(NAME liveness.${scenario} COMMAND liveness_test ${scenario})
+  endforeach()
+  add_test(NAME liveness.registered COMMAND liveness_test --expect ${AIDIN_HAND2_LIVENESS_SCENARIOS})
 
   # On a real hand only: HAND_TEST_CAN=can0 ctest -L hardware, a pass without HAND_TEST_CAN
   add_executable(hand_smoke_test tests/hardware/hand_smoke_test.cpp)
   target_link_libraries(hand_smoke_test PRIVATE aidin_hand2)
   add_test(NAME hand_smoke COMMAND hand_smoke_test)
   set_tests_properties(hand_smoke PROPERTIES LABELS hardware)
+
+  # The log file is on by default, so the tests write theirs under the build tree
+  get_property(AIDIN_HAND2_TEST_NAMES DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${AIDIN_HAND2_TEST_NAMES} PROPERTIES
+    ENVIRONMENT "HOME=${CMAKE_CURRENT_BINARY_DIR}/test_home")
 endif()
 
 # Examples use the public headers only
@@ -270,10 +314,7 @@ if(AIDIN_HAND2_BUILD_EXAMPLES)
     03_lifecycle_walkthrough    # 2. Lifecycle
     04_homing                   # 3. Homing
     05_max_effort               # 4. Control settings
-    06_position_controller
-    07_impedance_controller
-    08_idle                     # 5. Command
-    09_joint_position
+    09_joint_position           # 5. Command
     10_joint_impedance
     11_actuator_position
     12_actuator_effort
@@ -287,6 +328,7 @@ if(AIDIN_HAND2_BUILD_EXAMPLES)
     19_external_client
     20_exit_on_failure
     21_motion_sequence
+    22_hand_console             # All chapters on one screen
     basic_control
   )
   foreach(example IN LISTS AIDIN_HAND2_EXAMPLES)
@@ -341,11 +383,11 @@ configure_package_config_file(
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/aidin_hand2
 )
 
-# 0.x treats a minor bump as breaking
+# From 1.0 only a major bump is breaking
 write_basic_package_version_file(
   ${CMAKE_CURRENT_BINARY_DIR}/aidin_hand2ConfigVersion.cmake
   VERSION ${PROJECT_VERSION}
-  COMPATIBILITY SameMinorVersion
+  COMPATIBILITY SameMajorVersion
 )
 
 install(
