@@ -9,7 +9,7 @@
 
 <h1>AIDIN Hand Gen2 SDK</h1>
 
-The SDK for the AIDIN Hand Gen2, a robot hand with integrated tactile sensors. It provides C++ and Python APIs.
+The SDK for the AIDIN Hand Gen2, a robot hand with integrated tactile sensors. It provides C++ and Python (planned) APIs.
 
 [![version](https://img.shields.io/badge/version-0.9.1-blue)](CHANGELOG.md) [![build + unit tests](https://img.shields.io/github/actions/workflow/status/aidinrobotics/aidin-hand2-sdk/ci.yml?branch=main&label=x86_64%20%C2%B7%20arm64%20%7C%20Ubuntu%2022.04%20%7C%2024.04)](https://github.com/aidinrobotics/aidin-hand2-sdk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/aidinrobotics/aidin-hand2-sdk?label=License)](LICENSE)
 
@@ -113,11 +113,11 @@ sudo ldconfig
 - [API reference](docs/en/07_cpp_api_reference.md): per-header symbols with field, unit, and contract
 - [C++ logging](docs/en/08_cpp_logging.md): log sinks, callbacks, and reading a record
 
-### Python guide
+### Python guide (planned)
 
-- [Python usage guide](docs/en/09_python_usage_guide.md): lifecycle, ownership, and command modes (planned)
-- [Python API reference](docs/en/10_python_api_reference.md): type, unit, state, and diagnostics contracts (planned)
-- [Python logging](docs/en/11_python_logging.md): log sinks, callbacks, and diagnostics (planned)
+- [Python usage guide](docs/en/09_python_usage_guide.md): lifecycle, ownership, and command modes
+- [Python API reference](docs/en/10_python_api_reference.md): type, unit, state, and diagnostics contracts
+- [Python logging](docs/en/11_python_logging.md): log sinks, callbacks, and diagnostics
 
 ### Operations
 

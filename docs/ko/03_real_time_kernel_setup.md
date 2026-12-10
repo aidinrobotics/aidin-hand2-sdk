@@ -96,7 +96,7 @@ memory      locked
 sudo apt update
 sudo apt install -y build-essential bc bison flex gawk \
   libssl-dev libelf-dev libncurses-dev dwarves \
-  fakeroot rsync cpio kmod zstd gnupg dirmngr
+  fakeroot rsync cpio kmod zstd gnupg dirmngr curl xz-utils
 ```
 
 > [!NOTE]

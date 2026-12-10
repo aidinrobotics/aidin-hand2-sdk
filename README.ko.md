@@ -9,7 +9,7 @@
 
 <h1>AIDIN Hand Gen2 SDK</h1>
 
-촉각 센서가 통합된 로봇 핸드 AIDIN Hand Gen2용 SDK입니다. C++와 Python API를 제공합니다.
+촉각 센서가 통합된 로봇 핸드 AIDIN Hand Gen2용 SDK입니다. C++와 Python(예정) API를 제공합니다.
 
 [![version](https://img.shields.io/badge/version-0.9.1-blue)](CHANGELOG.md) [![build + unit tests](https://img.shields.io/github/actions/workflow/status/aidinrobotics/aidin-hand2-sdk/ci.yml?branch=main&label=x86_64%20%C2%B7%20arm64%20%7C%20Ubuntu%2022.04%20%7C%2024.04)](https://github.com/aidinrobotics/aidin-hand2-sdk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/aidinrobotics/aidin-hand2-sdk?label=License)](LICENSE)
 
@@ -112,11 +112,11 @@ sudo ldconfig
 - [API 레퍼런스](docs/ko/07_cpp_api_reference.md): 헤더별 심볼과 필드·단위·계약
 - [C++ 로깅](docs/ko/08_cpp_logging.md): log sink, callback, record 해석
 
-### Python 가이드
+### Python 가이드 (예정)
 
-- Python 사용 가이드: lifecycle, 소유권, command mode (예정)
-- Python API 레퍼런스: type·unit·state·diagnostics 계약 (예정)
-- Python 로깅: log sink, callback, diagnostics (예정)
+- Python 사용 가이드: lifecycle, 소유권, command mode
+- Python API 레퍼런스: type·unit·state·diagnostics 계약
+- Python 로깅: log sink, callback, diagnostics
 
 ### 참고
 

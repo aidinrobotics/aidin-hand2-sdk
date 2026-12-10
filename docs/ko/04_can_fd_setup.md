@@ -4,7 +4,7 @@
 
 SDK는 USB to CAN FD adapter를 통해 Linux SocketCAN으로 AIDIN Hand Gen2와 통신합니다(nominal
 1 Mbit/s, data phase 5 Mbit/s). 이 문서는 **PEAK PCAN-USB FD**와 **CANable 2.0 Pro** 두 어댑터를 다룹니다. CANable 2.0 Pro는
-[2.3.3.2 Makerbase CANable 2.0 Pro](02_hardware_setup.md#332-makerbase-canable-20-pro)대로 펌웨어를 설치한 뒤 사용합니다. 사용하는 어댑터를 찾아 CAN FD를 활성화하고 `up` 상태로 전환하며,
+펌웨어를 설치한 뒤 사용합니다. 사용하는 어댑터를 찾아 CAN FD를 활성화하고 `up` 상태로 전환하며,
 SDK가 찾은 interface를 사용하도록 설정하는 것까지 다룹니다.
 
 ## 목차
@@ -14,6 +14,7 @@ SDK가 찾은 interface를 사용하도록 설정하는 것까지 다룹니다.
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Interface 찾기](#12-interface-찾기)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 Interface 활성화](#13-interface-활성화)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 연결 확인](#14-연결-확인)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.5 CAN ID](#15-can-id)<br>
 &nbsp;&nbsp;[**2. SDK에서 interface 사용**](#2-sdk에서-interface-사용)
 
 ## 1. Interface 설정
@@ -106,7 +107,6 @@ ip -details -statistics link show "$CAN"
 
 출력에서 아래 줄과 값을 확인합니다.
 
-
 ```text
 # <FD> = CAN FD, ERROR-ACTIVE = 정상 버스, berr-counter 0 = error 안 오름
 can <FD> state ERROR-ACTIVE (berr-counter tx 0 rx 0)
@@ -134,6 +134,7 @@ AIDIN Hand Gen2가 연결되지 않았거나 전원이 꺼져 있으면 프레�
 
 각 state 프레임은 500 Hz로 들어옵니다. ID별 수신 rate를 실시간으로 보려면 아래 명령어를 실행합니다
 (Ctrl-C로 종료).
+
 ```bash
 candump -t a "$CAN" | gawk '
 BEGIN { win = 1.0; refresh = 1/60 }
@@ -160,6 +161,15 @@ state 프레임 4개(왼손 `0x221` ~ `0x224`, 오른손 `0x121` ~ `0x124`)가 �
 > CAN interface 이름(`can0`·`can1`)은 Linux가 어댑터를 감지한 순서대로 붙으므로, 어댑터를 다시
 > 꽂거나 재부팅하면 왼손·오른손과 interface 이름의 대응이 바뀔 수 있습니다. 대응이 바뀐 뒤에는 `candump`로
 > 다시 확인하십시오.
+
+### 1.5 CAN ID
+
+AIDIN Hand Gen2가 사용하는 표준 CAN ID(11-bit)는 다음과 같습니다.
+
+| 손 | CAN ID |
+|---|---|
+| 왼손 | `0x211`~`0x215`, `0x221`~`0x224`, `0x231`~`0x238` |
+| 오른손 | `0x111`~`0x115`, `0x121`~`0x124`, `0x131`~`0x138` |
 
 ## 2. SDK에서 interface 사용
 
