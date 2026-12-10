@@ -1,7 +1,5 @@
-// 목적: compute_control_word 의 CiA402 enable 사다리와 고정 command 모드가 status_word/직전
-//       control_word 에 따라 규약대로 결정되는지 검증(Transport·HW 무관 순수 로직).
-//       enable_settled 의 판정(run() 이 무엇을 기다리는지)도 같은 방식으로 검증한다.
-// 방법: status_word 비트 조합 + 직전 control_word 를 넣어 반환 control_word 를 오라클과 대조.
+// compute_control_word: the CiA402 enable ladder and the fixed command modes
+// enable_settled: the condition run() waits on
 
 #include <array>
 #include <cstdint>
@@ -37,7 +35,7 @@ constexpr std::uint16_t kHoming   = aidin_hand2::control_word::kEnableOperationH
 constexpr std::uint16_t kReset    = aidin_hand2::control_word::kFaultReset;             // 0x80
 constexpr std::uint16_t kQuick    = aidin_hand2::control_word::kQuickStop;              // 0x02
 
-// Enable 모드에서 직전 control_word 는 fault-reset 토글에만 쓰이므로 nofault 케이스는 0 로.
+// The last control word only drives the fault reset toggle
 std::uint16_t enable_cw(std::uint16_t status_word, std::uint16_t last = 0)
 {
   return compute_control_word(ControlWordMode::Enable, status_word, last);
@@ -47,56 +45,80 @@ std::uint16_t enable_cw(std::uint16_t status_word, std::uint16_t last = 0)
 
 int main()
 {
-  // ── Enable 사다리: status_word 로 다음 단계 결정 ──
+  // Enable ladder: the status word picks the next step
   check(enable_cw(0) == kShutdown,               "cold(status 0) → Shutdown");
   check(enable_cw(kReady) == kSwitchOn,          "ReadyToSwitchOn → SwitchOn");
   check(enable_cw(kReady | kSwitched) == kEnable, "SwitchedOn → EnableOperation");
   check(enable_cw(kReady | kSwitched | kEnabled) == kEnable, "OperationEnabled → EnableOperation");
-  // SwitchedOn/OperationEnabled 는 ReadyToSwitchOn 보다 우선(사다리 상위 단계 유지).
+  // SwitchedOn and OperationEnabled take precedence over ReadyToSwitchOn
   check(enable_cw(kSwitched) == kEnable,         "SwitchedOn(no ready bit) → EnableOperation");
 
-  // ── Fault: bit7(0x80) 상승엣지 토글 (fault 는 다른 비트보다 우선) ──
+  // Fault: a bit7 rising edge toggle that takes precedence over every other bit
   check(enable_cw(kFault, 0) == kReset,          "fault, last!=reset → FaultReset");
-  check(enable_cw(kFault, kReset) == kShutdown,  "fault, last==reset → Shutdown (엣지 하강)");
-  check(enable_cw(kFault | kReady | kEnabled, 0) == kReset, "fault 는 enable 비트보다 우선");
+  check(enable_cw(kFault, kReset) == kShutdown,  "fault, last==reset → Shutdown (falling edge)");
+  check(enable_cw(kFault | kReady | kEnabled, 0) == kReset, "fault wins over enable bits");
 
-  // ── 고정 command 모드: status_word 무관 ──
+  // Fixed command modes ignore the status word
   check(compute_control_word(ControlWordMode::Homing, 0, 0) == kHoming,          "Homing → 0x1F");
-  check(compute_control_word(ControlWordMode::Homing, kFault, kReset) == kHoming, "Homing 은 fault 무시");
-  check(compute_control_word(ControlWordMode::SwitchOn, kEnabled, 0) == kSwitchOn,   "SwitchOn → 0x07 강제");
+  check(compute_control_word(ControlWordMode::Homing, kFault, kReset) == kHoming, "Homing ignores fault");
+  check(compute_control_word(ControlWordMode::SwitchOn, kEnabled, 0) == kSwitchOn,   "SwitchOn → 0x07 forced");
   check(compute_control_word(ControlWordMode::Shutdown, kEnabled, 0) == kShutdown,    "Shutdown → 0x06");
-  check(compute_control_word(ControlWordMode::QuickStop, kEnabled, 0) == kQuick,      "QuickStop → 0x02 강제");
-  check(compute_control_word(ControlWordMode::QuickStop, kFault, kReset) == kQuick,   "QuickStop 은 fault 무시(정지 우선)");
+  check(compute_control_word(ControlWordMode::QuickStop, kEnabled, 0) == kQuick,      "QuickStop → 0x02 forced");
+  check(compute_control_word(ControlWordMode::QuickStop, kFault, kReset) == kQuick,   "QuickStop ignores fault (stop first)");
 
-  // ── enable_settled: run() 이 기다리는 조건 ──
+  // enable_settled skips faulted and disabled actuators
   {
     using aidin_hand2::status_word::enable_settled;
     constexpr std::size_t kN = 4;
-    constexpr std::uint16_t kOn = 0x27;   // Operation Enabled 비트 패턴
-    constexpr std::uint16_t kOff = 0x21;  // 아직 Ready to Switch On
+    constexpr std::uint16_t kOn = 0x27;   // Operation Enabled pattern
+    constexpr std::uint16_t kOff = 0x21;  // still Ready to Switch On
 
     std::array<std::uint16_t, kN> status{kOn, kOn, kOn, kOn};
     std::array<std::uint16_t, kN> error{0, 0, 0, 0};
     std::array<bool, kN> disabled{false, false, false, false};
-    check(enable_settled(status, error, disabled), "전부 enable → 확인");
+    check(enable_settled(status, error, disabled), "all enabled → settled");
 
     status[2] = kOff;
-    check(!enable_settled(status, error, disabled), "fault 없이 안 올라온 축 → 미확인(다시 run)");
+    check(!enable_settled(status, error, disabled), "not up, no fault → not settled (wait again)");
 
     error[2] = 0x8611;  // FollowingError
-    check(enable_settled(status, error, disabled), "fault 축은 건너뛰고 나머지로 확인");
+    check(enable_settled(status, error, disabled), "faulted actuator skipped, settled on the rest");
 
     disabled[2] = true;
     error[2] = 0;
-    check(enable_settled(status, error, disabled), "disabled 축은 원래 제외");
+    check(enable_settled(status, error, disabled), "disabled actuator always excluded");
 
     disabled[2] = false;
     error = {0x8611, 0x8611, 0x8611, 0x8611};
     status = {kOff, kOff, kOff, kOff};
-    check(!enable_settled(status, error, disabled), "전부 fault → 아무것도 안 올라옴, 미확인");
+    check(!enable_settled(status, error, disabled), "all faulted → nothing came up, not settled");
 
     disabled = {true, true, true, true};
-    check(enable_settled(status, error, disabled), "present 축이 없으면 기다릴 것도 없음");
+    check(enable_settled(status, error, disabled), "no present actuator → nothing to wait for");
+  }
+
+  // control_word_reached: whether the drive is in the state the control word leads to
+  {
+    using aidin_hand2::control_word_reached;
+    constexpr std::uint16_t kSwitchOnDisabled = 0x40;
+    constexpr std::uint16_t kReadyState       = 0x21;
+    constexpr std::uint16_t kSwitchedState    = 0x23;
+    constexpr std::uint16_t kEnabledState     = 0x27;
+    constexpr std::uint16_t kQuickStopActive  = 0x07;
+
+    check(control_word_reached(kEnable, kEnabledState),    "EnableOperation reached in Operation Enabled");
+    check(!control_word_reached(kEnable, kSwitchedState),  "EnableOperation not reached in Switched On");
+    check(control_word_reached(kHoming, kEnabledState),    "homing start reached in Operation Enabled");
+    check(control_word_reached(kSwitchOn, kSwitchedState), "SwitchOn reached in Switched On");
+    check(!control_word_reached(kSwitchOn, kEnabledState), "SwitchOn not reached in Operation Enabled");
+    check(control_word_reached(kShutdown, kReadyState),    "Shutdown reached in Ready to Switch On");
+    check(!control_word_reached(kShutdown, kSwitchOnDisabled), "Shutdown not reached in Switch On Disabled");
+    check(control_word_reached(kQuick, kQuickStopActive),  "QuickStop reached in Quick Stop Active");
+    check(control_word_reached(kQuick, kSwitchOnDisabled), "QuickStop reached in Switch On Disabled");
+    check(!control_word_reached(kQuick, kEnabledState),    "QuickStop not reached in Operation Enabled");
+    check(control_word_reached(kQuick, kFault),            "QuickStop reached on a faulted drive, which holds no torque");
+    check(!control_word_reached(kReset, kFault),           "FaultReset not reached while the fault stays");
+    check(control_word_reached(kReset, kSwitchOnDisabled), "FaultReset reached once the fault clears");
   }
 
   if (g_failures == 0) std::printf("control_word: all passed\n");

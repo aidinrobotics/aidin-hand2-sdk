@@ -3,28 +3,23 @@
 
 // AIDIN Hand Gen2 SDK, reading HandState and knowing what each field is worth
 //
-// get_state() returns one snapshot: the actuator measurements, the joint values derived from
-// them, the tactile readings, and the command as it was applied this cycle. It is a copy, so
-// it does not change underneath you, and reading it does not need a command to be running.
+// get_state() copies one snapshot: the actuator measurements, the joint values derived from
+// them, the tactile readings, and the command as applied this cycle. After homing, the hand
+// holds the example pose until Ctrl-C, and the fields show on one live line.
 //
-// Two things about it are easy to get wrong, so the example prints each one:
-//   - the command echo is a variant that holds nothing at all outside a control session;
-//   - get_state() and get_diagnostics() are separate reads, so pairing values across the two
-//     means reading each once and reusing the result.
-//
-// Run as: 14_read_state [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Needs a real hand. home() drives every finger into its hard stop, and the index finger then
-// flexes so the command echo has something in it.
+// Run as: 14_read_state [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand. home() drives every finger into its hard stop, and the fingers then move to
+// the example pose, so clear the space around the hand.
 
-#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
 #include <string>
 #include <thread>
-#include <variant>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -32,28 +27,34 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the loops to stop. The HandManager destructor is what confirms the quick
-// stop and closes the link, so the point is to leave the loop and reach that destructor.
+// A signal only asks the loop to stop, so the HandManager destructor still runs.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example14]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
 
-  // The index finger, named once per index space. commanded.controller_input is indexed by
-  // active joint, joints is indexed by joint, and actuators and controller_output are indexed
-  // by actuator. The first two differ because each finger's passive joint takes the last slot
-  // of its group, so active 5 is joint 6; the third is a separate space altogether.
-  constexpr std::size_t kActive   = 5;
-  constexpr std::size_t kJoint    = 6;
+  // Index j1 as an active joint index, and one of the index finger's actuators.
+  constexpr std::size_t kActive   = 4;
   constexpr std::size_t kActuator = 5;
 
   try {
@@ -62,108 +63,98 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
+    const std::size_t joint = description.active_joints[kActive];
 
-    // 1) Before connect() there is no loop, so the snapshot is the default one. timestamp is 0,
-    //    which is how "no cycle has stamped this yet" is spelled — there is no separate flag.
-    const HandState fresh = hand.get_state();
-    std::printf("[example] before connect: timestamp %lld, a0 %d cnt\n\n",
-                static_cast<long long>(fresh.timestamp), fresh.actuators.position_count[0]);
+    // 1) Before connect() no cycle has stamped the snapshot, so timestamp is 0.
+    HandState state(description);
+    hand.get_state(state);
+    print_line("info", "before connect: timestamp %lld", static_cast<long long>(state.timestamp));
 
     hand.connect();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
-    // 2) Connected is a read-only state: the loop is reading frames and no torque is applied.
-    //    The measurements are live, so a finger moved by hand shows up here.
-    const HandState observing = hand.get_state();
-    std::printf("[example] connected: timestamp %lld ns since the epoch\n", static_cast<long long>(observing.timestamp));
-
-    // 3) The command echo is empty in this state. controller_output is a variant, and outside a
-    //    control session it holds std::monostate — not a setpoint of zeros, but no setpoint.
-    //    Testing for it with get_if is what separates the two cases.
-    std::printf("[example] controller_output holds %s, selected_source = %s\n\n",
-                std::holds_alternative<std::monostate>(observing.commanded.controller_output)
-                    ? "monostate (nothing)" : "a setpoint",
-                observing.commanded.selected_source == CommandSource::None ? "None" : "something");
+    // 2) Connected applies no torque, so setpoint_mode is None and setpoint holds NaN.
+    hand.get_state(state);
+    print_line("info", "after connect: timestamp %lld ns since the epoch", static_cast<long long>(state.timestamp));
+    print_line("info", "setpoint_mode %s, source %s", to_string(state.commanded.setpoint_mode),
+               to_string(state.commanded.source));
 
     hand.set_max_effort(600.0);
     hand.run();
     hand.home();
 
-    JointPositionCommand flex;
-    flex.target.fill(0.0);
-    flex.target[kActive] = 35.0 * 3.14159265358979323846 / 180.0;  // rad, index finger flexion
-    hand.set_command(flex);
+    // 3) The example pose in active joint order. Index j1 lies outside the workspace, so the
+    //    applied target in state.commanded differs from the one sent.
+    JointPositionCommand pose(description);
+    pose.target = {
+        1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3   90  0  0 70 deg
+       -0.2618, 0.0,    0.0,             // index   j1 j2 j3     -15  0  0
+        0.2618, 0.0,    0.0,             // middle                15  0  0
+        0.0,    1.5708, 1.3963,          // ring                   0 90 80
+        0.0,    1.5708, 1.3963};         // baby                   0 90 80
+    if (!hand.set_command(pose)) return 1;
 
-    // 4) The measurements, live. actuators is what the drives reported and joints is the
-    //    forward kinematics of it, which is why one array is 16 long and the other is 21.
-    std::printf("[example] actuators (%zu) and joints (%zu), live:\n", kActuatorCount, kJointCount);
-    for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
-      const HandState state = hand.get_state();
-      std::printf("\r\033[K  [example] actuator %zu %8d cnt  %+7d rpm  %+7d mA   |   joint %zu %+.4f rad",
-                  kActuator, state.actuators.position_count[kActuator],
-                  state.actuators.velocity_rpm[kActuator], state.actuators.current_mA[kActuator],
-                  kJoint, state.joints.position_rad[kJoint]);
-      std::fflush(stdout);
+    // 4) Read the state and the diagnostics once per pass, and print from those two copies.
+    Diagnostics diagnostics(description);
+    print_line("info", "holding the example pose, ctrl-c to finish");
+    while (!g_shutdown.load()) {
+      hand.get_state(state);
+      hand.get_diagnostics(diagnostics);
+
+      // target is empty for an Idle echo, so its size is checked before indexing.
+      const CommandedState& commanded = state.commanded;
+      const double applied = commanded.target.size() > kActive ? commanded.target[kActive] : std::nan("");
+      print_live("cycle %llu | index j1 sent %+.3f, applied %+.3f, measured %+.3f rad"
+                 " | actuator %zu setpoint %6.0f, measured %6d cnt | %s",
+                 static_cast<unsigned long long>(diagnostics.loop_health.cycles),
+                 pose.target[kActive], applied, state.joints.position_rad[joint],
+                 kActuator, commanded.setpoint[kActuator], state.actuators.position_count[kActuator],
+                 to_string(commanded.source));
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    std::printf("\n\n");
+    std::printf("\n");
 
-    const HandState settled = hand.get_state();
-
-    // 5) The command echo, now that a command is running. The three fields are the stages of
-    //    one cycle: what was asked for, what came out of the controller, and which path
-    //    actually reached the motors.
-    if (const auto* input = std::get_if<JointPositionCommand>(&settled.commanded.controller_input)) {
-      std::printf("[example] controller_input: JointPositionCommand, active %zu target %+.4f rad\n",
-                  kActive, input->target[kActive]);
-    }
-    if (const auto* output =
-            std::get_if<ActuatorPositionSetpoint>(&settled.commanded.controller_output)) {
-      // Compare like against like: this setpoint is in counts, so its partner is
-      // actuators.position_count, and subtracting the rad target from it would mean nothing.
-      std::printf("[example] controller_output: actuator %zu target %8.0f cnt, measured %8d cnt, error %+.0f\n",
-                  kActuator, output->target_position_cnt[kActuator],
-                  settled.actuators.position_count[kActuator],
-                  output->target_position_cnt[kActuator] - settled.actuators.position_count[kActuator]);
-    }
-    std::printf("[example] selected_source = %s\n\n",
-                settled.commanded.selected_source == CommandSource::Controller ? "Controller"
-                : settled.commanded.selected_source == CommandSource::Homing   ? "Homing"
-                : settled.commanded.selected_source == CommandSource::QuickStop ? "QuickStop"
-                                                                                : "None");
-
-    // 6) A setpoint being present does not mean it reached the motors. Homing and the quick
-    //    stop both take the path over, so check selected_source before reading the output as
-    //    what the hand is doing.
-    std::printf("[example] a setpoint with selected_source other than Controller did not reach the motors\n\n");
-
-    // 7) The two reads are separate. Each returns the latest of its own buffer, so a cycle can
-    //    land between them: read each once, then work from those two copies rather than
-    //    calling again inside the arithmetic.
-    const HandState      state       = hand.get_state();
-    const Diagnostics    diagnostics = hand.get_diagnostics();
-    const std::chrono::steady_clock::time_point read_at = std::chrono::steady_clock::now();
-
-    std::printf("[example] one read of each: %llu cycles, last period %.3f ms, timestamp %lld\n",
-                static_cast<unsigned long long>(diagnostics.control_cycles),
-                diagnostics.last_period_ms, static_cast<long long>(state.timestamp));
-
-    // 8) timestamp is CLOCK_REALTIME, for lining up with a recording. How stale a snapshot is
-    //    is the application's to track, with its own monotonic clock, as here: nothing in
-    //    HandState answers that question.
-    std::this_thread::sleep_for(std::chrono::milliseconds(250));
-    const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - read_at);
-    std::printf("[example] that snapshot is now %lld ms old by our own clock\n\n",
-                static_cast<long long>(age.count()));
-
-    hand.set_command(Idle{});
     hand.stop();
-    std::printf("[example] done — the snapshot is a copy, so it stays put while the loop moves on\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    print_line("error", "%s", error.what());
     return 1;
   }
 
   return 0;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace

@@ -1,13 +1,12 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <utility>
 
-// The bundled spdlog in cpp/third_party, header-only with its own fmt, whatever an including
-// project defines
+// The bundled spdlog, header-only with its own fmt, whatever an including project defines
 #undef SPDLOG_COMPILED_LIB
 #undef SPDLOG_SHARED_LIB
 #undef SPDLOG_FMT_EXTERNAL
@@ -15,17 +14,16 @@
 #undef SPDLOG_USE_STD_FORMAT
 
 #include <spdlog/common.h>
-#include <spdlog/logger.h>
+#include <spdlog/details/file_helper.h>
 #include <spdlog/pattern_formatter.h>
 #include <spdlog/sinks/base_sink.h>
-#include <spdlog/sinks/rotating_file_sink.h>
 
 // Also declares stderr_color_sink_mt
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 #include <aidin_hand2/logging/logging.hpp>
 
-// spdlog wiring for logging.cpp, kept out of the API file
+// spdlog wiring for logging.cpp
 
 namespace aidin_hand2::log_sinks
 {
@@ -34,10 +32,12 @@ namespace aidin_hand2::log_sinks
 inline constexpr const char* kConsolePattern = "[%E.%F] [aidin_hand2] %^%*%$ %v";
 inline constexpr const char* kFilePattern    = "[%E.%F] [aidin_hand2] [%l] %v";
 
-// A fault storm writes about 200 KiB/s, so 300 MiB keeps roughly 25 minutes of one. 50 MiB per
-// file stays comfortable for grep and less
-inline constexpr std::size_t kRotatingFileMaxBytes = 50 * 1024 * 1024;
-inline constexpr std::size_t kRotatingFileCount    = 5;
+// A file past this size is followed by a new one
+inline constexpr std::size_t kLogFileMaxBytes = std::size_t{1} << 30;
+
+// The folder is kept under kLogFolderMaxBytes and under the disk capacity / divisor
+inline constexpr std::uintmax_t kLogFolderMaxBytes   = std::uintmax_t{4} << 30;
+inline constexpr std::uintmax_t kLogFolderDiskDivisor = 10;
 
 inline spdlog::level::level_enum to_spdlog_level(LogLevel level)
 {
@@ -53,20 +53,7 @@ inline spdlog::level::level_enum to_spdlog_level(LogLevel level)
   return spdlog::level::info;
 }
 
-inline LogLevel from_spdlog_level(spdlog::level::level_enum level)
-{
-  switch (level) {
-    case spdlog::level::trace: return LogLevel::Trace;
-    case spdlog::level::debug: return LogLevel::Debug;
-    case spdlog::level::info: return LogLevel::Info;
-    case spdlog::level::warn: return LogLevel::Warn;
-    case spdlog::level::err: return LogLevel::Error;
-    case spdlog::level::critical: return LogLevel::Critical;
-    default: return LogLevel::Off;
-  }
-}
-
-// Renders "[level]" padded on the right so messages start at the same column
+// Renders "[level]" padded on the right to a fixed width
 class BracketedLevelFlag : public spdlog::custom_flag_formatter
 {
  public:
@@ -89,46 +76,53 @@ class BracketedLevelFlag : public spdlog::custom_flag_formatter
   }
 };
 
-// Passes the level and the unformatted message to the callback, skipping the formatter
-class CallbackSink : public spdlog::sinks::base_sink<std::mutex>
+// The run's own log file, opened at its first line, a new file past kLogFileMaxBytes
+// After a failure the sink is silent until the folder or the switch changes
+class RunFileSink : public spdlog::sinks::base_sink<std::mutex>
 {
  public:
-  explicit CallbackSink(LogCallback callback) : callback_(std::move(callback)) {}
+  RunFileSink();
+
+  void set_enabled(bool enabled);
+  void set_directory(const std::string& directory);
+
+  // The warning a failed open or write left, empty when none, taken once
+  [[nodiscard]] std::string take_report();
 
  protected:
-  void sink_it_(const spdlog::details::log_msg& message) override
-  {
-    callback_(from_spdlog_level(message.level),
-              std::string(message.payload.data(), message.payload.size()));
-  }
-  void flush_() override {}
+  void sink_it_(const spdlog::details::log_msg& message) override;
+  void flush_() override;
 
  private:
-  LogCallback callback_;
+  // Opens the next file of this run, false when it cannot
+  bool open_next_file();
+
+  std::string directory_;
+  bool enabled_{true};
+  bool failed_{false};
+  std::string report_;
+
+  // "<program>_<time>_<pid>", fixed for the run, and the files of it written so far
+  std::string run_name_;
+  int file_count_{0};
+
+  spdlog::details::file_helper file_;
+  bool open_{false};
 };
 
 struct LoggerState {
+  // Guards the console level and switch, which live in the console sink
   std::mutex mutex;
   std::shared_ptr<spdlog::sinks::stderr_color_sink_mt> console_sink;
-  std::shared_ptr<spdlog::sinks::rotating_file_sink_mt> file_sink;
-  std::shared_ptr<CallbackSink> callback_sink;
-  std::shared_ptr<spdlog::logger> logger;
+  std::shared_ptr<RunFileSink> file_sink;
   LogLevel console_level{LogLevel::Info};
   bool console_enabled{true};
 
-  LoggerState()
-  {
-    console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-    console_sink->set_level(spdlog::level::info);
-    auto console_formatter = std::make_unique<spdlog::pattern_formatter>();
-    console_formatter->add_flag<BracketedLevelFlag>('*').set_pattern(kConsolePattern);
-    console_sink->set_formatter(std::move(console_formatter));
-    logger = std::make_shared<spdlog::logger>("aidin_hand2", console_sink);
+  // The one callback slot for the process, under callback_mutex
+  std::mutex callback_mutex;
+  LogCallback callback;
 
-    // Levels are filtered per sink, so the logger itself lets everything through
-    logger->set_level(spdlog::level::trace);
-    logger->flush_on(spdlog::level::warn);
-  }
+  LoggerState();
 };
 
 inline LoggerState& logger_state()

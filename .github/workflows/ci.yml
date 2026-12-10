@@ -51,7 +51,7 @@ jobs:
         run: cmake --build build -j"$(nproc)"
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --label-exclude hardware
+        run: ctest --test-dir build -j4 --output-on-failure --label-exclude hardware
 
       # The kinematics archive is absorbed into the library, and none of it may reach the
       # library's exports. The archive is compiled with hidden visibility and linked with
@@ -113,4 +113,4 @@ jobs:
         run: cmake --build build-tsan -j"$(nproc)"
 
       - name: Test under TSan
-        run: TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-tsan --output-on-failure --label-exclude hardware
+        run: TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-tsan -j4 --output-on-failure --label-exclude hardware

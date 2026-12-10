@@ -1,4 +1,4 @@
-// An Exception thrown inside libaidin_hand2.so is caught by its type outside the library
+// An Exception from libaidin_hand2.so is caught by its type outside the library
 #include <cstdio>
 
 #include <aidin_hand2/aidin_hand2.hpp>
@@ -13,8 +13,8 @@ int main()
   try {
     hand.run();  // never connected
   } catch (const Exception& error) {
-    if (error.kind() != ErrorKind::WrongCallOrder) {
-      std::printf("FAIL: run() before connect() threw %s, not WrongCallOrder\n", to_string(error.kind()));
+    if (error.code() != error_code::kNotConnected) {
+      std::printf("FAIL: run() before connect() threw E%u, not E202\n", unsigned{error.code()});
       return 1;
     }
     std::printf("exception_boundary: all checks passed\n");

@@ -1,32 +1,27 @@
-// 목적(Tier 1, HW 무관): HandCore 의 command→frames 변환과 FK joint 채움을 host 에서 회귀 점검한다.
-//   - JointPosition FK∘IK 왕복: 도달가능 pose(rad) → command_to_frames(IK→encoder) → fill_joint_state(FK)
-//     → 복원 rad 가 원본과 일치? index 매핑·IK/FK 정합을 한 번에 검증.
-//   - fault-mask: faulted/미-enabled actuator 는 CSP=현재위치 hold, CST=0.
-//   - effort clamp: ±max_effort, max_effort=0 → 0.
-// device-in-the-loop 아님(HW 거동은 별도 HW probe). HandCore 는 생성만(소켓 open 안 함).
+// HandCore::command_to_frames(): IK and FK round trip, fault mask and effort clamp
 
 #include <array>
 #include <cmath>
 #include <cstdio>
 
+#include <aidin_hand2/types/command.hpp>
 #include <aidin_hand2/types/config.hpp>
 
 #include "hand_core/hand_core.hpp"
-#include <aidin_hand2/types/command.hpp>
 
 using namespace aidin_hand2;
 
 namespace aidin_hand2::test
 {
-// private 변환에 접근하는 테스트 peer (hand_core.hpp 가 friend 선언).
+// Reaches the private conversion, a friend in hand_core.hpp
 struct HandCoreTestPeer {
   static canfd::CommandFrames command_to_frames(
-      HandCore& core, const HandCommand& command, const HandState& state,
-      const ActuatorHealth& health, const ControllerConfig& config = ControllerConfig{})
+      HandCore& core, const HandCommand& command, const HandSnapshot& state,
+      const ActuatorStatus& status, const ControllerConfig& config = ControllerConfig{})
   {
-    return core.command_to_frames(command, config, state, health);
+    return core.command_to_frames(command, config, state, status);
   }
-  static void fill_joint_state(HandCore& core, HandState& state)
+  static void fill_joint_state(HandCore& core, HandSnapshot& state)
   {
     core.fill_joint_state(state);
   }
@@ -46,16 +41,23 @@ void check(bool ok, const char* what)
 
 HandConfig make_config()
 {
-  HandConfig config{"can0", HandSide::Right, HandModel::Gen2};  // 절대 open 안 함 (생성만); Right = CAN index identity
-  return config;
+  // Constructed only, never opened
+  return HandConfig{"can0", HandSide::Right, HandModel::Gen2};
 }
 
-HandState healthy_state()
+HandSnapshot healthy_state()
 {
-  return HandState{};
+  return HandSnapshot{};
 }
 
-// active_joint(16) 인덱스 → joint(21) 인덱스. thumb q0..3, long finger 별 q1..3 (passive q4 제외).
+ActuatorStatus all_enabled_status()
+{
+  ActuatorStatus status{};
+  status.enabled.fill(true);
+  return status;
+}
+
+// Active to joint index: thumb_joint0..3, then joint1..3 of each long finger
 std::array<std::size_t, kActiveJointCount> active_to_joint_index()
 {
   std::array<std::size_t, kActiveJointCount> map{};
@@ -68,19 +70,18 @@ std::array<std::size_t, kActiveJointCount> active_to_joint_index()
   return map;
 }
 
-// ── Test 1: JointPosition FK∘IK 왕복 ──
+// An FK pose sent through IK and read back through FK matches within kTolRad
 void test_joint_position_roundtrip(HandCore& core)
 {
   const auto map = active_to_joint_index();
-  constexpr double kTolRad = 0.0175;  // ≈ 1 deg
+  constexpr double kTolRad = 0.0175;  // about 1 deg
 
   double max_error = 0.0;
   int    compared  = 0;
   int    skipped   = 0;
 
   for (double encoder_scalar : {0.0, 800.0, 1600.0, 2400.0, 3200.0, 4000.0}) {
-    // (a) 기준 encoder → FK → active_ref(rad).
-    HandState s0 = healthy_state();
+    HandSnapshot s0 = healthy_state();
     s0.actuators.position_count.fill(encoder_scalar);
     HandCoreTestPeer::fill_joint_state(core, s0);
 
@@ -90,25 +91,19 @@ void test_joint_position_roundtrip(HandCore& core)
       active_ref[k] = s0.joints.position_rad[map[k]];
       if (!std::isfinite(active_ref[k])) reachable = false;
     }
-    if (!reachable) { ++skipped; continue; }  // LUT 밖 샘플 — 건너뜀
+    if (!reachable) { ++skipped; continue; }  // a sample outside the LUT
 
-    // (b) active_ref(rad) → command_to_frames(IK) → encoder_rt.
     HandCommand command{};
-    JointPositionCommand joint_position{};
+    JointPositionTarget joint_position{};
     joint_position.target = active_ref;
     command.controller = joint_position;
     command.max_effort_pct.fill(30000.0);
-    ActuatorHealth health{};
-    health.enabled.fill(true);
-    // JointPositionController 의 filter 때문에 정착까지 같은 명령을 반복한다. 이 테스트가
-    // 보려는 건 IK/FK 왕복이고, filter 상태 로직은 joint_position_controller_test 가 본다.
-    // 정착값은 deadband(0.05°) 만큼 목표에 못 미치는데, 이는 허용오차(1°)의 5% 다.
+    // Repeated until the JointPositionController filter settles
     canfd::CommandFrames frames{};
     for (int settle = 0; settle < 400; ++settle)
-      frames = HandCoreTestPeer::command_to_frames(core, command, healthy_state(), health);
+      frames = HandCoreTestPeer::command_to_frames(core, command, healthy_state(), all_enabled_status());
 
-    // (c) encoder_rt → FK → active_rt(rad), 원본과 비교.
-    HandState s1 = healthy_state();
+    HandSnapshot s1 = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i)
       s1.actuators.position_count[i] = static_cast<double>(frames.target_position[i]);
     HandCoreTestPeer::fill_joint_state(core, s1);
@@ -128,68 +123,61 @@ void test_joint_position_roundtrip(HandCore& core)
   check(max_error < kTolRad, "roundtrip within tolerance");
 }
 
-// ── Test 2: fault-mask ──
 void test_fault_mask(HandCore& core)
 {
-  // CSP(ActuatorPosition): faulted → 현재위치 hold, 정상은 목표.
+  // CSP (ActuatorPosition): an actuator with an error code holds its position
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     state.actuators.position_count[3] = 1234.0;
-    ActuatorHealth health{};
-    health.enabled.fill(true);
-    health.fault[3] = ActuatorFault::OverCurrentError;
+    ActuatorStatus status = all_enabled_status();
+    status.error_code[3] = ActuatorErrorCode::OverCurrentError;
     HandCommand command{};
-    ActuatorPositionCommand actuator_position{};
+    ActuatorPositionTarget actuator_position{};
     actuator_position.target.fill(5000.0);
     command.controller = actuator_position;
     command.max_effort_pct.fill(500.0);
-    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
     check(frames.target_position[3] == 1234, "CSP faulted holds actual position");
     check(frames.target_position[0] == 5000, "CSP healthy follows target");
   }
-  // CSP: 미-enabled → 현재위치 hold.
+  // CSP: an actuator not enabled holds its position
   {
-    HandState state = healthy_state();
+    HandSnapshot state = healthy_state();
     state.actuators.position_count[5] = 777.0;
-    ActuatorHealth health{};
-    health.enabled.fill(true);
-    health.enabled[5] = false;
+    ActuatorStatus status = all_enabled_status();
+    status.enabled[5] = false;
     HandCommand command{};
-    ActuatorPositionCommand actuator_position{};
+    ActuatorPositionTarget actuator_position{};
     actuator_position.target.fill(5000.0);
     command.controller = actuator_position;
-    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
     check(frames.target_position[5] == 777, "CSP disabled holds actual position");
   }
-  // CST(ActuatorEffort): faulted → 0 토크.
+  // CST (ActuatorEffort): an actuator with an error code gets 0 torque
   {
-    HandState state = healthy_state();
-    ActuatorHealth health{};
-    health.enabled.fill(true);
-    health.fault[7] = ActuatorFault::HallSensorError;
+    HandSnapshot state = healthy_state();
+    ActuatorStatus status = all_enabled_status();
+    status.error_code[7] = ActuatorErrorCode::HallSensorError;
     HandCommand command{};
-    ActuatorEffortCommand actuator_effort{};
+    ActuatorEffortTarget actuator_effort{};
     actuator_effort.target.fill(300.0);
     command.controller = actuator_effort;
     command.max_effort_pct.fill(500.0);
-    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+    const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
     check(frames.target_effort[7] == 0, "CST faulted zero torque");
     check(frames.target_effort[0] == 300, "CST healthy follows target");
   }
 }
 
-// ── Test 3: effort clamp ──
 void test_effort_clamp(HandCore& core)
 {
-  HandState state = healthy_state();
-  ActuatorHealth health{};
-  health.enabled.fill(true);
+  HandSnapshot state = healthy_state();
   HandCommand command{};
-  ActuatorEffortCommand actuator_effort{};
-  actuator_effort.target = {10000.0, -10000.0, 300.0};  // 나머지 0
+  ActuatorEffortTarget actuator_effort{};
+  actuator_effort.target = {10000.0, -10000.0, 300.0};  // the rest 0
   command.controller = actuator_effort;
-  command.max_effort_pct = {500.0, 500.0, 0.0};  // 나머지 0
-  const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, health);
+  command.max_effort_pct = {500.0, 500.0, 0.0};  // the rest 0
+  const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, all_enabled_status());
   check(frames.target_effort[0] == 500, "effort clamps to +max_effort");
   check(frames.target_effort[1] == -500, "effort clamps to -max_effort");
   check(frames.target_effort[2] == 0, "max_effort=0 zeroes torque");

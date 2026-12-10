@@ -3,26 +3,23 @@
 
 // AIDIN Hand Gen2 SDK, the current cap and what it does to a blocked finger
 //
-// set_max_effort() caps what the drives are allowed to draw, in units of 0.1 % of rated
-// current. Rated is 400 mA on every motor, so 1000 is 100 % and 400 mA.
+// set_max_effort() caps the drive current in units of 0.1 % of the rated 400 mA. This example sets
+// one cap for every actuator, then a cap per actuator, and holds the example pose until Ctrl-C.
+// Hold a finger and the measured current climbs up to the cap.
 //
-// The cap is raised in three steps while the same command is held. Hold a finger with your
-// hand and the measured current climbs with each step, because the cap is what the controller
-// was running into. Leave the hand alone and the current stays near 0 at every step, because
-// nothing was asking for torque in the first place.
-//
-// Run as: 05_max_effort [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Needs a real hand. home() drives every finger into its hard stop, and the fingers then flex
-// against whatever is in the way — including your hand, gently, which is the point.
+// Run as: 05_max_effort [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand. home() drives every finger into its hard stop, and the fingers then move
+// against whatever is in the way, including your hand.
 
-#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <csignal>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -30,21 +27,36 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT only asks the loops to stop. The HandManager destructor is what confirms the quick
-// stop and closes the link, so the point is to leave the loop and reach that destructor.
+// A signal only asks the loop to stop, so the HandManager destructor still stops the hand.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example05]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
+
+  constexpr std::chrono::milliseconds kRefresh{100};
+
+  // A cap of 1000 is 100 % of this, so cap * kRatedCurrent_mA / 1000 is the cap in mA.
+  constexpr double kRatedCurrent_mA = 400.0;
 
   try {
     HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
@@ -52,84 +64,91 @@ int main(int argc, char** argv)
 
     HandManager manager;
     Hand hand = manager.create(config);
+    const HandDescription& description = hand.get_description();
     hand.connect();
 
-    // 1) One value for every actuator. The cap can be set at any point in the lifecycle, and
-    //    this one is set before connect() has anything to drive on purpose: a low cap in place
-    //    before the first command means a mistyped target cannot push hard.
+    // 1) One cap for every actuator, set before run() so the first command is already capped.
+    //    get_max_effort() reads the applied value back.
     hand.set_max_effort(300.0);
-    std::printf("[example] cap set to 300 (30 %% of rated, about 120 mA)\n");
+    print_line("info", "cap 300, get_max_effort()[0] %.0f", hand.get_max_effort()[0]);
 
-    // 2) get_max_effort() reads the applied value back, so there is no need to track it in the
-    //    application.
-    std::printf("[example] get_max_effort()[0] = %.0f\n\n", hand.get_max_effort()[0]);
-
-    // 3) Out of range does not throw. Anything outside [0, 2000] is pulled to the nearest end,
-    //    so a bad number becomes a safe number rather than an exception to handle.
-    hand.set_max_effort(5000.0);
-    std::printf("[example] asked for 5000, applied %.0f — the range is [0, 2000]\n",
-                hand.get_max_effort()[0]);
-    hand.set_max_effort(-100.0);
-    std::printf("[example] asked for -100, applied %.0f\n\n", hand.get_max_effort()[0]);
-
-    // 4) A per-actuator array for the other overload. The thumb carries the grasp, so it keeps
-    //    the higher cap while the long fingers are held lower.
-    const std::array<double, kActuatorCount> per_actuator = {
-        600.0, 600.0, 600.0, 600.0,   // thumb   a0 a1 a2 a3
-        400.0, 400.0, 400.0,          // index   a1 a2 a3
-        400.0, 400.0, 400.0,          // middle
-        400.0, 400.0, 400.0,          // ring
-        400.0, 400.0, 400.0};         // baby
-    hand.set_max_effort(per_actuator);
-    const std::array<double, kActuatorCount> applied = hand.get_max_effort();
-    std::printf("[example] per-actuator cap: thumb a0 %.0f, index a1 %.0f\n\n", applied[0], applied[4]);
-
-    // 5) Bring the hand under control and home it, then flex every finger. From here on the
-    //    controller is asking for a position it may not be able to reach, which is the
-    //    situation in which the cap is what decides the current.
     hand.run();
     hand.home();
 
-    JointPositionCommand flex;
-    flex.target.fill(0.0);
-    // Active joint index: T[0..3] I[4..6] M[7..9] R[10..12] B[13..15]. The abduction joints
-    // stay at 0, so only the flexion joints below are asked to move.
-    for (const std::size_t j : {0u, 1u, 3u, 5u, 6u, 8u, 9u, 11u, 12u, 14u, 15u}) {
-      flex.target[j] = 40.0 * 3.14159265358979323846 / 180.0;  // rad
-    }
-    hand.set_command(flex);
-    std::printf("[example] flexing to 40 deg — hold a finger to feel each step\n\n");
+    // 2) A cap per actuator that keeps the thumb higher.
+    hand.set_max_effort({
+        1000, 1000, 1000, 1000,   // thumb   a0 a1 a2 a3
+         800,  800,  800,         // index   a1 a2 a3
+         800,  800,  800,         // middle
+         800,  800,  800,         // ring
+         800,  800,  800});       // baby
+    const std::vector<double> cap = hand.get_max_effort();
 
-    // 6) Raise the cap in three steps, holding the same command throughout. Only the cap
-    //    changes between the rows, so the measured current is answering for the cap alone.
-    for (const double cap : {200.0, 600.0, 1000.0}) {
-      if (g_shutdown.load()) break;
-      hand.set_max_effort(cap);
+    // 3) The example pose in active joint order. Index and middle j1 lie outside the workspace,
+    //    so the SDK clamps them.
+    JointPositionCommand pose(description);
+    pose.target = {
+        1.5708, 0.0,    0.0,    1.2217,  // thumb   j0 j1 j2 j3   90  0  0 70 deg
+       -0.2618, 0.0,    0.0,             // index   j1 j2 j3     -15  0  0
+        0.2618, 0.0,    0.0,             // middle                15  0  0
+        0.0,    1.5708, 1.3963,          // ring                   0 90 80
+        0.0,    1.5708, 1.3963};         // baby                   0 90 80
+    if (!hand.set_command(pose)) return 1;
 
-      // Let the drives settle at the new cap before reading, since the change takes effect on
-      // the next cycle but the current needs a moment to get there.
-      for (int i = 0; i < 25 && !g_shutdown.load(); ++i) {
-        const HandState state = hand.get_state();
-        std::printf("\r\033[K[example] cap %6.0f  |  measured mA: a0 %7d  a4 %7d  a7 %7d",
-                    cap, state.actuators.current_mA[0], state.actuators.current_mA[4],
-                    state.actuators.current_mA[7]);
-        std::fflush(stdout);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-      }
-      std::printf("\n");
+    // 4) The command holds until Ctrl-C. Hold a finger to see its current reach the cap.
+    HandState state(description);
+    print_line("info", "holding the example pose, hold a finger to feel the cap, ctrl-c to finish");
+    while (!g_shutdown.load()) {
+      hand.get_state(state);
+      print_live("measured / cap mA  a0 %5d / %3.0f  a4 %5d / %3.0f  a11 %5d / %3.0f",
+                 state.actuators.current_mA[0], cap[0] * kRatedCurrent_mA / 1000.0,
+                 state.actuators.current_mA[4], cap[4] * kRatedCurrent_mA / 1000.0,
+                 state.actuators.current_mA[11], cap[11] * kRatedCurrent_mA / 1000.0);
+      std::this_thread::sleep_for(kRefresh);
     }
     std::printf("\n");
 
-    // 7) The cap does not survive a destroy, but it does survive a reconnect: connect()
-    //    reissues the staged config, so a recovered hand comes back with this cap in place
-    //    rather than with the default 1000.
-    hand.set_command(Idle{});
+    // 5) The cap is reissued whenever the link opens, so connect() and clear_fault() keep it.
     hand.stop();
-    std::printf("[example] done — the cap is reissued by connect(), so a reconnect() keeps it\n");
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    print_line("error", "%s", error.what());
     return 1;
   }
 
   return 0;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace

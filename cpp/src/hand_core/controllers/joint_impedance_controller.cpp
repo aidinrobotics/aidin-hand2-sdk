@@ -10,7 +10,7 @@ namespace aidin_hand2::controllers
 namespace
 {
 
-using Config = ControllerConfig::JointImpedanceController;
+using Config = JointImpedanceSettings;
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -20,7 +20,6 @@ constexpr double kHardMotorStiffnessJ3 = 3.62e-5;
 // Motor rad per long finger j3 rad, the most the j3 hard stiffness follows
 constexpr double kMaxMotorPerJ3 = 652.0;
 
-// Damping ratio per active joint
 constexpr std::array<double, kActiveJointCount> kDampingRatio{
     0.62, 0.49, 0.49, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7};
 
@@ -30,13 +29,10 @@ constexpr double kStiffnessTimeConstant = 0.2;
 // rad/s, the most a target moves
 constexpr double kMaxTargetVelocity = 250.0 * kPi / 180.0;
 
-// count, the least a target keeps each actuator off its hard stop at 0
-constexpr int kMinTargetCount = 1000;
-
 // count, over which the effort toward the hard stop tapers to 0
 constexpr double kStopZoneCount = 1000.0;
 
-// Matched-pole low-pass coefficient: alpha = 1 - exp(-dt * 2 * pi * fc), cutoff <= 0 gives 1
+// Matched-pole low-pass coefficient, 1 for cutoff <= 0
 double lowpass_alpha(double cutoff_freq, double dt_seconds)
 {
   if (!(cutoff_freq > 0.0)) return 1.0;
@@ -58,10 +54,10 @@ double motor_rad_per_count(const ActuatorConstants& actuator)
 // Nm on the motor shaft at effort 1000
 double rated_motor_torque(const ActuatorConstants& actuator)
 {
-  return actuator.torque_constant_Nm_per_A * actuator.rated_current_A;
+  return actuator.torque_constant_Nm_per_A * (actuator.rated_current_mA / 1000.0);
 }
 
-// Nm/rad at stiffness 1; the long finger j3 follows the pose at its motor-side stiffness
+// Nm/rad at stiffness 1, the long finger j3 from its motor-side stiffness at the pose
 double joint_hard_stiffness(const std::array<double, kActiveJointCount>& hard_stiffness,
                             const ActuatorConstants& actuator, std::size_t joint,
                             const JointJacobian& count_per_joint)
@@ -73,7 +69,7 @@ double joint_hard_stiffness(const std::array<double, kActiveJointCount>& hard_st
   return kHardMotorStiffnessJ3 * motor_per_joint * motor_per_joint;
 }
 
-// The 21-joint FK output without each digit's passive q4
+// FK joints without each digit's passive q4
 std::array<double, kActiveJointCount> active_joints_of(const std::array<double, kJointCount>& joints)
 {
   std::array<double, kActiveJointCount> active{};
@@ -90,7 +86,7 @@ std::size_t finger_of(std::size_t index)
   return index < 4 ? 0 : 1 + (index - 4) / 3;
 }
 
-// A finger with an IK count below kMinTargetCount takes the FK pose of its counts raised to it
+// A finger with an IK count below kMinTargetCount takes the FK pose at the raised counts
 std::array<double, kActiveJointCount> off_hard_stop(const kinematics::Solver& solver,
                                                      const std::array<double, kActiveJointCount>& target)
 {
@@ -107,7 +103,7 @@ std::array<double, kActiveJointCount> off_hard_stop(const kinematics::Solver& so
   if (!any_raised) return target;
 
   std::array<double, kJointCount> joints{};
-  std::array<double, kTaskCount> task{};
+  std::array<double, kinematics::TASK_NUM> task{};
   solver.fk_actuator_to_joint(count, joints, task);
   const std::array<double, kActiveJointCount> lifted = active_joints_of(joints);
   std::array<double, kActiveJointCount> result = target;
@@ -118,7 +114,7 @@ std::array<double, kActiveJointCount> off_hard_stop(const kinematics::Solver& so
 }
 
 // rad/s from the drives' velocity_rpm
-std::array<double, kActiveJointCount> joint_velocity(const ActuatorConstants& actuator, const HandState& state,
+std::array<double, kActiveJointCount> joint_velocity(const ActuatorConstants& actuator, const HandSnapshot& state,
                                                       const JointJacobian& joint_per_count)
 {
   std::array<double, kActiveJointCount> velocity{};
@@ -163,7 +159,6 @@ std::array<double, kActuatorCount> joint_torque_to_effort(
     double motor_torque = 0.0;
     for (std::size_t j = 0; j < kActiveJointCount; ++j) {
       // The long finger j3 drives its own actuator only
-      // j2 holds the linkage's reaction by its stiffness
       if (is_long_finger_j3(j) && i != j) continue;
       motor_torque += joint_per_count[j * kActuatorCount + i] / motor_rad_per_count(actuator) * torque[j];
     }
@@ -202,14 +197,14 @@ std::array<double, kActiveJointCount> JointImpedanceController::filtered_target(
   const double max_step = kMaxTargetVelocity * dt_seconds_;
 
   for (std::size_t i = 0; i < kActiveJointCount; ++i) {
-    // Seed from the measured pose on (re-)entry; from the target if FK gave NaN
+    // Seed from the measured pose on entry, from the target where FK gave NaN
     if (std::isnan(target_[i])) {
       const double seed = std::isfinite(measured[i]) ? measured[i] : command_target[i];
       target_[i] = seed;
       section_[i].fill(seed);
     }
 
-    // 3rd-order low-pass as first-order sections in cascade; alpha 1 passes the target through
+    // 3rd-order low-pass as first-order sections in cascade, alpha 1 passing the target through
     if (alpha >= 1.0) {
       section_[i].fill(command_target[i]);
     } else {
@@ -224,35 +219,30 @@ std::array<double, kActiveJointCount> JointImpedanceController::filtered_target(
   return target_;
 }
 
-void JointImpedanceController::compute(const JointImpedanceCommand& command,
-                                       const ControllerConfig::JointImpedanceController& config,
-                                       const HandState& state,
+void JointImpedanceController::compute(const JointImpedanceTarget& command,
+                                       const JointImpedanceSettings& config,
+                                       const HandSnapshot& state,
                                        const std::array<double, kActuatorCount>& max_effort,
                                        canfd::CommandFrames& frames)
 {
-  // 1) Joint position from FK and both Jacobians at it
   const std::array<double, kActiveJointCount> position = active_joints_of(state.joints.position_rad);
   JointJacobian joint_per_count{};
   JointJacobian count_per_joint{};
   solver_.jacobian_actuator_to_joint(position, joint_per_count);
   solver_.jacobian_joint_to_actuator(position, count_per_joint);
 
-  // 2) Target through the low-pass and the velocity limit, stiffness on its way to the setting
   const std::array<double, kActiveJointCount> target = filtered_target(command.target, config, position);
   for (std::size_t j = 0; j < kActiveJointCount; ++j) {
     if (std::isnan(stiffness_[j])) stiffness_[j] = config.stiffness[j];
     stiffness_[j] += stiffness_alpha_ * (config.stiffness[j] - stiffness_[j]);
   }
 
-  // 3) Joint law, then its effort through the transposed Jacobian
   const std::array<double, kActiveJointCount> velocity = joint_velocity(actuator_, state, joint_per_count);
   const std::array<double, kActiveJointCount> torque   = joint_impedance_torque(
       hard_stiffness_, actuator_, target, position, velocity, stiffness_, count_per_joint);
   const std::array<double, kActuatorCount> effort = joint_torque_to_effort(actuator_, torque, joint_per_count);
 
-  // 4) CST command within ±max_effort, the only cap: the drive does not cap current in CST
-  //    The bound toward the hard stop tapers to 0 over kStopZoneCount
-  //    An effort that is not finite sends 0
+  // max_effort is the only cap, the drive not capping current in CST
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     const double value = std::isfinite(effort[i]) ? effort[i] : 0.0;
     const double toward_stop =

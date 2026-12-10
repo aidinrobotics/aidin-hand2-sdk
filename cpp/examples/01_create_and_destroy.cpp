@@ -3,20 +3,20 @@
 
 // AIDIN Hand Gen2 SDK, who owns the hand and what a Hand handle actually is
 //
-// HandManager owns the resources; Hand is a handle that points at them. Copying a Hand does
-// not copy anything behind it, and destroy() invalidates every handle that pointed there —
-// this example calls a method on a stale handle to show what that looks like.
+// HandManager owns the resources and Hand is a handle that points at them. This example
+// creates a hand, connects it, and shows the lifecycle and the loop cycle counter on one line.
+// Then it calls destroy() and exits.
 //
-// Nothing moves: no run(), no home(), no set_command(). It does not even connect, because
-// ownership is decided before any CAN traffic.
-//
-// Run as: 01_create_and_destroy [right|left] [interface=can0] [hand_model=gen2|gen2b]
-// Runs without a hand attached, since create() validates the config and allocates only.
+// Run as: 01_create_and_destroy [left|right] [interface=can0] [hand_model=gen2|gen2b]
+// Needs a real hand on the interface. Nothing moves. Ctrl-C finishes.
 
 #include <atomic>
+#include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <csignal>
 #include <string>
+#include <thread>
 
 #include <aidin_hand2/aidin_hand2.hpp>
 
@@ -24,19 +24,29 @@ using namespace aidin_hand2;
 
 namespace
 {
-// SIGINT is caught so that Ctrl-C leaves through the destructors below rather than killing
-// the process mid-call. Nothing here loops, so the flag is only read on the way out.
+// A signal only asks the display loop to stop, so destroy() below still closes the link.
 std::atomic<bool> g_shutdown{false};
+
+constexpr const char* kName = "[example01]";
+
+// Writes "[time] [name] [level] " in the layout of the SDK console log
+void print_prefix(const char* level);
+// One line in the layout of the SDK console log
+void print_line(const char* level, const char* format, ...);
+// The same line rewritten in place, for values that change while a pose is held
+void print_live(const char* format, ...);
 }  // namespace
 
 int main(int argc, char** argv)
 {
-  std::signal(SIGINT, [](int) { g_shutdown.store(true); });
+  for (const int signal_number : {SIGINT, SIGTERM, SIGHUP, SIGTSTP}) {
+    std::signal(signal_number, [](int) { g_shutdown.store(true); });
+  }
 
-  const HandSide side = (argc > 1 && std::string(argv[1]) == "left") ? HandSide::Left : HandSide::Right;
+  const HandSide side = (argc > 1 && std::string(argv[1]) == "right") ? HandSide::Right : HandSide::Left;
   const std::optional<HandModel> hand_model = parse_hand_model(argc > 3 ? argv[3] : "gen2");
   if (!hand_model) {
-    std::fprintf(stderr, "[example] hand_model must be gen2 or gen2b, got %s\n", argv[3]);
+    print_line("error", "hand_model must be gen2 or gen2b, got %s", argv[3]);
     return 1;
   }
 
@@ -44,49 +54,70 @@ int main(int argc, char** argv)
   HandConfig config{argc > 2 ? argv[2] : "can0", side, *hand_model};
   config.auto_home = false;  // nothing here asks for control, so homing never comes up
 
-  std::printf("[example] config: interface=%s  side=%s\n\n",
-              config.interface_name.c_str(),
-              side == HandSide::Left ? "Left" : "Right");
-
   try {
-    // 2) The manager holds the HandCore. It is move-only, so there is exactly one owner.
+    // 2) The manager owns the hand. It is move-only, so there is exactly one owner.
     HandManager manager;
 
     Hand hand = manager.create(config);
-    std::printf("[example] create() returned a handle, lifecycle = %s\n",
-                to_string(hand.get_diagnostics().lifecycle));
+    print_line("info", "hand created, lifecycle %s", to_string(hand.get_lifecycle()));
 
-    // 3) A copy is a second handle to the same HandCore. There is no second hand and no
-    //    second control loop — both names read the same state.
-    Hand copy = hand;
-    std::printf("[example] copied the handle, and both read lifecycle = %s / %s\n",
-                to_string(hand.get_diagnostics().lifecycle),
-                to_string(copy.get_diagnostics().lifecycle));
+    // 3) connect() starts the control and communication loop. The drives stay off.
+    hand.connect();
+    print_line("info", "ctrl-c to finish");
 
-    // 4) destroy() releases the HandCore that this handle points at. If it were connected it
-    //    would confirm the quick stop and close the link first, so a disconnect() beforehand
-    //    is never required.
-    manager.destroy(hand);
-    std::printf("\n[example] destroy() released the HandCore\n");
-
-    // 5) Both handles are stale now, the copy included. A method on either one throws instead
-    //    of touching freed resources.
-    try {
-      (void)copy.get_diagnostics();
-      std::printf("[example] the copy still answered, which the SDK is not supposed to allow\n");
-    } catch (const Exception& error) {
-      std::printf("[example] the copy is invalid too — %s: %s\n", to_string(error.kind()), error.what());
+    // 4) The loop runs on its own thread, so the cycle counter advances between reads.
+    Diagnostics diagnostics(hand.get_description());
+    while (!g_shutdown.load()) {
+      hand.get_diagnostics(diagnostics);
+      print_live("lifecycle %-12s cycles %10llu  period %5.3f ms",
+                 to_string(diagnostics.lifecycle),
+                 static_cast<unsigned long long>(diagnostics.loop_health.cycles),
+                 diagnostics.loop_health.period_ms);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+    std::printf("\n");
 
-    // 6) destroy_all() is the same for everything the manager owns, and the destructor does
-    //    it anyway. Calling it with nothing left is harmless.
-    manager.destroy_all();
-    std::printf("\n[example] destroy_all() on an empty manager is a no-op\n");
+    // 5) destroy() closes the link and releases what this handle points at.
+    manager.destroy(hand);
   } catch (const Exception& error) {
-    std::printf("\n[example] failed: %s: %s\n", to_string(error.kind()), error.what());
+    print_line("error", "%s", error.what());
     return 1;
   }
 
-  std::printf("[example] done — the manager went out of scope with nothing left to release\n");
   return 0;
 }
+
+namespace
+{
+void print_prefix(const char* level)
+{
+  const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+  char level_field[16];
+  std::snprintf(level_field, sizeof(level_field), "[%s]", level);
+  std::printf("[%lld.%09lld] %-13s %-10s ", ns / 1000000000, ns % 1000000000, kName, level_field);
+}
+
+void print_line(const char* level, const char* format, ...)
+{
+  print_prefix(level);
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+void print_live(const char* format, ...)
+{
+  std::printf("\r\033[K");
+  print_prefix("info");
+  va_list args;
+  va_start(args, format);
+  std::vprintf(format, args);
+  va_end(args);
+  std::fflush(stdout);
+}
+}  // namespace
