@@ -58,20 +58,6 @@ checked by moving them in the viewer below. You can test the Kapandji motion.
 
 </div>
 
-## Testing
-
-Build and unit tests (hardware-independent). GitHub Actions runs them on every push and pull request against `main`, on the GitHub-hosted Ubuntu 22.04 and 24.04 runners for both x86_64 and arm64, and runs the unit tests again under ThreadSanitizer. The badge above reports the latest result.
-
-| Platform | build + unit tests |
-|---|---|
-| x86_64 · Ubuntu 22.04 | ✅ |
-| x86_64 · Ubuntu 24.04 | ✅ |
-| arm64 · Ubuntu 22.04 | ✅ |
-| arm64 · Ubuntu 24.04 | ✅ |
-
-The table covers the build and the unit tests only. CAN FD, PREEMPT_RT and the 500 Hz loop
-depend on the kernel and are verified on the robot hand.
-
 ## Build from source
 
 Install dependencies:

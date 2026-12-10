@@ -57,20 +57,6 @@ lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_g
 
 </div>
 
-## 테스트
-
-빌드·unit test(하드웨어 비의존). GitHub Actions가 `main`으로의 push와 pull request마다 GitHub 제공 Ubuntu 22.04·24.04 runner에서 x86_64와 arm64 양쪽으로 실행하고, unit test를 ThreadSanitizer로 한 번 더 실행합니다. 위 배지가 최근 결과를 나타냅니다.
-
-| 플랫폼 | build + unit tests |
-|---|---|
-| x86_64 · Ubuntu 22.04 | ✅ |
-| x86_64 · Ubuntu 24.04 | ✅ |
-| arm64 · Ubuntu 22.04 | ✅ |
-| arm64 · Ubuntu 24.04 | ✅ |
-
-표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz 제어·통신 루프는 커널에 의존하므로
-실제 로봇 핸드에서 검증합니다.
-
 ## 소스에서 빌드
 
 Install dependencies:
