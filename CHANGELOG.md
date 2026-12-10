@@ -8,6 +8,8 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
 ### Notable changes
 
 - Setup
@@ -25,8 +27,8 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
     `JointPositionCommand command(hand.get_description())`.
   - Tactile is read by area, as in `state.tactile[TactileArea::Index][7]`, and the palm is one area.
 - Connection
-  - `connect()` waits up to 10 s for every frame the connection mode reads, the tactile frames
-    included by default. Set `connection_mode` to `TactileExcluded` for a hand without tactile sensors.
+  - `connect()` waits up to 10 s for every hand frame, and for the tactile frames too under the
+    `Safe` or `StrictSafe` tactile policy.
   - A hand frame silent for 100 ms, or the status frame for 500 ms, faults the hand with E403, even
     while tactile frames arrive.
 - Lifecycle
@@ -41,7 +43,7 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   - An actuator error stops a running hand under the default `Safe` policy, when it does not clear
     within 100 ms or is the third of a run. `LooseSafe` keeps the 0.9 behavior.
   - `run()` and `home()` refuse to start on a silent actuator, an actuator error the policy does not
-    clear, or a lost tactile frame.
+    clear, or, under the `Safe` or `StrictSafe` tactile policy, a lost tactile frame.
   - Another master commanding the same hand refuses `run()` and `home()` with E307, and faults a
     hand that is sending commands with E307.
   - Homing needs every actuator outside `disabled_actuators` to enable. List a dead actuator there.
@@ -78,8 +80,9 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   uses all of them, `TactileExcluded` ignores the tactile frames, and `TactileOnly` reads the tactile
   frames alone and refuses `run()` and `home()` with E104.
 - **`HandConfig::actuator_safety_policy` and `tactile_safety_policy` set how strictly the SDK treats
-  actuator errors and lost tactile frames.** Each takes `LooseSafe`, `Safe`, the default, or
-  `StrictSafe`, and the comment of `SafetyPolicy` lists what each does.
+  actuator errors and lost tactile frames.** Each takes `LooseSafe`, `Safe` or `StrictSafe`, and the
+  comment of `SafetyPolicy` lists what each does. `actuator_safety_policy` defaults to `Safe` and
+  `tactile_safety_policy` to `LooseSafe`.
 - **`Hand::set_workspace_clamp()` chooses how a joint target outside the workspace is pulled in.**
   `Nearest`, the default, moves it to the nearest boundary point as before, and `PreserveFlexion`
   keeps the commanded flexion. The mode applies from the next `set_command()`, and `clamp()` takes
@@ -151,10 +154,10 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   exception.** So do `run()`, `connect()` and `clear_fault()`, and E203 is removed. Read
   `get_lifecycle()` after the call where another thread may stop the hand. A stop the actuators do
   not confirm still throws E505 or E402.
-- **Breaking: `connect()` waits up to 10 s for every frame the connection mode reads.** With the
-  default `TactileIncluded` mode and `Safe` tactile policy that includes the eight tactile frames,
-  and E401 names the frames that did not come. For a hand without tactile sensors set
-  `connection_mode` to `TactileExcluded`, or `tactile_safety_policy` to `LooseSafe`.
+- **Breaking: `connect()` waits up to 10 s for every hand frame.** The position, velocity, current and
+  status frames must all come, and E401 names the frames that did not. Under the `Safe` or
+  `StrictSafe` tactile policy it also waits for the eight tactile frames, which a hand without tactile
+  sensors never sends, so keep the default `LooseSafe` or set `connection_mode` to `TactileExcluded`.
 - **A lost hand frame faults the hand with E403, even while the tactile frames still arrive.** The
   position, velocity or current frame silent for 100 ms faults it, and the status frame silent for
   500 ms. A lost tactile frame faults a running hand only under the `StrictSafe` tactile policy, and
@@ -895,7 +898,8 @@ upgrading.
 
 - Initial release.
 
-[Unreleased]: https://github.com/aidinrobotics/aidin-hand2-sdk/compare/v0.9.1...develop
+[Unreleased]: https://github.com/aidinrobotics/aidin-hand2-sdk/compare/v1.0.0...develop
+[1.0.0]: https://github.com/aidinrobotics/aidin-hand2-sdk/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/aidinrobotics/aidin-hand2-sdk/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/aidinrobotics/aidin-hand2-sdk/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/aidinrobotics/aidin-hand2-sdk/compare/v0.7.1...v0.8.0

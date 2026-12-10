@@ -11,7 +11,7 @@
 
 촉각 센서가 통합된 로봇 핸드 AIDIN Hand Gen2용 SDK입니다. C++와 Python(예정) API를 제공합니다.
 
-[![version](https://img.shields.io/badge/version-0.9.1-blue)](CHANGELOG.md) [![build + unit tests](https://img.shields.io/github/actions/workflow/status/aidinrobotics/aidin-hand2-sdk/ci.yml?branch=main&label=x86_64%20%C2%B7%20arm64%20%7C%20Ubuntu%2022.04%20%7C%2024.04)](https://github.com/aidinrobotics/aidin-hand2-sdk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/aidinrobotics/aidin-hand2-sdk?label=License)](LICENSE)
+[![version](https://img.shields.io/badge/version-1.0.0-blue)](CHANGELOG.md) [![build + unit tests](https://img.shields.io/github/actions/workflow/status/aidinrobotics/aidin-hand2-sdk/ci.yml?branch=main&label=x86_64%20%C2%B7%20arm64%20%7C%20Ubuntu%2022.04%20%7C%2024.04)](https://github.com/aidinrobotics/aidin-hand2-sdk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/aidinrobotics/aidin-hand2-sdk?label=License)](LICENSE)
 
 [빌드](#소스에서-빌드) | [문서](#문서) | [변경 이력](CHANGELOG.md) | [공식 사이트](https://www.aidinrobotics.co.kr/) | [English](README.md) | 한국어
 
@@ -19,7 +19,17 @@
 
 ## 최신 릴리스
 
-[0.9.1](CHANGELOG.md#091---2026-11-18) (2026-11-18). 전체 변경은 [CHANGELOG](CHANGELOG.md)에 있습니다.
+- [1.0.0](CHANGELOG.md#100---2026-12-11) (2026-12-11)
+  - `HandDescription` 구조체가 로봇 핸드 모델의 구성을 제공하고, 모든 공개 배열이 그에 맞춘 `std::vector`가 되었습니다.
+  - `connection_mode` 필드와 안전 정책 필드가 추가되었고, 해제되지 않는 액추에이터 오류나 프로그램의 비정상 종료가 있으면 실행 중인 로봇 핸드를 정지합니다.
+  - `HandLifecycle::Stopped` 값과 `reconnect()`·`start_homing()` 함수가 제거되고, `clear_fault()` 함수가 `Faulted` 상태를 해제하며, 오류 번호가 새로 매겨졌습니다.
+- [0.9.1](CHANGELOG.md#091---2026-11-18) (2026-11-18)
+  - `libspdlog-dev`가 더 이상 필요하지 않고, `libaidin_hand2.so`가 공개 API만 내보냅니다.
+- [0.9.0](CHANGELOG.md#090---2026-11-18) (2026-11-18)
+  - 로봇 핸드 모델을 빌드 옵션이 아니라 `HandConfig::hand_model` 필드로 지정합니다.
+  - `Exception::code()` 함수가 `[E401]`의 401 같은 오류 번호를 반환합니다.
+
+전체 변경은 [CHANGELOG](CHANGELOG.md)에 있습니다.
 
 ## 시스템 요구 사항
 
