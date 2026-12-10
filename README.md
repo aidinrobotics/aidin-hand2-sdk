@@ -20,14 +20,8 @@ The SDK for the AIDIN Hand Gen2, a robot hand with integrated tactile sensors. I
 ## Latest release
 
 - [1.0.0](CHANGELOG.md#100---2026-12-11) (2026-12-11)
-  - `HandDescription` gives the layout of a hand model, and every public array is a `std::vector` sized by it.
-  - `connection_mode` and the safety policies are added, and a running hand stops when an actuator error does not clear or the program ends abruptly.
-  - `HandLifecycle::Stopped`, `reconnect()` and `start_homing()` are removed, `clear_fault()` leaves `Faulted`, and the error numbers are renumbered.
 - [0.9.1](CHANGELOG.md#091---2026-11-18) (2026-11-18)
-  - The SDK no longer needs `libspdlog-dev`, and `libaidin_hand2.so` exports only the public API.
 - [0.9.0](CHANGELOG.md#090---2026-11-18) (2026-11-18)
-  - The hand model is chosen with the `HandConfig::hand_model` field, not at build time.
-  - `Exception::code()` returns the error number, such as 401, which `what()` shows as `[E401]`.
 
 All changes are in the [CHANGELOG](CHANGELOG.md).
 
