@@ -418,8 +418,11 @@ void add_log(const char* logger, LogLevel level, std::uint16_t code, const std::
   std::snprintf(level_field, sizeof(level_field), "[%s]", level_name(level));
   std::snprintf(head, sizeof(head), "[%lld.%09lld] %-20s %-10s ", ns / 1000000000, ns % 1000000000, logger_field,
                 level_field);
+  // A fault message ends with a multi-line Diagnostics block, which the screen already draws, and one
+  // pane entry must stay one line or the redraw leaves pieces of it behind
+  const std::string first_line = message.substr(0, message.find('\n'));
   const std::string line = std::string(color) + head + (code == 0 ? "" : "[E" + std::to_string(code) + "] ") +
-                           message + kReset;
+                           first_line + kReset;
 
   std::lock_guard<std::mutex> lock(g_log_mutex);
   g_log.push_back(line);
