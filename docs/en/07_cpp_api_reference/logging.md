@@ -4,19 +4,21 @@
 
 | Symbol | Kind | Description |
 |---|---|---|
-| [`LogLevel`](#enum-loglevel) | enum | Log level |
-| [`LogRecord`](#logrecord) | struct | One log line that the callback receives |
-| [`set_log_level()`](#set_log_level) | function | Minimum level of the console sink |
-| [`set_log_to_console()`](#set_log_to_console) | function | Console sink on/off |
-| [`set_log_to_file()`](#set_log_to_file) | function | File sink on/off |
-| [`set_log_directory()`](#set_log_directory) | function | The folder that the log files go to |
-| [`flush_log()`](#flush_log) | function | Send out the log that remains |
-| [`LogCallback`](#type-aliases) | alias | The callback shape |
-| [`set_log_callback()`](#set_log_callback) | function | Relay to an application logger |
+| [`LogLevel`](#loglevel-enum) | enum | The log level |
+| [`LogRecord`](#logrecord-struct) | struct | One log line that is passed to the callback |
+| [`LogCallback`](#set_log_callback-function) | alias | The type of the callback function |
+| [`set_log_level()`](#set_log_level-function) | function | The minimum level of the console sink |
+| [`set_log_to_console()`](#set_log_to_console-function) | function | Whether to use the console sink |
+| [`set_log_to_file()`](#set_log_to_file-function) | function | Whether to use the file sink |
+| [`set_log_directory()`](#set_log_directory-function) | function | The folder to write the log files in |
+| [`flush_log()`](#flush_log-function) | function | Writes the remaining log |
+| [`set_log_callback()`](#set_log_callback-function) | function | The callback of the application that receives the log |
+
+The enum values in this document do not change, and a new value uses the next number.
 
 ---
 
-## enum `LogLevel`
+## `LogLevel` enum
 
 ```cpp
 enum class LogLevel {
@@ -30,26 +32,25 @@ enum class LogLevel {
 };
 ```
 
-The numbers do not change. The lines that the SDK writes at each level are in
-[8.1 Sinks](../08_cpp_logging.md#1-sinks).
+The lines that the SDK writes at each level are in [8.1 Sinks](../08_cpp_logging.md#1-sinks).
 
 ---
 
-## `LogRecord`
+## `LogRecord` struct
 
-One log line that the callback registered with [`set_log_callback()`](#set_log_callback) receives.
+One log line that is passed to the callback set with the [`set_log_callback()`](#set_log_callback-function) function.
 
 | Field | Type | Description |
 |---|---|---|
-| `level` | [`LogLevel`](#enum-loglevel) | The level of this line |
-| `time` | `std::chrono::system_clock::time_point` | When the event happened |
-| `logger` | `std::string` | `aidin_hand2.left` or `aidin_hand2.right`. `aidin_hand2` for a line that does not belong to one robot hand |
-| `code` | `std::uint16_t` | The error code from [`error_code`](types_error.md#namespace-error_code). `0` for a line with no code |
-| `message` | `std::string` | The body. It does not include the `[left] [E404] ` prefix that the console and the log file add |
+| `level` | [`LogLevel`](#loglevel-enum) | The level of the log line |
+| `time` | `std::chrono::system_clock::time_point` | The time the event happened |
+| `logger` | `std::string` | Left hand: `aidin_hand2.left`<br>Right hand: `aidin_hand2.right`<br>A line that does not belong to a specific robot hand: `aidin_hand2` |
+| `code` | `std::uint16_t` | The error code in the [`error_code`](types_error.md#error_code-namespace) namespace<br>A line without an error code: `0` |
+| `message` | `std::string` | The body of the log line<br>Excludes the `[left] [E404] ` that the console and the log file put in front |
 
 ---
 
-## `set_log_level()`
+## `set_log_level()` function
 
 ```cpp
 void set_log_level(LogLevel level);
@@ -59,70 +60,63 @@ void set_log_level(LogLevel level);
 
 ---
 
-## `set_log_to_console()`
+## `set_log_to_console()` function
 
 ```cpp
 void set_log_to_console(bool enabled);
 ```
 
-**Parameters**     ｜ `enabled`: whether to use the console sink (stderr). The default is `true`
+**Parameters**     ｜ `enabled`: whether to use the console sink (`stderr`). The default is `true`
 
 ---
 
-## `set_log_to_file()`
+## `set_log_to_file()` function
 
 ```cpp
 void set_log_to_file(bool enabled);
 ```
 
 **Parameters**     ｜ `enabled`: whether to use the file sink. The default is `true`<br>
-**Notes**          ｜ If the SDK cannot write in the folder, it writes a warning log and stops
-writing to the file. Calling this function or [`set_log_directory()`](#set_log_directory) again makes the SDK try
-again. The file names and the folder size limit are in [8.2 File sink](../08_cpp_logging.md#2-file-sink)
+**Notes**          ｜ If the SDK cannot write in the folder, it writes a warning log and stops writing the file. Calling the
+`set_log_to_file()` function or the [`set_log_directory()`](#set_log_directory-function) function again starts the file writing again. The
+file names and the folder size limit are in [8.2 File sink](../08_cpp_logging.md#2-file-sink)
 
 ---
 
-## `set_log_directory()`
+## `set_log_directory()` function
 
 ```cpp
 void set_log_directory(const std::string& path);
 ```
 
-**Parameters**     ｜ `path`: the folder that the log files go to. The default is `~/.aidin_hand/log` of the user
-who ran the program<br>
-**Notes**          ｜ The SDK creates the folder if it does not exist. A change during a run applies from the next
-line, in a new file in the new folder
+**Parameters**     ｜ `path`: the folder to write the log files in. The default is `~/.aidin_hand/log` of the user who ran the program<br>
+**Notes**          ｜ If the folder does not exist, the SDK creates it. When you change the folder during a run, the SDK writes from the next log
+line on to a new file in the new folder
 
 ---
 
-## `flush_log()`
+## `flush_log()` function
 
 ```cpp
 void flush_log();
 ```
 
-Sends out the log left in the console sink and the file sink. The call order is in
+Writes the log that remains in the console sink and the file sink. The call order is in
 [8.6 Shutdown](../08_cpp_logging.md#6-shutdown).
 
 ---
 
-## Type aliases
+## `set_log_callback()` function
 
 ```cpp
 using LogCallback = std::function<void(const LogRecord&)>;
-```
 
----
-
-## `set_log_callback()`
-
-```cpp
 void set_log_callback(LogCallback callback);
 ```
 
-Passes every line at `Debug` or higher to the callback, regardless of the console sink and file sink settings. Only
-one callback is registered at a time, and another call replaces it.
+Passes every log line at `Debug` or above to the callback, regardless of the console sink and file sink settings. You can set
+only one callback, and calling the `set_log_callback()` function again replaces it with the new callback.
 
-**Parameters**     ｜ `callback`: a function that takes a [`LogRecord`](#logrecord). `nullptr` unregisters it<br>
-**Notes**          ｜ The thread that calls the callback and what the callback must respect are in
+**Parameters**     ｜ `callback`: a function that takes a [`LogRecord`](#logrecord-struct) struct as its argument. `nullptr` clears the callback<br>
+**Notes**          ｜ The thread that calls the callback and what the callback must follow are in
 [8.3 Callback sink](../08_cpp_logging.md#3-callback-sink)

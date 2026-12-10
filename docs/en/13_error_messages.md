@@ -2,10 +2,9 @@
 
 # Error messages and fixes
 
-Look up the error code that the SDK puts on an exception or a log line (`E401` and so on) to find its
-cause and fix. For call order and background see the [C++ usage guide](06_cpp_usage_guide.md), and
-for symbols and fields see the [API reference](07_cpp_api_reference.md). For how to record and send the
-log, see [C++ logging](08_cpp_logging.md).
+This document explains the cause and the fix for each error code (such as `E401`) that the SDK puts in exceptions and logs. The call order
+is in [6. C++ usage guide](06_cpp_usage_guide.md), and the symbols and fields are in [7. C++ API reference](07_cpp_api_reference.md).
+How to configure the sinks that output the log is in [8. C++ logging](08_cpp_logging.md).
 
 ## Contents
 
@@ -28,86 +27,82 @@ log, see [C++ logging](08_cpp_logging.md).
 
 ### 1.1 Message format
 
-The `what()` of [`Exception`](07_cpp_api_reference/types_error.md#exception--stdruntime_error) and the
-error lines of the log share one shape.
+The string that the `what()` function of the [`Exception`](07_cpp_api_reference/types_error.md#exception-class) class returns and the
+error log that the SDK writes have the following format.
 
 ```text
-[<side>] [E<code>] cannot <action>: <reason> (<detail>)    the what() of an exception, the log line of a rejected set_*() call
-[<side>] [E<code>] <event> (<detail>)                      an event that appears in the log only
+[<side>] [E<code>] cannot <action>: <reason> (<detail>)    what() of an exception, the log line of a rejected set_*() call
+[<side>] [E<code>] <event> (<detail>)                      an event that the SDK writes only to the log
 ```
 
-- The messages under each code below leave out `[<side>]` and start from the code.
-- On a rejection the `set_*()` functions and `reset_tactile_bias()` return `false`, and the SDK writes the same message to the log ([8.5 Log record](08_cpp_logging.md#5-log-record)).
-- Each code lists its cause, state and fix. Where they differ per function, they are split, as in "If `stop()` failed".
-- `destroy()` does not throw even when it cannot confirm the stop. It writes the same message to the log instead.
+- The messages for each error code in this document omit `[<side>]` and start at the error code.
+- When a `set_*()` function or the `reset_tactile_bias()` function rejects a request, it returns `false`, and the SDK writes the same message to the log ([8.5 Log record](08_cpp_logging.md#5-log-record)).
+- Each error code lists the cause, the state and the fix, and when the cases differ by function, they are split as in "when the `stop()` function fails".
+- When the [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy) function cannot confirm the stop, it does not throw an exception, and the SDK writes the same message to the log.
 
-For the event that made the hand `Faulted` and for a failure whose cause lies outside the application
-code, the log file also holds the Diagnostics table of that moment. How to read the table is in
-[8.5 Log record](08_cpp_logging.md#5-log-record).
+For an event that changed the lifecycle to `Faulted` and for a failure whose cause is outside the application code, the SDK also writes the Diagnostics table of the moment the
+event happened to the log. Each row of the Diagnostics table is explained in [8.5 Log record](08_cpp_logging.md#5-log-record).
 
 ### 1.2 Code ranges
 
-The hundreds digit tells where to look for the cause.
+The hundreds digit of an error code shows where to look for the cause.
 
-| Code | Where to look |
+| Error code | Where to look |
 |---|---|
-| E1xx | An argument passed to a function or a `HandConfig` setting is wrong |
-| E2xx | Call order. The current lifecycle does not allow the call |
-| E3xx | CAN setup of the PC. The CAN interface could not be opened |
-| E4xx | Communication. Frames from the robot hand do not arrive, or sending fails |
-| E5xx | Actuator. An actuator does not respond, reports an error, or does not reach the requested state |
+| E1xx | The arguments that you passed to a function or the field values of the `HandConfig` struct |
+| E2xx | The call order<br>A call that the current lifecycle does not allow |
+| E3xx | The CAN setup of the PC<br>A failure to open the CAN interface |
+| E4xx | Communication<br>Receiving of the robot hand data stopped or a transmit failed |
+| E5xx | The actuators<br>No response, an error report, or a failure to reach the requested state |
 | E6xx | The control and communication loop of the SDK |
-| E9xx | Unexpected error. An SDK internal error |
+| E9xx | Unexpected errors<br>SDK internal errors |
 
-E3xx, E401, E403 and E404 are failures that can go away when you connect again after fixing the cause,
-and [`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect) returns `true` for them.
+E3xx, E401, E403 and E404 are failures of the communication path, such as the cable, the power or the CAN interface. You can recover from them by fixing the cause and
+retrying, so the [`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect-function) function returns `true`.
 
-If the fix for a code does not solve the problem, or the same error keeps coming back, report it with
-the SDK log and the `what()` that the application recorded. Report a code marked as an SDK internal error
-right away. Reports go to the issue tracker linked in [Build and installation](05_sdk_build_and_install.md).
+If the fix for an error code does not solve the problem or the same error repeats, contact us. For an error code whose cause says SDK internal error,
+contact us right away.
 
 ### 1.3 Calls refused in Faulted
 
-When the `lifecycle` value is `Faulted`, the only state transition functions allowed are
+When the `lifecycle` field is `Faulted`, among the state transition functions you can call only the
 [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) and
-[`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect). The SDK rejects the other state transition
-functions and [`set_command()`](07_cpp_api_reference/hand.md#handset_command),
+[`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) functions. The other state transition functions and the
+[`set_command()`](07_cpp_api_reference/hand.md#handset_command),
 [`set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) and
-[`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) with the code of the event that
-made the hand `Faulted`. A state transition function throws that code, and the other three return `false` and
-leave the same message in the log.
+[`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) functions fail with the error code of the event that changed the lifecycle to
+`Faulted`. The state transition functions throw an exception, the `set_command()`, `set_tactile_bias()` and `reset_tactile_bias()` functions reject the
+request and return `false`, and the SDK writes the same message to the log. The message has the following format.
 
 ```text
 [E<code>] cannot <action>: hand faulted (<event>)
 ```
 
-- Cause: the code and the text in parentheses name the event that made the hand `Faulted`. The `error_code` field of [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) holds the same code
-- State: stays `Faulted`
-- Fix: follow the fix for the `E<code>` code, then call `clear_fault()`
+- Cause: `E<code>` and `<event>` are the event that changed the lifecycle of the robot hand to `Faulted`. The same error code is in the `error_code` field of the [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics-struct) struct
+- State: the `Faulted` state stays
+- Fix: follow the fix of the `E<code>` error code and then call the `clear_fault()` function
 
-| `<event>` | Code |
+| `<event>` | Error code |
 |---|---|
+| `another master commanding this hand` | [E307](#4-e3xx-can-setup) |
 | `stop not confirmed` | [E402](#5-e4xx-communication) |
 | `communication lost` | [E403](#5-e4xx-communication) |
 | `CAN TX failed` | [E404](#5-e4xx-communication) |
 | `stop timed out` | [E505](#6-e5xx-actuator) |
-| `actuator errors not cleared: <list>` | [E506](#6-e5xx-actuator) |
-| `actuator error limit reached: <list>` | [E507](#6-e5xx-actuator) |
+| `actuator errors not cleared` | [E506](#6-e5xx-actuator) |
+| `actuator error limit reached` | [E507](#6-e5xx-actuator) |
 | `control loop terminated` | [E602](#7-e6xx-control-and-communication-loop) |
-| `fault clear failed` | The code of the failed `clear_fault()` (E3xx, E401, E501 and so on) |
+| `fault clear failed` | The error code of the failed `clear_fault()` function (E3xx, E401, E501 and so on) |
 
-`<list>` is actuator indices and error names joined by commas, as in `2 OverCurrentError`. When no cause
-was recorded for `Faulted`, the SDK rejects calls with E902 and `hand faulted` without parentheses. E902
-is an SDK internal error.
+In a `Faulted` state whose cause was not recorded, a call fails with E902 and `hand faulted` without parentheses. E902 is an SDK internal error.
 
 ## 2. E1xx Arguments and settings
 
-A call that fails with an E1xx code changes nothing. Fix the value and call again.
+A call that fails with E1xx does not change the state. Correct the argument value or the field value and call again.
 
-- The [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig) constructor throws the E101 to E103 that start with `cannot create HandConfig`, and these do not appear in the log.
-- The E105 to E109 and E112 messages that start with `cannot set` come as warn level log lines, not as exceptions.
-  The function returns `false` and keeps the previous command or settings
-  ([6.5.2.2 Rejected by value](06_cpp_usage_guide.md#522-rejected-by-value)).
+- E101 to E103 that start with `cannot create HandConfig` are thrown by the constructor of the [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-struct) struct, and the SDK writes no log.
+- E105 to E109, E112 and E113 that start with `cannot set` are the warning logs that the SDK writes when a `set_*()` function rejects a request.
+  The `set_*()` functions reject the request and return `false` ([6.5.2.2 Rejected by value](06_cpp_usage_guide.md#522-rejected-by-value)).
 
 ---
 
@@ -115,13 +110,13 @@ A call that fails with an E1xx code changes nothing. Fix the value and call agai
 [E101] cannot create HandConfig: interface_name must not be empty
 ```
 
-- Cause: the first constructor argument is an empty string
+- Cause: the first argument of the constructor of the `HandConfig` struct is an empty string
 
 ```text
 [E102] cannot create HandConfig: hand_side must be HandSide::Left or HandSide::Right
 ```
 
-- Cause: the `hand_side` value is outside the enum
+- Cause: the `hand_side` field value is outside the range of the `HandSide` enum
 
 ```text
 [E103] cannot create HandConfig: hand_model must be HandModel::Gen2 or HandModel::Gen2B
@@ -130,39 +125,39 @@ A call that fails with an E1xx code changes nothing. Fix the value and call agai
 [E103] cannot compute kinematics: hand_model must be HandModel::Gen2 or HandModel::Gen2B
 ```
 
-- Cause: the `hand_model` value passed to the `HandConfig` constructor, [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate), [`get_description()`](07_cpp_api_reference/types_description.md#get_description) or the [kinematics functions](07_cpp_api_reference/hand_kinematics.md) is outside the enum
-- Fix: convert a string with [`parse_hand_model()`](07_cpp_api_reference/types_description.md#parse_hand_model)
+- Cause: the `hand_model` value that you passed to the constructor of the `HandConfig` struct, the [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) function, the [`get_description()`](07_cpp_api_reference/types_description.md#get_description-function) function or the [kinematics functions](07_cpp_api_reference/hand_kinematics.md) is outside the range of the `HandModel` enum
+- Fix: to convert a string to a `HandModel` value, use the [`parse_hand_model()`](07_cpp_api_reference/types_description.md#parse_hand_model-function) function
 
 ```text
 [E104] cannot <action>: connection mode is tactile only
 ```
 
-- Cause: [`run()`](07_cpp_api_reference/hand.md#handrun) or [`home()`](07_cpp_api_reference/hand.md#handhome) was called on a hand whose `connection_mode` field is `ConnectionMode::TactileOnly`
-- Fix: to control the actuators, create the hand again with a `HandConfig` whose [`ConnectionMode`](07_cpp_api_reference/types_config.md#enum-connectionmode) is `TactileIncluded` or `TactileExcluded`
+- Cause: you called the [`run()`](07_cpp_api_reference/hand.md#handrun) or [`home()`](07_cpp_api_reference/hand.md#handhome) function on a `Hand` object whose `connection_mode` field is `ConnectionMode::TactileOnly`
+- Fix: to control the actuators, create the `Hand` object again with a `HandConfig` struct whose `connection_mode` field is `TactileIncluded` or `TactileExcluded` of the [`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-enum) enum
 
 ```text
 [E105] cannot set max effort: limit contains NaN/Inf
 ```
 
-- Cause: the argument of [`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort) holds a NaN or Inf. The SDK does not reject values outside the range but clamps them to `[0, 2000]`
+- Cause: the value that you passed to the [`set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort) function has a NaN or Inf. The SDK limits a value outside 0~2000 to `0` or `2000` and applies it
 
 ```text
 [E106] cannot set controller config: joint position cutoff_freq and deadband must be finite and >= 0
 ```
 
-- Cause: one of the `cutoff_freq` and `deadband` values of [`JointPositionConfig`](07_cpp_api_reference/types_config.md#jointpositionconfig) is non-finite or negative
+- Cause: one of the `cutoff_freq` and `deadband` field values of the [`JointPositionConfig`](07_cpp_api_reference/types_config.md#jointpositionconfig-struct) struct is NaN, Inf or negative
 
 ```text
 [E107] cannot set controller config: joint impedance stiffness must be finite and in [0, 1]
 ```
 
-- Cause: the `stiffness` array of [`JointImpedanceConfig`](07_cpp_api_reference/types_config.md#jointimpedanceconfig) holds a value that is non-finite or outside `[0, 1]`
+- Cause: the `stiffness` field of the [`JointImpedanceConfig`](07_cpp_api_reference/types_config.md#jointimpedanceconfig-struct) struct has a value that is NaN, Inf or outside 0~1
 
 ```text
 [E108] cannot set controller config: joint impedance cutoff_freq must be finite and >= 0
 ```
 
-- Cause: the `cutoff_freq` value of `JointImpedanceConfig` is non-finite or negative
+- Cause: the `cutoff_freq` field value of the `JointImpedanceConfig` struct is NaN, Inf or negative
 
 ```text
 [E109] cannot set command: target has <n> values, expected <count>
@@ -172,49 +167,56 @@ A call that fails with an E1xx code changes nothing. Fix the value and call agai
 [E109] cannot compute kinematics: <input> has <n> values, expected <count>
 ```
 
-- Cause: the length of the array passed in differs from the length of the robot hand's model. An empty vector also gets this code. `<count>` is the value of the [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) field in the table below
-- State: [`set_command()`](07_cpp_api_reference/hand.md#handset_command) and the settings functions return `false` and keep the previous command or values. `set_command()` does not increase the `rejected_command_count` field. `clamp()` and the kinematics functions throw this code and leave the argument that receives the result unchanged
-- Fix: make the array the length that [`Hand::get_description()`](07_cpp_api_reference/hand.md#handget_description) returns. A command made as in `JointPositionCommand command(hand.get_description());` has the right length
+- Cause: the length of the array that you passed differs from `<count>`. An empty vector is also E109. `<count>` is the field value of the [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription-struct) struct in the following table
+- State: the [`set_command()`](07_cpp_api_reference/hand.md#handset_command) function and the setting functions reject the request and return `false`. When the `set_command()` function rejects a command with E109, the `rejected_command_count` field value does not increase. The `clamp()` function and the kinematics functions throw an E109 exception and do not write values into the output argument
+- Fix: make the length of the array match the field value of the `HandDescription` struct that the [`Hand::get_description()`](07_cpp_api_reference/hand.md#handget_description) function returns. If you create the command object as in `JointPositionCommand command(hand.get_description());`, the length of the `target` field is correct
 
 | Message | Array | `<count>` |
 |---|---|---|
-| `cannot set command` | `target` of a joint command | `active_joint_count` |
-| `cannot set command` | `target` of an actuator command | `actuator_count` |
-| `cannot clamp command` | `target` of a joint command whose `clamp(description)` was called | `active_joint_count` |
-| `cannot set max effort` | `limit` passed to `set_max_effort()` | `actuator_count` |
-| `cannot set controller config` | `stiffness` of `JointImpedanceConfig` | `active_joint_count` |
-| `cannot compute kinematics: encoder` | `encoder` passed to [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | `actuator_count` |
-| `cannot compute kinematics: active_joint` | `active_joint` passed to [`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | `active_joint_count` |
+| `cannot set command` | The `target` of a joint command | `active_joint_count` |
+| `cannot set command` | The `target` of an actuator command | `actuator_count` |
+| `cannot clamp command` | The `target` of the joint command on which you called `clamp(description)` | `active_joint_count` |
+| `cannot set max effort` | The `limit` that you passed to the `set_max_effort()` function | `actuator_count` |
+| `cannot set controller config` | The `stiffness` of the `JointImpedanceConfig` struct | `active_joint_count` |
+| `cannot compute kinematics: encoder` | The `encoder` that you passed to the [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint-function) function | `actuator_count` |
+| `cannot compute kinematics: active_joint` | The `active_joint` that you passed to the [`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator-function) function | `active_joint_count` |
 
 ```text
 [E110] cannot read tactile: <area> has <size> taxels, asked for <index>
 ```
 
-- Cause: a value was read from an area taken out of [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) with an index at or past the area's taxel count. An area that the robot hand does not have has 0 taxels
-- Fix: keep the index below the `size()` of that area
+- Cause: you read a value from a [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate-class) object with an index greater than or equal to the number of taxels of the tactile area. An area that the robot hand does not have has 0 taxels
+- Fix: specify an index smaller than the value that the `size()` function of the tactile area returns
 
 ```text
 [E111] cannot <action>: hand_model is <configured>, the hand reports <reported>
 ```
 
-- Cause: the model that the robot hand reported differs from the `hand_model` field of [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)
-- State: the connection closes, and `connect()` leaves the hand `Disconnected`. A `clear_fault()` called from `Faulted` leaves the hand `Faulted` with this code as the cause
-- Fix: create the hand again with a `HandConfig` whose `hand_model` field is the robot hand's model
+- Cause: the model that the robot hand reported differs from the `hand_model` field value of the `HandConfig` struct
+- State: when the [`connect()`](07_cpp_api_reference/hand.md#handconnect) function fails, the SDK closes the connection and the lifecycle is `Disconnected`. When the [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function that you called in the `Faulted` state fails, the `Faulted` state stays with E111 as the cause
+- Fix: create the `Hand` object again with a `HandConfig` struct whose `hand_model` field is the model of the robot hand
 
 ```text
 [E112] cannot set command: target contains NaN/Inf or a value out of range
 ```
 
-- Cause: the `target` field of the command passed to `set_command()` holds a NaN or an Inf, or the `target` field of an [`ActuatorPositionCommand`](07_cpp_api_reference/types_command.md#actuatorpositioncommand) holds a value outside the `int32` range
-- State: `set_command()` returns `false` and the SDK keeps sending the previous command. The `rejected_command_count` field of [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) grows by 1
-- Fix: make the `target` field meet the conditions in [Validation](07_cpp_api_reference/types_command.md#validation)
+- Cause: the `target` field of the command that you passed to the `set_command()` function has a NaN or Inf, or the `target` field of the [`ActuatorPositionCommand`](07_cpp_api_reference/types_command.md#actuatorpositioncommand-struct) struct has a value outside the `int32` range
+- State: the `set_command()` function rejects the command and returns `false`, and the SDK keeps sending the last command. The `rejected_command_count` field of the [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics-struct) struct increases by 1
+- Fix: make the `target` field match the conditions in [Validation](07_cpp_api_reference/types_command.md#validation)
+
+```text
+[E113] cannot set workspace clamp: mode is not a WorkspaceClamp value
+```
+
+- Cause: you passed a value that the [`WorkspaceClamp`](07_cpp_api_reference/types_config.md#workspaceclamp-enum) enum does not define to the [`set_workspace_clamp()`](07_cpp_api_reference/hand.md#handset_workspace_clamp) function
+- State: the `set_workspace_clamp()` function rejects the request and returns `false`
+- Fix: pass `WorkspaceClamp::Nearest` or `WorkspaceClamp::PreserveFlexion`
 
 ## 3. E2xx Call order
 
-The current state does not allow the call. Except for E203, a call that fails with an E2xx code changes nothing.
-Check the current lifecycle with [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle), and see the table in
-[6.2.2 State transition calls](06_cpp_usage_guide.md#22-state-transition-calls) for the calls that each
-state allows.
+E2xx means you called a function that you cannot call in the current lifecycle. A call that fails with E2xx does not change the state.
+Check the current lifecycle with the [`get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle) function, and the functions that you can call in each lifecycle are
+in the table of [6.2.2 State transition calls](06_cpp_usage_guide.md#22-state-transition-calls).
 
 ---
 
@@ -222,65 +224,56 @@ state allows.
 [E201] cannot connect hand: already connected
 ```
 
-- Cause: [`connect()`](07_cpp_api_reference/hand.md#handconnect) was called in `Running`. In `Connected` it does nothing and succeeds
-- Fix: to connect again, call [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect), then `connect()`
+- Cause: you called the [`connect()`](07_cpp_api_reference/hand.md#handconnect) function in the `Running` state. In the `Connected` state, the `connect()` function returns immediately without a state transition
+- Fix: to connect again, call the [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) function and then the `connect()` function
 
 ```text
 [E202] cannot <action>: not connected
 ```
 
-- Cause: [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault), [`run()`](07_cpp_api_reference/hand.md#handrun), [`stop()`](07_cpp_api_reference/hand.md#handstop), [`home()`](07_cpp_api_reference/hand.md#handhome), [`set_command()`](07_cpp_api_reference/hand.md#handset_command), [`set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) or [`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) was called in `Disconnected`
-- Fix: call `connect()` first
-
-```text
-[E203] cannot <action>: interrupted by <call>
-```
-
-- Cause: another thread called `stop()` or `disconnect()`, or destroyed the hand, while `connect()`, `clear_fault()`, `run()` or `home()` was waiting. `<call>` is the call that interrupted it. When `auto_home` is `true`, `run()` also throws this message, starting with `cannot home hand`
-- If `connect()` was interrupted: the `lifecycle` value is `Disconnected`
-- If `clear_fault()` was interrupted: `Connected` when called from `Connected`, `Faulted` with this number as the cause when called from `Faulted`
-- If `run()` or `home()` was interrupted: the SDK confirms the stop, and the hand becomes `Connected`
-- Fix: after the interrupting call finishes, call the same function again if you need to
+- Cause: you called the [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault), [`run()`](07_cpp_api_reference/hand.md#handrun), [`stop()`](07_cpp_api_reference/hand.md#handstop), [`home()`](07_cpp_api_reference/hand.md#handhome), [`set_command()`](07_cpp_api_reference/hand.md#handset_command), [`set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) or [`reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) function in the `Disconnected` state
+- Fix: call the `connect()` function first
 
 ```text
 [E204] cannot set command: not running
 ```
 
-- Cause: `set_command()` was called in `Connected`, or before `run()` confirmed the enable
-- State: `set_command()` returns `false` and the previous command does not change
-- Fix: send the command again after `run()` succeeds
+- Cause: you called the `set_command()` function in the `Connected` state, or before the `run()` function confirmed the enable
+- State: the `set_command()` function rejects the command and returns `false`
+- Fix: pass the command again after the `run()` function succeeds
 
 ```text
 [E205] cannot set command: not homed
 ```
 
-- Cause: a command other than [`Idle`](07_cpp_api_reference/types_command.md#idle) was sent before homing succeeded
-- State: `set_command()` returns `false` and the previous command does not change
-- Fix: send the command again after `home()` succeeds
+- Cause: you called the `set_command()` function before the `homing_state` field became `Succeeded`
+- State: the `set_command()` function rejects the command and returns `false`
+- Fix: pass the command again after the `home()` function succeeds
 
 ```text
 [E206] cannot clear fault: running
 ```
 
-- Cause: `clear_fault()` was called in `Running`
-- Fix: call it after `stop()` makes the hand `Connected`
+- Cause: you called the `clear_fault()` function in the `Running` state
+- Fix: change the lifecycle to `Connected` with the `stop()` function and then call the `clear_fault()` function
 
 ```text
 [E207] cannot use hand: hand is destroyed
 ```
 
-- Cause: a destroyed hand was called. [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy) or `destroy_all()` has already finished or is running on another thread, or the manager was destroyed before the handle
-- State: the `set_*()` functions and `reset_tactile_bias()` return `false`. The other functions throw this code
-- Fix: do not use a destroyed handle. Create a new one with [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) if you need one, and destroy the manager after its handles
+- Cause: you called a function of a `Hand` object that points at a destroyed `HandCore` object. This happens when the call of the [`destroy()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy) or [`destroy_all()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy_all) function has already ended or is in progress on another thread, and when the `HandManager` object was destroyed before the `Hand` object
+- State: the `set_*()` functions and the `reset_tactile_bias()` function reject the request and return `false`. The other functions throw an E207 exception
+- Fix: do not use a `Hand` object that points at a destroyed `HandCore` object. Create the `Hand` object again with the [`create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) function, and destroy the `HandManager` object after the `Hand` object
 
 ## 4. E3xx CAN setup
 
-E3xx codes come when `connect()`, or `clear_fault()` called in `Faulted`, could not open the CAN interface. Fix
-the cause and call the failed function again.
+E3xx means the [`connect()`](07_cpp_api_reference/hand.md#handconnect) function, or the
+[`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function that you called in the `Faulted` state, could not open the CAN interface. Fix
+the cause and call the failed function again. E307 also happens during the [`run()`](07_cpp_api_reference/hand.md#handrun) and
+[`home()`](07_cpp_api_reference/hand.md#handhome) function calls and while the SDK transmits commands.
 
-- If `connect()` failed: the `lifecycle` value stays `Disconnected`.
-- If `clear_fault()` failed: the hand stays `Faulted` with this code as the cause, and the message starts
-  with `cannot clear fault`.
+- When the `connect()` function fails: the lifecycle is `Disconnected`.
+- When the `clear_fault()` function fails: the `Faulted` state stays with the error code of the failure as the cause, and the message starts with `cannot clear fault`.
 
 ---
 
@@ -288,66 +281,76 @@ the cause and call the failed function again.
 [E301] cannot connect hand: CAN interface '<name>' not found
 ```
 
-- Cause: no network interface has the name `<name>`. The name is wrong, or the CAN adapter is not connected
-- Fix: check the name with `ip link` and set that name in the `interface_name` field of [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)
+- Cause: there is no network interface named `<name>`. It happens when the interface name is wrong or the CAN adapter is not connected
+- Fix: check the interface name with the `ip link` command and set the name you found in the `interface_name` field of the [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-struct) struct
 
 ```text
 [E302] cannot connect hand: permission denied opening CAN socket on '<name>'
 ```
 
-- Cause: the OS refused to open a CAN socket. Opening a CAN socket does not need root, so the environment running the process (a container, or a security policy such as AppArmor or SELinux) is blocking it
-- Fix: check that the run environment allows CAN sockets
+- Cause: the OS refused to open the CAN socket. Opening a CAN socket does not need root privileges, so the execution environment of the process (a container, or a security policy such as AppArmor or SELinux) refused it
+- Fix: check whether the execution environment allows the CAN socket
 
 ```text
 [E303] cannot connect hand: CAN not supported by the kernel
 ```
 
-- Cause: the kernel could not load its CAN modules (`can`, `can_raw`)
-- Fix: run `sudo modprobe can can_raw`. For a kernel you built yourself, check `CONFIG_CAN` and `CONFIG_CAN_RAW` in [3.2.5 Configure the kernel](03_real_time_kernel_setup.md#25-configure-the-kernel)
+- Cause: the kernel could not load the CAN modules (`can`, `can_raw`)
+- Fix: run `sudo modprobe can can_raw`. For a kernel that you built yourself, check `CONFIG_CAN` and `CONFIG_CAN_RAW` in [3.2.5 Configure the kernel](03_real_time_kernel_setup.md#25-configure-the-kernel)
 
 ```text
 [E304] cannot connect hand: kernel or interface '<name>' is not configured for CAN-FD (CAN_RAW_FD_FRAMES)
 ```
 
-- Cause: the kernel does not accept the CAN FD option of the CAN socket (`CAN_RAW_FD_FRAMES`)
-- Fix: with the command in [4.1.4 Verify the link](04_can_fd_setup.md#14-verify-the-link), check that the interface is set to CAN FD (`<FD>`)
+- Cause: the kernel refused to set the CAN FD option (`CAN_RAW_FD_FRAMES`) of the CAN socket
+- Fix: with the command in [4.1.4 Verify the link](04_can_fd_setup.md#14-verify-the-link), check that the interface is configured for CAN FD (`<FD>`)
 
 ```text
 [E305] cannot connect hand: CAN interface '<name>' is down
 ```
 
-- Cause: the interface is DOWN
-- Fix: bring the interface `up` as in [4.1.3 Bring up that interface](04_can_fd_setup.md#13-bring-up-that-interface)
+- Cause: the CAN interface is in the DOWN state
+- Fix: change the interface to the `up` state with the procedure in [4.1.3 Bring up that interface](04_can_fd_setup.md#13-bring-up-that-interface)
 
 ```text
 [E306] cannot connect hand: CAN interface '<name>' could not be opened (<reason>)
 ```
 
-- Cause: the interface could not be opened for a reason other than E301 to E305. `<reason>` is the error description that the OS returned
-- Fix: bring the interface `up` again as in [CAN FD setup](04_can_fd_setup.md#1-bring-up-the-interface)
+- Cause: the SDK could not open the CAN interface for a reason other than E301 to E305. `<reason>` is the error description that the OS returned
+- Fix: change the interface to the `up` state again with the procedure in [4.1 Bring up the interface](04_can_fd_setup.md#1-bring-up-the-interface)
 
 ```text
 [E307] cannot connect hand: another master is commanding this hand on <name>
+[E307] cannot run hand: another master is commanding this hand on <name>
+[E307] cannot home hand: another master is commanding this hand on <name>
 ```
 
-- Cause: another program is sending commands to this robot hand. It can be a program on the same computer or on another computer connected to the same CAN bus
-- Fix: stop the other program and call the failed function again
+- Cause: another program is sending commands to the same robot hand. The other program can be a program on the same computer or a program on another computer connected to the same CAN bus. The `run()` and `home()` functions fail when they received a command of another program within 150 ms before the call
+- State: the lifecycle is the lifecycle from before the call
+- Fix: end the other program and call the failed function again
+
+```text
+[E307] hand faulted (another master commanding this hand)
+```
+
+- Cause: the SDK received a command of another program while it was sending commands to the robot hand (the `Running` state, homing, stop, and while the `clear_fault()` function runs). At the moment the lifecycle changes to `Faulted`, the SDK writes `hand faulted (another master commanding this hand)` as a critical log
+- State: the lifecycle changes to `Faulted` and the `error_code` field value is `307`. The `home()`, [`stop()`](07_cpp_api_reference/hand.md#handstop) and `clear_fault()` functions that were waiting for a result at the time of the change throw an exception with a message that starts with the name of the action of the function, such as `cannot home hand: hand faulted (another master commanding this hand)`. The [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) function closes the connection, changes the lifecycle to `Disconnected`, and then throws an exception with the message `disconnected without stop confirmation: hand faulted (another master commanding this hand)`
+- Fix: end the other program and call the `clear_fault()` function
 
 ## 5. E4xx Communication
 
-An E4xx code means that communication between the PC and the robot hand has broken. Check the
-following first.
+E4xx means the communication between the PC and the robot hand was lost. First check the following.
 
-1. The robot hand is powered on
-2. The CAN cable is connected
-3. The interface is set to CAN FD (`<FD>`), checked with the command in [4.1.4 Verify the link](04_can_fd_setup.md#14-verify-the-link). If not, bring it `up` again as in [4.1.3 Bring up that interface](04_can_fd_setup.md#13-bring-up-that-interface)
-4. `interface_name` and `hand_side` match the robot hand actually connected. The SDK receives frames only from the side that `hand_side` sets
+1. Whether the power of the robot hand is on
+2. Whether the CAN cable is connected
+3. With the command in [4.1.4 Verify the link](04_can_fd_setup.md#14-verify-the-link), whether the interface is configured for CAN FD (`<FD>`). If it is not, change the interface to the `up` state again with the procedure in [4.1.3 Bring up that interface](04_can_fd_setup.md#13-bring-up-that-interface)
+4. Whether the `interface_name` and `hand_side` field values match the robot hand that is actually connected. The SDK receives only the data of the side that you specified in the `hand_side` field
 
-After you restore communication, make the call listed under each code again.
+After you recover the communication, call the function that the fix of the error code names again.
 
 > [!WARNING]
-> While communication is broken, the SDK cannot send a stop. If the robot hand is powered on, the
-> actuators hold the last command that they received.
+> While the communication is lost, the SDK cannot send a stop, so when the power of the robot hand is on, the actuators keep the
+> last command that they received.
 
 ---
 
@@ -356,57 +359,55 @@ After you restore communication, make the call listed under each code again.
 [E401] cannot connect hand: no <frames> frames from <name> within 10 s
 ```
 
-- Cause: `connect()` did not receive the frames it needs within 10 seconds. The first line is for when no frame of this robot hand arrived at all, and the second is for when only some frames arrived, with `<frames>` giving the name and CAN ID of each frame that did not arrive. The [`ConnectionMode`](07_cpp_api_reference/types_config.md#enum-connectionmode) and the `tactile_safety_policy` field decide which frames are needed
-- If `connect()` failed: the `lifecycle` value stays `Disconnected`. Fix the cause, then call `connect()` again
-- If `clear_fault()` failed: the message starts with `cannot clear fault`, and the `lifecycle` value stays `Faulted` with this code as the cause. Call `clear_fault()` again
-- For a robot hand without tactile sensors, or with them turned off: set `connection_mode` to `TactileExcluded`, or set `tactile_safety_policy` to `LooseSafe`
+- Cause: the [`connect()`](07_cpp_api_reference/hand.md#handconnect) function did not receive the required data within 10 s. The first line is for the case where no data of the robot hand arrived, and the second line is for the case where only part of it arrived. `<frames>` are the names and CAN IDs of the data kinds that did not arrive. The required data depends on the `connection_mode` field ([`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-enum) enum) and the `tactile_safety_policy` field value
+- When the `connect()` function fails: the lifecycle is `Disconnected`. Fix the cause and call the `connect()` function again
+- When the [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function fails: the message starts with `cannot clear fault`, and the `Faulted` state stays with E401 as the cause. Call the `clear_fault()` function again
+- A robot hand without tactile sensors, or one that does not use them: set the `connection_mode` field to `TactileExcluded` or the `tactile_safety_policy` field to `LooseSafe`
 
 ```text
 [E402] cannot stop hand: stop not confirmed (CAN communication failed)
 [E402] hand faulted (stop not confirmed)
 ```
 
-- Cause: the SDK sent a stop, but communication failed and the SDK could not confirm the stop within 1000 ms. The second line is the critical line that the log gets at the same moment
-- State: the hand becomes `Faulted`, with `402` in the `error_code` field. The `issue` of each unconfirmed actuator is `StopUnconfirmed`
-- If `stop()` failed: it throws the message above. Restore communication, then call `clear_fault()`. If you cannot restore it right away, power the robot hand off
-- If `disconnect()` failed: the connection closes and the `lifecycle` value becomes `Disconnected`, then `disconnect()` throws the same message, starting with `cannot disconnect hand`
-- If `run()` or `home()` failed and the SDK could not confirm the stop it sent: `, then stop not confirmed (CAN communication failed)` follows the original failure message, and the code is E402
+- Cause: the SDK sent a stop, but the communication failed and it could not confirm the stop within 1 s. At the moment the lifecycle changes to `Faulted`, the SDK writes the second line as a critical log
+- State: the lifecycle changes to `Faulted` and the `error_code` field value is `402`. The `issue` field value of an actuator whose stop was not confirmed is `StopUnconfirmed`
+- When the [`stop()`](07_cpp_api_reference/hand.md#handstop) function fails: it throws an exception with the message on the first line. After you recover the communication, call the `clear_fault()` function, and when you cannot recover it right away, cut the power of the robot hand
+- When the [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) function cannot confirm the stop: the SDK closes the connection and the lifecycle is `Disconnected`. The `disconnect()` function throws an exception with the message `disconnected without stop confirmation: stop not confirmed (CAN communication failed)`
+- When the [`run()`](07_cpp_api_reference/hand.md#handrun) or [`home()`](07_cpp_api_reference/hand.md#handhome) function fails and the SDK cannot confirm the stop that it sent: `, then stop not confirmed (CAN communication failed)` is appended to the original failure message, and the error code is E402
 
 ```text
 [E403] communication lost (no <frames>)
 ```
 
-- Cause: the control and communication loop did not receive one of the actuator frames for 100 ms and set the `lifecycle` value to `Faulted`. This happens in both `Connected` and `Running`. `<frames>` gives the name and CAN ID of each frame that stopped. When the tactile safety policy is `StrictSafe`, the same line appears when tactile frames stop in `Running`
-- State: `Faulted`, with `403` in the `error_code` field
-- Fix: restore communication, then call `clear_fault()`
+- Cause: the control and communication loop did not receive one kind of actuator data (`position`, `velocity` and `current`: 100 ms, `status`: 500 ms) and changed the lifecycle to `Faulted`. It happens in both the `Connected` and `Running` states. `<frames>` are the names and CAN IDs of the data kinds whose receiving stopped. When the `tactile_safety_policy` field value is `StrictSafe` and the receiving of tactile data stops in the `Running` state, the SDK writes the same message to the log
+- State: the lifecycle is `Faulted` and the `error_code` field value is `403`
+- Fix: recover the communication and then call the `clear_fault()` function
 
-When `, last RX error: conflicting command` follows `no <frames>` in the log line, another program sent
-commands to the same robot hand at some point after the connection. Stop that program, then call
-`clear_fault()`.
+When `, last RX error: conflicting command` follows `no <frames>` in a log message, another program sent a command to the same robot hand after you connected.
+End the other program and then call the `clear_fault()` function.
 
 ```text
 [E403] cannot <action>: tactile frames lost (<frames>)
 ```
 
-- Cause: `run()` or `home()` was called in `TactileIncluded` with the tactile safety policy `Safe` or `StrictSafe`, while tactile frames had stopped
-- State: the call changes nothing, and the hand stays `Connected`
-- Fix: check the tactile sensor connection, then call again. To run without tactile frames, set `tactile_safety_policy` to `LooseSafe`
+- Cause: the `connection_mode` field value is `TactileIncluded`, the `tactile_safety_policy` field value is `Safe` or `StrictSafe`, and you called the `run()` or `home()` function while the receive status of the tactile data was `Lost`
+- State: the call does not change the state, and the lifecycle is `Connected`
+- Fix: check the connection of the tactile sensors and then call the failed function again. To control the actuators while the tactile data is lost, set the `tactile_safety_policy` field to `LooseSafe`
 
 ```text
 [E404] CAN TX failed (errno <number>: <text>)
 ```
 
-- Cause: sending failed, and the control loop set the `lifecycle` value to `Faulted`. `(errno …)` is the error that the OS returned, and it can be missing
-- State: `Faulted`, with `404` in the `error_code` field. From then on the SDK sends nothing to the robot hand
-- Fix: restore communication, then call `clear_fault()`
+- Cause: sending a command failed and the control and communication loop changed the lifecycle to `Faulted`. `(errno …)` is the error that the OS returned, and it is omitted when the OS returns no error number
+- State: the lifecycle is `Faulted` and the `error_code` field value is `404`. The SDK stops transmitting to the robot hand
+- Fix: recover the communication and then call the `clear_fault()` function
 
 ## 6. E5xx Actuator
 
-E5xx codes come when communication is working but an actuator does not respond, reports an error, or could not
-finish the request. Check the `issue` and `actuator_error_code` of each actuator in the `actuator_health`
-field of [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)
-([13.9 Actuator error codes and issues](#9-actuator-error-codes-and-issues)), then make the call listed
-under each code again.
+E5xx means the communication is normal, but an actuator does not respond, reports an error, or did not reach the requested state.
+Check the `issue` and `actuator_error_code` fields of each actuator in the `actuator_health` field that you read with the
+[`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) function
+([13.9 Actuator error codes and issues](#9-actuator-error-codes-and-issues)), and call the function that the fix of the error code names again.
 
 ---
 
@@ -414,34 +415,34 @@ under each code again.
 [E501] cannot <action>: actuators not responding (<list>)
 ```
 
-- Cause: `run()`, `home()` or `clear_fault()` was called, and some actuator has not sent any data even 1 second after the connection. `<list>` is the indices of those actuators, and their `issue` is `NoResponse`
-- State: the call changes nothing. When `clear_fault()` fails in `Faulted`, the hand stays `Faulted` with this code as the cause
-- Fix: if the robot hand was just powered on, wait a moment and call again. To run without a broken actuator, put its actuator index in the `disabled_actuators` field of [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig) and create the hand again
+- Cause: you called the [`run()`](07_cpp_api_reference/hand.md#handrun), [`home()`](07_cpp_api_reference/hand.md#handhome) or [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function while an actuator had still not sent any data 1 s after the connection. `<list>` is the indexes of the actuators that did not respond, and the `issue` field value of an actuator that did not respond is `NoResponse`
+- State: the call does not change the state. When the `clear_fault()` function that you called in the `Faulted` state fails, the `Faulted` state stays with E501 as the cause
+- Fix: if you powered on the robot hand just now, call again after a short while. To use the robot hand without the actuators that do not respond, specify their indexes in the `disabled_actuators` field of the [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-struct) struct and create the `Hand` object again
 
 ```text
 [E502] cannot <action>: actuator errors (<list>)
 ```
 
-- Cause: `run()` or `home()` was called, and some actuator reports an error that the `actuator_safety_policy` field does not allow ([`SafetyPolicy`](07_cpp_api_reference/types_config.md#enum-safetypolicy)). `<list>` is actuator indices and error names
-- State: the call changes nothing, and the hand stays `Connected`
-- Fix: fix the cause, clear the errors with `clear_fault()`, and call again
+- Cause: you called the `run()` or `home()` function while an actuator had reported an error that the `actuator_safety_policy` field value ([`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-enum) enum) does not allow. `<list>` is the actuator indexes and the error names
+- State: the call does not change the state, and the lifecycle is `Connected`
+- Fix: clear the actuator errors with the `clear_fault()` function and then call the failed function again. When the error name is `UnderVoltageError`, check the power of the robot hand first. When the `clear_fault()` function fails with E506 or the same error repeats, contact us
 
 ```text
 [E503] cannot run hand: actuators did not reach operation enabled within 4000 ms
 ```
 
-- Cause: not every actuator without an error was enabled within 4000 ms. The `issue` of each actuator that was not enabled is `EnableTimeout`
-- State: the SDK confirms the stop, and the hand becomes `Connected`
-- Fix: call [`run()`](07_cpp_api_reference/hand.md#handrun) again
+- Cause: the actuators without an error did not all become enabled within 4 s. The `issue` field value of an actuator that was not enabled is `EnableTimeout`
+- State: the SDK confirms the stop and then changes the lifecycle to `Connected`
+- Fix: call the `run()` function again
 
 ```text
 [E504] homing failed at (<k>/6) <step>: <reason> (actuators <list>)
 [E504] cannot home hand: homing failed at (<k>/6) <step> (actuators <list>)
 ```
 
-- Cause: homing could not finish one of its steps. The first line is a warn-level log line, and the second is the exception. `<list>` is the indices of the failed actuators, and their `issue` records the failed step (table below)
-- State: the `homing_state` value becomes `Failed`, and the hand becomes `Connected` after the SDK confirms the stop. When `auto_home` is `true`, `run()` also throws this message
-- Fix: fix the cause, then call [`home()`](07_cpp_api_reference/hand.md#handhome) again. Put an actuator that does not respond in the `disabled_actuators` field and create the hand again
+- Cause: one step of homing did not finish. The first line is a warning log that the SDK writes, and the second line is the message of the exception. `<list>` is the indexes of the actuators that failed. The `<reason>` for each failed step and the `issue` field value of the failed actuators are in the following table
+- State: the `homing_state` field becomes `Failed`, and the SDK confirms the stop and then changes the lifecycle to `Connected`. When the `auto_home` field value is `true`, the `run()` function also throws an E504 exception
+- Fix: fix the cause and call the `home()` function again. Specify the actuators that do not respond in the `disabled_actuators` field and create the `Hand` object again
 
 | `<step>` | `<reason>` | `issue` |
 |---|---|---|
@@ -456,40 +457,40 @@ under each code again.
 [E505] hand faulted (stop timed out)
 ```
 
-- Cause: communication is working, but the actuators did not stop within 1000 ms. The second line is the critical line that the log gets at the same moment
-- State: the hand becomes `Faulted`, with `505` in the `error_code` field. The `issue` of each unconfirmed actuator is `StopUnconfirmed`
-- If `stop()` failed: it throws the message above. Call `clear_fault()` or power the robot hand off
-- If `disconnect()` failed: the connection closes and the `lifecycle` value becomes `Disconnected`, then `disconnect()` throws the same message, starting with `cannot disconnect hand`
-- If `run()` or `home()` failed, the SDK sent a stop, and the actuators did not stop within 1000 ms: `, then actuators did not stop within 1000 ms` follows the original failure message, and the code is E505
+- Cause: the communication is normal, but the actuators did not reach the stop state within 1 s. At the moment the lifecycle changes to `Faulted`, the SDK writes the second line as a critical log
+- State: the lifecycle changes to `Faulted` and the `error_code` field value is `505`. The `issue` field value of an actuator whose stop was not confirmed is `StopUnconfirmed`
+- When the [`stop()`](07_cpp_api_reference/hand.md#handstop) function fails: it throws an exception with the message on the first line. Call the `clear_fault()` function or cut the power of the robot hand
+- When the [`disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) function cannot confirm the stop: the SDK closes the connection and the lifecycle is `Disconnected`. The `disconnect()` function throws an exception with the message `disconnected without stop confirmation: actuators did not stop within 1000 ms`
+- When the `run()` or `home()` function fails and the SDK sent a stop but the actuators did not reach the stop state within 1 s: `, then actuators did not stop within 1000 ms` is appended to the original failure message, and the error code is E505
 
 > [!WARNING]
-> When a call ends without the stop confirmed, the robot hand can keep holding the last command.
+> When the SDK cannot confirm the stop, the actuators can keep the last command.
 
 ```text
 [E506] actuator errors not cleared in time, <n> actuator(s):
 actuator <index> <error> for <ms> ms
 ```
 
-- Cause: in `Running`, an actuator reported an error or lost its enable without an error, and within the time limit the error was not cleared and the actuator was not enabled again. The time limit is 100 ms, except 1000 ms for `UnderVoltageError` when the actuator safety policy is `Safe`. Under the critical line, one line follows for each actuator whose error was not cleared
-- State: `Faulted`, with `506` in the `error_code` field. The `issue` of those actuators is `ErrorClearFailed`
-- Fix: fix the cause, then call `clear_fault()`
+- Cause: in the `Running` state, an actuator reported an error or was disabled without an error, and the error was not cleared and the actuator was not enabled again within the time limit. The time limit is 100 ms, and only `UnderVoltageError` when the `actuator_safety_policy` field value is `Safe` has 1 s. Under the first line of the critical log, the SDK writes one line for each actuator whose error was not cleared
+- State: the lifecycle is `Faulted` and the `error_code` field value is `506`. The `issue` field value of an actuator whose error was not cleared is `ErrorClearFailed`
+- Fix: call the `clear_fault()` function. When the error name is `UnderVoltageError`, check the power of the robot hand first. When the `clear_fault()` function fails with E506 or the same error repeats, contact us
 
 ```text
 [E506] cannot clear fault: actuator errors not cleared (<list>)
 ```
 
-- Cause: `clear_fault()` could not clear the actuator errors within 1 second. When only errors that the actuator safety policy allows remain, it writes a warn line and succeeds
-- State: when called in `Connected`, the hand stays `Connected`. When called in `Faulted`, it stays `Faulted` with this code as the cause. The `issue` of the remaining actuators is `ErrorClearFailed`
-- Fix: fix the cause of the errors, then call `clear_fault()` again
+- Cause: the `clear_fault()` function could not clear the actuator errors within 1 s. When only errors that the `actuator_safety_policy` field value allows remain, the `clear_fault()` function succeeds and the SDK writes a warning log
+- State: when you called the function in the `Connected` state, the `Connected` state stays, and when you called it in the `Faulted` state, the `Faulted` state stays with E506 as the cause. The `issue` field value of an actuator that still has an error is `ErrorClearFailed`
+- Fix: call the `clear_fault()` function again. When the error name is `UnderVoltageError`, check the power of the robot hand first. When the call fails again with the same message, contact us
 
 ```text
 [E507] actuator error limit reached (3 of 3), <n> actuator(s) in error:
 actuator <index> <error>
 ```
 
-- Cause: in `Running`, the counted actuator errors reached 3 in the current run. Each newly reported error, and each loss of enable without an error (`EnableLost`), counts as 1. When the `actuator_safety_policy` field is `Safe`, `UnderVoltageError` does not count
-- State: `Faulted`, with `507` in the `error_code` field. The `issue` of each actuator in error at the moment of the 3rd error is `ErrorLimitReached`
-- Fix: fix the cause, then call `clear_fault()`. The count starts from 0 each time `run()` or `home()` starts a run
+- Cause: the actuator error count in the `Running` state reached 3. The SDK counts a newly reported error and a disable without an error (`EnableLost`) as 1 each. When the `actuator_safety_policy` field value is `Safe`, the SDK does not count `UnderVoltageError`
+- State: the lifecycle is `Faulted` and the `error_code` field value is `507`. The `issue` field value of an actuator that was in the error state at the moment of the 3rd error is `ErrorLimitReached`
+- Fix: call the `clear_fault()` function. When the error name is `UnderVoltageError`, check the power of the robot hand first. When the `clear_fault()` function fails with E506 or the same error repeats, contact us. The SDK restarts the count from 0 each time the `run()` or `home()` function starts the `Running` state
 
 ## 7. E6xx Control and communication loop
 
@@ -497,18 +498,18 @@ actuator <index> <error>
 [E601] cannot connect hand: failed to start SDK threads (<reason>)
 ```
 
-- Cause: the SDK could not create its threads. `<reason>` is the error that the OS returned
-- If `connect()` failed: the `lifecycle` value stays `Disconnected`
-- If `clear_fault()` failed: the message starts with `cannot clear fault`, and the `lifecycle` value stays `Faulted` with this code as the cause
-- Fix: check the thread and memory limits of the process, then call the failed function again
+- Cause: the SDK could not create a thread. `<reason>` is the error that the OS returned
+- When the [`connect()`](07_cpp_api_reference/hand.md#handconnect) function fails: the lifecycle is `Disconnected`
+- When the [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function fails: the message starts with `cannot clear fault`, and the `Faulted` state stays with E601 as the cause
+- Fix: check the thread and memory limits of the process and then call the failed function again
 
 ```text
 [E602] control loop terminated, stop sent without confirmation (<reason>)
 ```
 
-- Cause: the control and communication loop ended with an exception. This is an SDK internal error
-- State: `Faulted`, with `602` in the `error_code` field. The SDK sends a stop but cannot confirm it
-- Fix: call `clear_fault()`
+- Cause: the control and communication loop ended with an exception. It is an SDK internal error
+- State: the lifecycle is `Faulted` and the `error_code` field value is `602`. The SDK sends a stop and does not confirm it
+- Fix: call the `clear_fault()` function
 
 ## 8. E9xx Unexpected errors
 
@@ -516,27 +517,28 @@ actuator <index> <error>
 [E901] cannot <action>: unexpected failure (<detail>)
 ```
 
-- Cause: an unclassified exception. This is an SDK internal error. `<action>` is the call that failed and `<detail>` is the content of the exception. When the content is unknown, it reads `unknown exception`
-- State: the `set_*()` functions and `reset_tactile_bias()` return `false` and leave this message in the log at the warn level
+- Cause: an unexpected exception happened inside the SDK. It is an SDK internal error. `<action>` is the failed call, and `<detail>` is the message of the SDK internal exception. For an exception without a message, `<detail>` is `unknown exception`
+- State: the `set_*()` functions and the `reset_tactile_bias()` function return `false`, and the SDK writes the E901 message as a warning log
 
 ```text
 [E902] cannot <action>: <reason>
 ```
 
-- Cause: an SDK internal state is not what the SDK expects. This is an SDK internal error. In a `Faulted` state with no recorded cause, `<reason>` is `hand faulted` without parentheses
+- Cause: the internal state of the SDK is different from what the SDK expected. It is an SDK internal error. In a `Faulted` state whose cause was not recorded, `<reason>` is `hand faulted` without parentheses
 
 ## 9. Actuator error codes and issues
 
-The `actuator_health` field of [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)
-holds the `issue` and `actuator_error_code` fields for each actuator. An example that scans the whole array is in
-[6.8.1 Actuator errors](06_cpp_usage_guide.md#81-actuator-errors).
+The `actuator_health` field that you read with the [`get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) function
+contains the `issue` and `actuator_error_code` fields of each actuator. An example that prints the actuators that have a problem is in
+[6.8.5.1 State values](06_cpp_usage_guide.md#851-state-values).
 
 ### 9.1 Actuator error codes
 
-The value of the `actuator_error_code` field is an
-[`ActuatorErrorCode`](07_cpp_api_reference/types_diagnostics.md#enum-actuatorerrorcode) enum, and `None`
-means that actuator has no error. When an error appears, the SDK writes an
-`actuator <index> <name> (0x<code>)` warn line.
+The value of the `actuator_error_code` field is a value of the [`ActuatorErrorCode`](07_cpp_api_reference/types_diagnostics.md#actuatorerrorcode-enum)
+enum, and `None` means the actuator has no error. When an actuator reports an error, the SDK writes the warning log
+`actuator <index> <name> (0x<code>)`. You clear an actuator error with the
+[`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function. When the `actuator_error_code` field value is
+`UnderVoltageError`, check the power of the robot hand first. When the error is not cleared or the same error repeats, contact us.
 
 | Value | Code |
 |---|---|
@@ -551,19 +553,19 @@ means that actuator has no error. When an error appears, the SDK writes an
 | `EmergencySwitchError` · `Sto1Error` · `Sto2Error` | `0xFF05` · `0xFF06` · `0xFF07` |
 | `SerialEncoderChannelAError` · `SerialEncoderChannelBError` | `0xFF24` · `0xFF26` |
 | `SerialEncoderChannelADisconnectedError` · `SerialEncoderChannelBDisconnectedError` | `0xFF25` · `0xFF27` |
-| A value not in the table | The code that the actuator sent comes through unchanged. `to_string()` returns `"Unknown"`, and the log line shows `Unknown (0x<code>)` |
+| A value not in the table | The code that the actuator sent<br>Return value of the `to_string()` function: `"Unknown"`<br>Log: `Unknown (0x<code>)` |
 
 ### 9.2 Actuator issues
 
-The `issue` field is the problem that the SDK recorded for that actuator. The value is an
-[`ActuatorIssue`](07_cpp_api_reference/types_diagnostics.md#enum-actuatorissue) enum.
+The `issue` field is a problem that the SDK detected and recorded for each actuator, and its values are the values of the
+[`ActuatorIssue`](07_cpp_api_reference/types_diagnostics.md#actuatorissue-enum) enum.
 
-| Value | When the SDK records it | Code |
+| Value | When it is recorded | Error code |
 |---|---|---|
-| `NoResponse` | The actuator has not sent any data even 1 second after the connection | [E501](#6-e5xx-actuator) |
-| `EnableTimeout` | `run()` could not enable the actuator within 4000 ms | [E503](#6-e5xx-actuator) |
-| `ErrorLimitReached` | The actuator was in error at the moment the error count of the run reached the limit | [E507](#6-e5xx-actuator) |
-| `StopUnconfirmed` | The actuator did not confirm the stop | [E402](#5-e4xx-communication) · [E505](#6-e5xx-actuator) |
-| `HomingEnableTimeout` · `HomingDisableTimeout` · `HomingReEnableTimeout` | Homing step 1, 2 or 3 did not finish within the time limit | [E504](#6-e5xx-actuator) |
-| `HomingSetHomeError` · `HomingSetHomeTimeout` | The actuator reported an error in homing step 6, or did not finish that step within the time limit | [E504](#6-e5xx-actuator) |
-| `ErrorClearFailed` | The error was not cleared within the time limit in `Running`, or `clear_fault()` could not clear it | [E506](#6-e5xx-actuator) |
+| `NoResponse` | The actuator had still not sent any data 1 s after the connection | [E501](#6-e5xx-actuator) |
+| `EnableTimeout` | The `run()` function could not enable the actuator within 4 s | [E503](#6-e5xx-actuator) |
+| `ErrorLimitReached` | The actuator was in the error state at the moment the actuator error count in the `Running` state reached 3 | [E507](#6-e5xx-actuator) |
+| `StopUnconfirmed` | The stop confirmation was not received | [E402](#5-e4xx-communication), [E505](#6-e5xx-actuator) |
+| `HomingEnableTimeout` · `HomingDisableTimeout` · `HomingReEnableTimeout` | Homing steps 1 to 3 did not finish within the time limit | [E504](#6-e5xx-actuator) |
+| `HomingSetHomeError` · `HomingSetHomeTimeout` | `HomingSetHomeError`: the actuator reported an error in homing step 6<br>`HomingSetHomeTimeout`: homing step 6 did not finish within the time limit | [E504](#6-e5xx-actuator) |
+| `ErrorClearFailed` | The error was not cleared within the time limit in the `Running` state<br>The `clear_fault()` function could not clear the error | [E506](#6-e5xx-actuator) |

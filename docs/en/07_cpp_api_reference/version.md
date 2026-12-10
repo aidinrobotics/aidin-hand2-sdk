@@ -1,13 +1,12 @@
-[← C++ API Reference](../07_cpp_api_reference.md)
+[← C++ API Reference](../07_cpp_api_reference.md) | English | [한국어](../../ko/07_cpp_api_reference/version.md)
 
 # `version.hpp`
 
-```cpp
-inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 9;
-inline constexpr int kVersionPatch = 0;
-inline constexpr const char* kVersionString = "0.9.0";   // the version you built
-```
+| Symbol | Type | Description |
+|---|---|---|
+| `kVersionMajor` | `inline constexpr int` | The major number of the SDK version you built |
+| `kVersionMinor` | `inline constexpr int` | The minor number of the SDK version you built |
+| `kVersionPatch` | `inline constexpr int` | The patch number of the SDK version you built |
+| `kVersionString` | `inline constexpr const char*` | The string of the SDK version you built<br>The major, minor and patch numbers joined with `.` |
 
-How to link is in [Build and installation](../05_sdk_build_and_install.md#3-install-and-link), and a
-full worked example is in the [C++ usage guide](../06_cpp_usage_guide.md#933-exit-on-failure).
+How to link the SDK into an application is in [5.3 Install and link](../05_sdk_build_and_install.md#3-install-and-link).

@@ -25,13 +25,13 @@ arm64), which cuts the delay further (section 2, optional).
 
 ## 1. Real-time permission
 
-This setting is **required** on a computer that controls the robot hand. The SDK runs its control and
+The real-time permission setup is **required** on a computer that controls the robot hand. The SDK runs its control and
 communication loop at `SCHED_FIFO` priority 90 and locks the loop's memory, and a non-root user needs
 the `rtprio` and `memlock` limits for both.
 
-Without the `rtprio` and `memlock` limits the SDK runs at normal priority, with no error. When other programs use the CPU,
-the loop then wakes up late and sends the cycles it missed in a row, so transmit frames pile up in the
-queue of the CAN adapter. The compute time and the deadline misses do not show this delay.
+Without the `rtprio` and `memlock` limits the SDK runs at normal priority, with no error. At normal priority, when other programs use the CPU,
+the loop wakes up late and sends the frames of the missed cycles in a row, so the frames pile up in the
+queue of the CAN adapter. The processing time and the deadline misses do not show the loop delay.
 
 ### 1.1 Set up
 
@@ -80,7 +80,7 @@ Ready: the SDK control loop will run at SCHED_FIFO 90
 If a line reads `FAIL`, follow what it says. If it stays the same after logging in again, reboot.
 
 Check whether the SDK applied the settings in two rows of the
-[Connection Info](08_cpp_logging.md#5-log-record) that `connect()` writes.
+[Connection Info](08_cpp_logging.md#5-log-record) that the `connect()` function writes.
 
 ```text
 scheduler   SCHED_FIFO 90
@@ -98,7 +98,7 @@ also cut the delay from the kernel's own work and make the control period more e
 sudo apt update
 sudo apt install -y build-essential bc bison flex gawk \
   libssl-dev libelf-dev libncurses-dev dwarves \
-  fakeroot rsync cpio kmod zstd gnupg dirmngr
+  fakeroot rsync cpio kmod zstd gnupg dirmngr curl xz-utils
 ```
 
 > [!NOTE]
@@ -173,9 +173,9 @@ xzcat "../patch-${ver}-${rt}.patch.xz" | patch -p1
 ### 2.5 Configure the kernel
 
 Copy the config of the running kernel (`/boot/config-$(uname -r)`) as the baseline. The current
-hardware setup, including the CAN driver, carries over. Then enable real-time preemption, clear
-the Canonical signing-certificate paths that don't exist locally (leaving them set makes the build
-fail on a missing file), and fill in new options with `olddefconfig`.
+hardware setup, including the CAN driver, carries over. In the copied config, set `CONFIG_PREEMPT_RT`
+to `y`, clear the Canonical signing-certificate paths that don't exist locally (leaving them set makes
+the build fail on a missing file), and set new options to their defaults with `olddefconfig`.
 
 > [!NOTE]
 > `cp` copies the config of the kernel you are **currently booted into**. If you booted a kernel

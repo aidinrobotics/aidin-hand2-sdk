@@ -4,8 +4,7 @@
 
 The SDK talks to the AIDIN Hand Gen2 over a USB to CAN FD adapter on Linux SocketCAN (1 Mbit/s
 nominal, 5 Mbit/s data phase). This document covers two adapters, the **PEAK PCAN-USB FD** and the
-**CANable 2.0 Pro**; install the firmware on the CANable 2.0 Pro as in
-[2.3.3.2 Makerbase CANable 2.0 Pro](02_hardware_setup.md#332-makerbase-canable-20-pro) before using it. Find the adapter you use, bring it up as CAN FD, and
+**CANable 2.0 Pro**, which needs its firmware installed before use. Find the adapter you use, bring it up as CAN FD, and
 configure the SDK to use that interface.
 
 ## Contents
@@ -15,6 +14,7 @@ configure the SDK to use that interface.
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Find the interface](#12-find-the-interface)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 Bring up that interface](#13-bring-up-that-interface)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 Verify the link](#14-verify-the-link)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.5 CAN IDs](#15-can-ids)<br>
 &nbsp;&nbsp;[**2. Use the interface in the SDK**](#2-use-the-interface-in-the-sdk)
 
 ## 1. Bring up the interface
@@ -163,10 +163,19 @@ It is normal when the four state frames (left `0x221`–`0x224`, right `0x121`�
 > reconnecting an adapter or rebooting can change which side maps to which interface name. Once the mapping changes, check it again
 > with `candump`.
 
+### 1.5 CAN IDs
+
+AIDIN Hand Gen2 uses the following standard CAN IDs (11-bit).
+
+| Hand | CAN IDs |
+|---|---|
+| Left | `0x211`–`0x215`, `0x221`–`0x224`, `0x231`–`0x238` |
+| Right | `0x111`–`0x115`, `0x121`–`0x124`, `0x131`–`0x138` |
+
 ## 2. Use the interface in the SDK
 
 Set the interface name you confirmed in section 1 and the side in the `interface_name` and `hand_side`
-fields of [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig).
+fields of the [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-struct) struct.
 
 ```cpp
 ah2::HandConfig config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};   // interface name, side, hand model

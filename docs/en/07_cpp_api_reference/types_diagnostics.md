@@ -4,19 +4,21 @@
 
 | Symbol | Kind | Description |
 |---|---|---|
-| [`Alert`](#enum-alert) | enum | One value that summarizes all the diagnostics |
-| [`ActuatorErrorCode`](#enum-actuatorerrorcode) | enum | The error code that an actuator reported |
-| [`ActuatorIssue`](#enum-actuatorissue) | enum | A problem that the SDK recorded about an actuator |
-| [`ActuatorHealth`](#actuatorhealth) | struct | The enable, issue and error code of one actuator |
-| [`LoopHealth`](#loophealth) | struct | The period and compute time of the control and communication loop |
-| [`Diagnostics`](#diagnostics) | struct | What [`get_diagnostics()`](hand.md#handget_diagnostics) fills in |
+| [`Alert`](#alert-enum) | enum | The alert level of the diagnostic result |
+| [`ActuatorErrorCode`](#actuatorerrorcode-enum) | enum | The error code that an actuator reported |
+| [`ActuatorIssue`](#actuatorissue-enum) | enum | A problem that the SDK detected and recorded for each actuator |
+| [`ActuatorHealth`](#actuatorhealth-struct) | struct | The enable state, the issue and the error code of one actuator |
+| [`LoopHealth`](#loophealth-struct) | struct | The period and the processing time of the control and communication loop |
+| [`CommsStatus`](#commsstatus-enum) | enum | The receive or transmit status of one data kind |
+| [`CommsHealth`](#commshealth-struct) | struct | The receive and transmit status and the period of each data kind |
+| [`Diagnostics`](#diagnostics-struct) | struct | The values that you read with the [`get_diagnostics()`](hand.md#handget_diagnostics) function |
 
-The enum values in this document do not change, and a new value takes the next number. The `to_string()` of each
-enum returns the name used in logs, and returns `"Unknown"` for a value out of range.
+The enum values in this document do not change, and a new value uses the next number. The `to_string()` function of each enum returns the
+value name that appears in the SDK log, and returns `"Unknown"` for a value outside the range.
 
 ---
 
-## enum `Alert`
+## `Alert` enum
 
 ```cpp
 enum class Alert : std::uint8_t {
@@ -28,20 +30,22 @@ enum class Alert : std::uint8_t {
 constexpr const char* to_string(Alert alert) noexcept;
 ```
 
-A summary that the SDK computes from the fields of `Diagnostics` other than `alert`. It is always `None` in `Disconnected`.
+The alert level of a problem that the SDK detects from the other fields of the `Diagnostics` struct. When the `lifecycle` field is
+`Disconnected`, it is always `None`.
 
 | Value | Condition |
 |---|---|
-| `Error` | `Faulted`, a lost actuator frame, an actuator with an `issue` recorded, or an actuator whose enable was lost in `Running` |
-| `Warn` | An actuator that reports only an error code without an `issue`, a lost tactile frame, or `loop_health.period_ms` of 3 ms or more |
-| `None` | None of the conditions above |
+| `Error` | `lifecycle`: `Faulted`<br>`transmit_status`: `Failed`<br>`receive_status` of the actuator data: `Lost` or `Inactive`<br>An actuator whose `issue` is not `None`<br>An actuator whose `enabled` is `false` in the `Running` state |
+| `Warn` | An actuator whose `actuator_error_code` is not `None`<br>`receive_status` of the tactile data: `Lost` or `Inactive`<br>`period_ms`: 3 ms or more |
+| `None` | None of the `Error` and `Warn` conditions applies |
 
-The SDK leaves the frames and the actuators that [`ConnectionMode`](types_config.md#enum-connectionmode) does not
-use out of the `alert` computation. The SDK counts a frame as lost when it has never arrived 1 s after connecting.
+When the [`ConnectionMode`](types_config.md#connectionmode-enum) value is `TactileOnly`, the SDK excludes the actuator data and the actuators from
+the `alert` calculation, and when it is `TactileExcluded`, the SDK excludes the tactile data. The `Inactive` value of the `receive_status`
+field meets the condition from 1 s after the first data arrives.
 
 ---
 
-## enum `ActuatorErrorCode`
+## `ActuatorErrorCode` enum
 
 ```cpp
 enum class ActuatorErrorCode : std::uint16_t {
@@ -70,13 +74,13 @@ enum class ActuatorErrorCode : std::uint16_t {
 constexpr const char* to_string(ActuatorErrorCode code) noexcept;
 ```
 
-The error code that an actuator reports itself. What the SDK does with an actuator that reported an error is in
-[6.8.1 Actuator errors](../06_cpp_usage_guide.md#81-actuator-errors), and the values and codes are in
+The error code that an actuator reports by itself. What the SDK does for an actuator that reported an error is in
+[6.8.5.2 Actuators that reported an error](../06_cpp_usage_guide.md#852-actuators-that-reported-an-error), and the cause for each value is in
 [13.9.1 Actuator error codes](../13_error_messages.md#91-actuator-error-codes).
 
 ---
 
-## enum `ActuatorIssue`
+## `ActuatorIssue` enum
 
 ```cpp
 enum class ActuatorIssue : std::uint8_t {
@@ -96,68 +100,77 @@ enum class ActuatorIssue : std::uint8_t {
 constexpr const char* to_string(ActuatorIssue issue) noexcept;
 ```
 
-A problem that the SDK recorded about that actuator. When the SDK records and clears each value is in
-[13.9.2 Actuator issues](../13_error_messages.md#92-actuator-issues).
+A problem that the SDK detected and recorded for each actuator. The condition that records each value and the condition that clears it are
+in [13.9.2 Actuator issues](../13_error_messages.md#92-actuator-issues).
 
 ---
 
-## `ActuatorHealth`
+## `ActuatorHealth` struct
 
-| Field | Type | Description |
+| Field | Type | Normal value | Description |
+|---|---|---|---|
+| `enabled` | `bool` | `Running` state: `true`<br>Other states: `false` | Whether the actuator is enabled |
+| `issue` | [`ActuatorIssue`](#actuatorissue-enum) | `None` | A problem that the SDK detected and recorded for the actuator |
+| `actuator_error_code` | [`ActuatorErrorCode`](#actuatorerrorcode-enum) | `None` | The error that the actuator currently reports |
+
+For an actuator that you specify in the `disabled_actuators` field of the [`HandConfig`](types_config.md#handconfig-struct) struct, every field has
+the default value (`false`, `None`, `None`).
+
+---
+
+## `LoopHealth` struct
+
+| Field | Type | Normal value | Description |
+|---|---|---|---|
+| `cycles` | `std::uint64_t` | A value that keeps increasing | The cumulative number of runs of the control and communication loop |
+| `deadline_misses` | `std::uint64_t` | A value that does not increase | The number of times that the processing time of one run of the control and communication loop exceeded the control and communication period (2 ms) |
+| `period_ms` | `double` | Near 2 ms | The average of the control and communication period measured over the last 1 s (ms) |
+| `compute_ms` | `double` | Less than 2 ms | The processing time of the last run of the control and communication loop (ms) |
+
+---
+
+## `CommsStatus` enum
+
+```cpp
+enum class CommsStatus : std::uint8_t {
+  Inactive = 0,
+  Ok       = 1,
+  Lost     = 2,
+  Failed   = 3,
+};
+
+constexpr const char* to_string(CommsStatus status) noexcept;
+```
+
+| Value | Receive | Transmit |
 |---|---|---|
-| `enabled` | `bool` | Whether the actuator is in Operation Enabled. `false` is normal when not `Running` |
-| `issue` | [`ActuatorIssue`](#enum-actuatorissue) | The problem that the SDK recorded |
-| `actuator_error_code` | [`ActuatorErrorCode`](#enum-actuatorerrorcode) | The error that the actuator reports now |
+| `Inactive` | Nothing has been received yet in this connection | The SDK does not transmit a command<br>When it transmits a command: the `Running` state, and while the `stop()` or `clear_fault()` function runs |
+| `Ok` | Received within 100 ms | Transmitted within 100 ms |
+| `Lost` | Nothing received for more than 100 ms after receiving started | - |
+| `Failed` | - | The transmit failed and the lifecycle changed to `Faulted` with E404 |
 
-An actuator listed in the `disabled_actuators` field of [`HandConfig`](types_config.md#handconfig) has every field
-at its default (`false`, `None`, `None`).
+What the SDK does when communication is lost is in [6.8.6.2 Communication loss](../06_cpp_usage_guide.md#862-communication-loss).
 
 ---
 
-## `LoopHealth`
+## `CommsHealth` struct
 
-| Field | Type | Expected | Description |
+| Field | Type | Normal value | Description |
 |---|---|---|---|
-| `cycles` | `std::uint64_t` | Keeps increasing | Cumulative cycles of the control and communication loop |
-| `deadline_misses` | `std::uint64_t` | Does not grow | Cumulative cycles whose compute time exceeded the period (2 ms) |
-| `period_ms` | `double` | Near `2.0` | Mean interval between cycle starts over the last second (ms) |
-| `compute_ms` | `double` | Below `2.0` | Compute time of the last cycle (ms) |
+| `receive_status` | [`std::vector<CommsStatus>`](#commsstatus-enum) | `Ok` | The receive status of each data kind<br>Order: the [`receive_names`](types_description.md#handdescription-struct) field |
+| `receive_interval_ms` | `std::vector<float>` | Actuator data: near 2 ms<br>Tactile data: near 10 ms | The receive period of each data kind (ms)<br>Order: the `receive_names` field |
+| `transmit_status` | [`std::vector<CommsStatus>`](#commsstatus-enum) | `Running` state: `Ok` | The transmit status of the command<br>Order: the [`transmit_names`](types_description.md#handdescription-struct) field |
+| `transmit_interval_ms` | `std::vector<float>` | `Running` state: near 2 ms | The transmit period of the command (ms)<br>Order: the `transmit_names` field |
+
+A period value is a number only when the status is `Ok`, and it is NaN in any other status. The receive period is calculated from the time at which the
+kernel received the frame, so it does not depend on the period of the control and communication loop.
+
+In the `receive_names` field, the names `position`, `velocity`, `current` and `status` are actuator data, and the other 8 are tactile data. The `transmit_names` field
+has 1 entry, `command`. In the log and in error messages, the SDK appends the CAN ID of the data kind after its name (for example `palm2 (0x238)`).
 
 ---
 
-## `Diagnostics`
-
-| Field | Type | Expected | Description |
-|---|---|---|---|
-| `alert` | [`Alert`](#enum-alert) | `None` | Summary of all the fields below |
-| `lifecycle` | [`HandLifecycle`](types_state.md#enum-handlifecycle) | `Running` | The state that the [`Hand`](hand.md#hand) was observed to reach |
-| `homing_state` | [`HomingState`](types_state.md#enum-homingstate) | `Succeeded` | Origin state |
-| `error_code` | `std::uint16_t` | `0` | The [error code](../13_error_messages.md#13-calls-refused-in-faulted) of the event that made the `lifecycle` value `Faulted`. `0` when not `Faulted` |
-| `actuator_health` | `std::vector<ActuatorHealth>` | No `issue` or error | State of each actuator, [`actuator_count`](types_description.md#handdescription) values. [`ActuatorHealth`](#actuatorhealth) |
-| `link_health` | `std::vector<float>` | Near 2 ms for actuator frames, 10 ms for tactile frames | Receive interval of each CAN frame (ms), in `frame_names` order |
-| `loop_health` | [`LoopHealth`](#loophealth) | `period_ms` near 2 ms | Period and compute time of the control and communication loop |
-| `rejected_command_count` | `std::uint64_t` | Does not grow | Number of commands rejected by [Validation](types_command.md#validation) |
-
-In `Faulted`, the fields stay fixed at the moment the control and communication loop stopped, and the
-`error_code` field holds the cause. When
-[`clear_fault()`](hand.md#handclear_fault) succeeds, `error_code` becomes `0`, and when it fails, `error_code`
-changes to the code of the failed call. In `Disconnected`, the values from the last connection remain.
-
-The values of the `link_health` field mean the following.
-
-| Value | Meaning |
-|---|---|
-| `0` | Never arrived in this connection |
-| `-1` | Not arrived for 100 ms, counted as lost |
-| Positive | Mean interval over the last second (ms) |
-
-What the SDK does when a frame is lost is in [6.8.2 Communication loss](../06_cpp_usage_guide.md#82-communication-loss).
-
-In the `frame_names` field of Gen2 and Gen2B, `position`, `velocity`, `current` and `status_word` are actuator
-frames, and the other 8 are tactile frames. The log and the error messages append the CAN ID of the robot hand
-that left the message to a frame name (for example, `palm2 (0x238)`).
-
----
+## `Diagnostics` struct
 
 ### `Diagnostics::Diagnostics()`
 
@@ -166,7 +179,25 @@ Diagnostics() = default;
 explicit Diagnostics(const HandDescription& description);
 ```
 
-The constructor that takes the `description` argument makes the `actuator_health` field with `actuator_count`
-entries and the `link_health` field with as many entries as the `frame_names` field.
+The constructor with the `description` argument sets the length of the `actuator_health` field to the `actuator_count` field value, the
+receive array length of the `comms_health` field to the length of the `receive_names` field, and the transmit array length to the length of the `transmit_names` field.
 
-**Parameters**     ｜ `description`: the [`HandDescription`](types_description.md#handdescription) of the robot hand whose diagnostics you read
+**Parameters**     ｜ `description`: the [`HandDescription`](types_description.md#handdescription-struct) of the robot hand whose diagnostics you read
+
+### Member variables
+
+| Field | Type | Normal value | Description |
+|---|---|---|---|
+| `alert` | [`Alert`](#alert-enum) | `None` | The alert level |
+| `lifecycle` | [`HandLifecycle`](types_state.md#handlifecycle-enum) | `Running` | The current lifecycle |
+| `homing_state` | [`HomingState`](types_state.md#homingstate-enum) | `Succeeded` | The homing progress |
+| `error_code` | `std::uint16_t` | `0` | The [error code](../13_error_messages.md#13-calls-refused-in-faulted) of the cause that changed the lifecycle to `Faulted`<br>`0` when the lifecycle is not `Faulted` |
+| `actuator_health` | [`std::vector<ActuatorHealth>`](#actuatorhealth-struct) | The `actuator_error_code` and `issue` fields of every actuator are `None` | The status of each actuator<br>Length: [`actuator_count`](types_description.md#handdescription-struct) |
+| `comms_health` | [`CommsHealth`](#commshealth-struct) | Every value of the `receive_status` and `transmit_status` fields is `Ok` | The receive and transmit status and the period of each data kind |
+| `loop_health` | [`LoopHealth`](#loophealth-struct) | `period_ms` near 2 ms | The period and the processing time of the control and communication loop |
+| `rejected_command_count` | `std::uint64_t` | A value that does not increase | The cumulative number of commands rejected in the [validation](types_command.md#validation) |
+
+In the `Faulted` state, the field values are fixed at the values from when the control and communication loop stopped. When the
+[`clear_fault()`](hand.md#handclear_fault) function that you called in the `Faulted` state succeeds, the `error_code` field value becomes `0`, and
+when it fails, the value changes to the error code of the failure. In the `Disconnected` state, the `alert` field is `None` and the `error_code` field value is `0`, and
+the other fields keep the values from the last time the robot hand was connected.

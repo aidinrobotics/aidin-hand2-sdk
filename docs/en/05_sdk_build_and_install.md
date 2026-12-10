@@ -38,9 +38,9 @@ cd aidin-hand2-sdk
 ```
 
 > [!NOTE]
-> The hand model (`Gen2` or `Gen2B`) is not a build choice. One build carries the kinematics of
-> both models, and the program picks one through the `hand_model` field of
-> [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig).
+> The hand model (`Gen2` or `Gen2B`) is not specified at build time. One build includes the kinematics of
+> both models, and the program specifies one through the `hand_model` field of the
+> [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-struct) struct.
 
 ```bash
 cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -147,7 +147,7 @@ candump -n 20 can0        # the interface to check. the first digit of the incom
 Pass the side and interface you confirmed as arguments to `basic_control`.
 
 ```bash
-./cpp/build/basic_control left can0      # [right|left] [interface]: the values confirmed above
+./cpp/build/basic_control left can0      # [left|right] [interface]: the values confirmed above
 ```
 
 A normal run produces the following output.
