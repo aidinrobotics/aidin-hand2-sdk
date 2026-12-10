@@ -1072,6 +1072,10 @@ pid_t start_child(Prepare&& prepare, End&& end)
   const pid_t pid = fork();
   if (pid != 0) return pid;
 
+  // A group of its own, with the test as the parent outside it. Without a terminal, as in CI, the group
+  // of the test is orphaned and the kernel drops SIGTSTP for it, so Ctrl+Z would never stop the child
+  setpgid(0, 0);
+
   // No core file from the signals that leave one
   const rlimit no_core{0, 0};
   setrlimit(RLIMIT_CORE, &no_core);
