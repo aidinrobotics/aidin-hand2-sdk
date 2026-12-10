@@ -3,14 +3,14 @@
 # CAN FD 설정
 
 SDK는 USB to CAN FD adapter를 통해 Linux SocketCAN으로 AIDIN Hand Gen2와 통신합니다(nominal
-1 Mbit/s, data phase 5 Mbit/s). 이 문서는 **PEAK PCAN-USB FD**와 **CANable 2.0 Pro** 두 adapter를 다룹니다. CANable 2.0 Pro는
-[2.3.3.2 Makerbase CANable 2.0 Pro](02_hardware_setup.md#332-makerbase-canable-20-pro)대로 펌웨어를 설치한 뒤 사용합니다. 사용하는 adapter를 찾아 CAN FD를 활성화하고 `up` 상태로 전환하며,
+1 Mbit/s, data phase 5 Mbit/s). 이 문서는 **PEAK PCAN-USB FD**와 **CANable 2.0 Pro** 두 어댑터를 다룹니다. CANable 2.0 Pro는
+[2.3.3.2 Makerbase CANable 2.0 Pro](02_hardware_setup.md#332-makerbase-canable-20-pro)대로 펌웨어를 설치한 뒤 사용합니다. 사용하는 어댑터를 찾아 CAN FD를 활성화하고 `up` 상태로 전환하며,
 SDK가 찾은 interface를 사용하도록 설정하는 것까지 다룹니다.
 
 ## 목차
 
 &nbsp;&nbsp;[**1. Interface 설정**](#1-interface-설정)<br>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 Driver 확인](#11-driver-확인)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.1 드라이버 확인](#11-드라이버-확인)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.2 Interface 찾기](#12-interface-찾기)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.3 Interface 활성화](#13-interface-활성화)<br>
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[1.4 연결 확인](#14-연결-확인)<br>
@@ -18,7 +18,7 @@ SDK가 찾은 interface를 사용하도록 설정하는 것까지 다룹니다.
 
 ## 1. Interface 설정
 
-adapter의 kernel driver를 확인하고, AIDIN Hand Gen2가 연결된 interface를 찾아 CAN FD를 활성화하고 `up` 상태로 전환한 뒤,
+어댑터의 커널 드라이버를 확인하고, AIDIN Hand Gen2가 연결된 interface를 찾아 CAN FD를 활성화하고 `up` 상태로 전환한 뒤,
 들어오는 프레임으로 각 interface가 어느 side인지 확인합니다.
 
 이 절에서 사용하는 도구를 설치합니다.
@@ -27,28 +27,28 @@ adapter의 kernel driver를 확인하고, AIDIN Hand Gen2가 연결된 interface
 sudo apt install -y can-utils ethtool gawk
 ```
 
-### 1.1 Driver 확인
+### 1.1 드라이버 확인
 
-driver 모듈이 없으면 adapter를 연결해도 CAN 네트워크 device가 등록되지 않습니다.
+드라이버 모듈이 없으면 어댑터를 연결해도 CAN 네트워크 device가 등록되지 않습니다.
 
 ```bash
 modinfo peak_usb | head -2       # PEAK PCAN-USB FD
 modinfo gs_usb   | head -2       # CANable 2.0 Pro
 ```
 
-사용하는 adapter의 driver에서 `filename`이 출력되면 driver 모듈이 있는 것입니다. Ubuntu 22.04·24.04 kernel은 두 driver를 모듈로
-포함하며 adapter 연결 시 자동으로 load하므로 별도 설치가 필요하지 않습니다. 다만 `gs_usb` driver는 kernel 5.18
-이상에서 CAN FD를 지원하므로, CANable 2.0 Pro는 Ubuntu 22.04의 기본 kernel(5.15)에서는 쓸 수 없습니다.
-`Module ... not found`는 실행 중인 kernel에 driver가 없다는 뜻입니다. Ubuntu 기본 kernel이라면
+사용하는 어댑터의 드라이버에서 `filename`이 출력되면 드라이버 모듈이 있는 것입니다. Ubuntu 22.04·24.04 커널은 두 드라이버를 모듈로
+포함하며 어댑터 연결 시 자동으로 load하므로 별도 설치가 필요하지 않습니다. 다만 `gs_usb` 드라이버는 커널 5.18
+이상에서 CAN FD를 지원하므로, CANable 2.0 Pro는 Ubuntu 22.04의 기본 커널(5.15)에서는 쓸 수 없습니다.
+`Module ... not found`는 실행 중인 커널에 드라이버가 없다는 뜻입니다. Ubuntu 기본 커널이라면
 `sudo apt install linux-modules-extra-$(uname -r)`로 모듈 패키지를 설치하고, 직접 빌드한
-kernel이라면 [3.2.5 Kernel 빌드 옵션 설정](03_real_time_kernel_setup.md#25-kernel-빌드-옵션-설정)에서
+커널이라면 [3.2.5 커널 빌드 옵션 설정](03_real_time_kernel_setup.md#25-커널-빌드-옵션-설정)에서
 `CONFIG_CAN_PEAK_USB`와 `CONFIG_CAN_GS_USB`를 `m`으로 설정하십시오. NVIDIA Jetson Linux처럼 하드웨어
-제조사가 제공한 kernel에서도 두 항목이 `y` 또는 `m`으로 설정되어 있어야 합니다. kernel을 다시 빌드하는
+제조사가 제공한 커널에서도 두 항목이 `y` 또는 `m`으로 설정되어 있어야 합니다. 커널을 다시 빌드하는
 절차는 하드웨어 제조사의 문서를 따르십시오.
 
 ### 1.2 Interface 찾기
 
-CAN interface와 각 interface의 driver를 확인합니다.
+CAN interface와 각 interface의 드라이버를 확인합니다.
 
 ```bash
 ip -brief link show type can
@@ -116,7 +116,7 @@ can <FD> state ERROR-ACTIVE (berr-counter tx 0 rx 0)
   dbitrate 5000000 dsample-point 0.875
 ```
 
-`state`가 `BUS-OFF`·`ERROR-PASSIVE`이거나 `berr-counter`가 계속 오르면 CAN cable 연결·termination·bitrate를
+`state`가 `BUS-OFF`·`ERROR-PASSIVE`이거나 `berr-counter`가 계속 오르면 CAN 케이블 연결·termination·bitrate를
 점검합니다.
 
 AIDIN Hand Gen2가 연결·전원 On이면 state 프레임이 주기적으로 들어옵니다. `candump`로 실제 프레임을
@@ -153,18 +153,18 @@ BEGIN { win = 1.0; refresh = 1/60 }
 }'
 ```
 
-state 프레임 4개(왼손 `0x221`~`0x224`, 오른손 `0x121`~`0x124`)가 각각 500 Hz로 표시되면 정상입니다. 최근 1초
+state 프레임 4개(왼손 `0x221` ~ `0x224`, 오른손 `0x121` ~ `0x124`)가 각각 500 Hz로 표시되면 정상입니다. 최근 1초
 동안 받은 프레임 수를 세므로 표시값이 1~2 Hz 오르내릴 수 있습니다.
 
 > [!NOTE]
-> CAN interface 이름(`can0`·`can1`)은 Linux가 adapter를 감지한 순서대로 붙으므로, adapter를 다시
+> CAN interface 이름(`can0`·`can1`)은 Linux가 어댑터를 감지한 순서대로 붙으므로, 어댑터를 다시
 > 꽂거나 재부팅하면 왼손·오른손과 interface 이름의 대응이 바뀔 수 있습니다. 대응이 바뀐 뒤에는 `candump`로
 > 다시 확인하십시오.
 
 ## 2. SDK에서 interface 사용
 
 1절에서 확인한 interface 이름과 side를
-[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)의 `interface_name`·`hand_side` 필드에 설정합니다.
+[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-구조체) 구조체의 `interface_name`·`hand_side` 필드에 설정합니다.
 
 ```cpp
 ah2::HandConfig config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};   // interface 이름, side, hand model

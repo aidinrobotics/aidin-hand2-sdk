@@ -37,9 +37,9 @@ cd aidin-hand2-sdk
 ```
 
 > [!NOTE]
-> hand model(`Gen2`·`Gen2B`)은 빌드할 때 고르지 않습니다. 한 빌드가 두 모델의 kinematics를 모두
-> 담고, 프로그램이 [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)의 `hand_model` 필드로
-> 고릅니다.
+> hand model(`Gen2`·`Gen2B`)은 빌드할 때 지정하지 않습니다. 한 빌드가 두 모델의 kinematics를 모두
+> 포함하고, 프로그램이 [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig-구조체)의 `hand_model` 필드로
+> 지정합니다.
 
 ```bash
 cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -69,7 +69,7 @@ lsb_release -d; uname -srm; gcc --version | head -1; cmake --version | head -1
 
 **a) `/usr/local`에 설치 (권장)**
 
-`/usr/local`은 CMake의 기본 탐색 경로이면서 loader가 캐시에 담는 경로이므로, 애플리케이션의
+`/usr/local`은 CMake의 기본 탐색 경로이면서 loader가 캐시에 등록하는 경로이므로, 애플리케이션의
 CMakeLists.txt에 SDK 경로를 지정하지 않아도 됩니다.
 
 ```bash
@@ -130,8 +130,8 @@ set_target_properties(your_app PROPERTIES INSTALL_RPATH "$ENV{HOME}/.local/lib")
 
 ## 4. 테스트 프로그램
 
-2절에서 빌드하면 예제 실행 파일 `cpp/build/basic_control`이 생깁니다. 연결 → homing →
-joint를 0번부터 순서대로 하나씩 50° 움직였다 복귀(abduction 제외) → 정지 순으로 동작을
+2절에서 빌드하면 예제 실행 파일 `cpp/build/basic_control`이 생깁니다. 연결 → 호밍 →
+관절을 0번부터 순서대로 하나씩 50° 움직였다 복귀(외전 제외) → 정지 순으로 동작을
 확인합니다.
 
 먼저 어느 interface에 어느 손이 연결되어 있는지 `candump`로 확인합니다. 로봇 핸드 전원이 켜져 있으면
@@ -142,10 +142,10 @@ candump -n 20 can0        # 확인할 interface. 올라오는 ID의 첫 자리�
 #   0x2xx 관측 → 왼손,  0x1xx 관측 → 오른손
 ```
 
-확인한 side와 interface를 `basic_control`의 인자로 넘깁니다.
+확인한 side와 interface를 `basic_control`의 인자로 전달합니다.
 
 ```bash
-./cpp/build/basic_control left can0      # [right|left] [interface]: 위에서 확인한 값
+./cpp/build/basic_control left can0      # [left|right] [interface]: 위에서 확인한 값
 ```
 
 정상 실행 시 출력은 다음과 같습니다.
@@ -165,7 +165,7 @@ sudo rm -rf /usr/local/include/aidin_hand2 /usr/local/lib/cmake/aidin_hand2
 sudo ldconfig
 ```
 
-manifest는 파일만 담고 빈 디렉터리는 남기므로 두 디렉터리를 따로 지웁니다. `ldconfig`는 지운
+manifest에는 파일만 기록되고 디렉터리는 기록되지 않으므로 두 디렉터리를 따로 지웁니다. `ldconfig`는 지운
 라이브러리를 loader 캐시에서 제거합니다.
 
 build tree가 없다면 경로로 지웁니다. `<prefix>`는 install할 때 지정한 prefix이고, 지정하지 않았다면

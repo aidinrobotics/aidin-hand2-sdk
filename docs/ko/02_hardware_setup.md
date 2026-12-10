@@ -146,7 +146,7 @@ CAN FD 신호선을 USB to CAN FD adapter에 연결합니다. 다음 그림에�
 5. 로봇 핸드 안에 120 Ω 종단저항이 들어 있으므로, 반대쪽 끝인 USB to CAN FD adapter 쪽의 `CAN_H`와 `CAN_L` 사이에
    120 Ω 종단저항을 연결합니다.
 6. 전원을 켜기 전에 `CANH` 선과 `CANL` 선 사이의 저항을 재어 약 60 Ω인지 확인합니다. 약 40 Ω이면 종단저항이 하나 더
-   연결된 것입니다. USB to CAN FD adapter의 내장 종단저항이 켜져 있으면 끄고, 120 Ω 종단저항이 로봇 핸드와 adapter
+   연결된 것입니다. USB to CAN FD adapter의 내장 종단저항이 켜져 있으면 끄고, 120 Ω 종단저항이 로봇 핸드와 어댑터
    쪽에 하나씩만 남게 합니다.
 7. USB to CAN FD adapter를 PC의 USB 포트에 연결합니다.
 8. 전원 전압과 배선의 극성을 확인한 뒤 전원 공급기의 출력을 켭니다.
@@ -178,19 +178,19 @@ CAN FD 신호선을 USB to CAN FD adapter에 연결합니다. 다음 그림에�
 
 ### 3.3 USB to CAN FD adapter
 
-[4. CAN FD 설정](04_can_fd_setup.md)은 다음 두 adapter를 다룹니다.
+[4. CAN FD 설정](04_can_fd_setup.md)은 다음 두 어댑터를 다룹니다.
 
 #### 3.3.1 PEAK PCAN-USB FD
 
 - 권장 제품입니다. 연결하면 바로 사용합니다.
-- Linux driver: `peak_usb`
+- Linux 드라이버: `peak_usb`
 - 제조사 자료: [제품 페이지와 매뉴얼](https://www.peak-system.com/products/hardware/external-pc-interfaces/pcan-usb-fd/)
 
 #### 3.3.2 Makerbase CANable 2.0 Pro
 
 - 처음 한 번 펌웨어를 설치해야 합니다.
 - USB Type-A 단자 모델을 기준으로 합니다.
-- Linux driver: `gs_usb`. kernel 5.18 이상이 필요합니다.
+- Linux 드라이버: `gs_usb`. 커널 5.18 이상이 필요합니다.
 - 제조사 자료: [제품 페이지](https://makerbase3d.com/product/makerbase-canable-2-0-usb-to-can-adapter-analyzer-canfd-slcan-socketcan-candlelight-klipper/)
 
 펌웨어는 다음 순서로 설치합니다.
@@ -207,7 +207,7 @@ CAN FD 신호선을 USB to CAN FD adapter에 연결합니다. 다음 그림에�
    cd firmware/canable2
    ```
 
-3. adapter의 USB를 뺀 상태에서 보드의 BOOT 핀 두 개를 점퍼로 연결하고 USB를 연결합니다. `lsusb` 출력에 `0483:df11`이
+3. 어댑터의 USB를 뺀 상태에서 보드의 BOOT 핀 두 개를 점퍼로 연결하고 USB를 연결합니다. `lsusb` 출력에 `0483:df11`이
    보이면 다음 단계로 진행합니다.
 4. 펌웨어를 설치합니다.
 

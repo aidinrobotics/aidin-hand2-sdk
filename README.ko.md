@@ -34,7 +34,7 @@
 | Python bindings (예정) | Python ≥ 3.10, numpy |
 | ROS 2 wrapper (선택) | Humble |
 
-로봇 핸드를 제어하는 컴퓨터에는 실시간 권한 설정(`sudo scripts/setup_realtime.sh`)이 필수이고, PREEMPT_RT kernel은 권장합니다. 커스텀·RT 패치 kernel(예: Jetson)은 CAN driver가 빠져 있을 수 있어 직접 설정해야 합니다.
+로봇 핸드를 제어하는 컴퓨터에는 실시간 권한 설정(`sudo scripts/setup_realtime.sh`)이 필수이고, PREEMPT_RT 커널은 권장합니다. 커스텀·RT 패치 커널(예: Jetson)은 CAN 드라이버가 빠져 있을 수 있어 직접 설정해야 합니다.
 
 셋업 절차는 [실시간 설정](docs/ko/03_real_time_kernel_setup.md)과 [CAN FD 설정](docs/ko/04_can_fd_setup.md)을 참고하십시오.
 
@@ -48,11 +48,11 @@
 lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_guide.md)를 참고하십시오.
 
 
-문서에서 사용하는 joint 이름과 회전 방향은 아래 뷰어에서 직접 움직여 확인할 수 있습니다.
+문서에서 사용하는 관절 이름과 회전 방향은 아래 뷰어에서 직접 움직여 확인할 수 있습니다.
 
 <div align="center">
 
-<a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/readme/viewer_preview.webp" alt="AIDIN Hand Gen2 joint viewer"></a>
+<a href="https://aidinrobotics.github.io/aidin-hand2-ros2/"><img src="docs/assets/readme/viewer_preview.webp" alt="AIDIN Hand Gen2 관절 뷰어"></a>
 
 </div>
 
@@ -67,7 +67,7 @@ lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_g
 | arm64 · Ubuntu 22.04 | ✅ |
 | arm64 · Ubuntu 24.04 | ✅ |
 
-표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz 제어·통신 루프는 kernel에 의존하므로
+표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz 제어·통신 루프는 커널에 의존하므로
 실제 로봇 핸드에서 검증합니다.
 
 ## 소스에서 빌드
@@ -97,18 +97,18 @@ sudo ldconfig
 
 ### 하드웨어
 
-- [사양](docs/ko/01_specification.md): 주요 사양, joint·actuator 순서, tactile 센서 번호
+- [사양](docs/ko/01_specification.md): 주요 사양, 관절·액추에이터 순서, 촉각 센서 번호
 - [하드웨어 셋업](docs/ko/02_hardware_setup.md): 마운트와 배선
 
 ### 시작하기
 
-- [실시간 설정](docs/ko/03_real_time_kernel_setup.md): 실시간 권한 설정(필수)과 PREEMPT_RT kernel(권장)
-- [CAN FD 설정](docs/ko/04_can_fd_setup.md): driver 확인과 CAN FD interface bring-up
+- [실시간 설정](docs/ko/03_real_time_kernel_setup.md): 실시간 권한 설정(필수)과 PREEMPT_RT 커널(권장)
+- [CAN FD 설정](docs/ko/04_can_fd_setup.md): 드라이버 확인과 CAN FD interface bring-up
 - [빌드와 설치](docs/ko/05_sdk_build_and_install.md): 빌드·테스트·설치와 예제
 
 ### C++ 가이드
 
-- [C++ 사용 가이드](docs/ko/06_cpp_usage_guide.md): 생성, 운전, homing, 명령, 관측
+- [C++ 사용 가이드](docs/ko/06_cpp_usage_guide.md): 생성, 운전, 호밍, 명령, 관측
 - [API 레퍼런스](docs/ko/07_cpp_api_reference.md): 헤더별 심볼과 필드·단위·계약
 - [C++ 로깅](docs/ko/08_cpp_logging.md): log sink, callback, record 해석
 
@@ -120,8 +120,8 @@ sudo ldconfig
 
 ### 참고
 
-- [Joint 동작 범위](docs/ko/12_workspace_limits.md): 명령이 clamp 되는 범위
-- [오류 메시지](docs/ko/13_error_messages.md): 오류 번호별 원인과 조치
+- [관절 동작 범위](docs/ko/12_workspace_limits.md): 명령이 clamp 되는 범위
+- [오류 메시지](docs/ko/13_error_messages.md): error code별 원인과 조치
 
 ## 관련 저장소
 
