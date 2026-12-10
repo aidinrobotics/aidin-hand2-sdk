@@ -14,8 +14,6 @@ namespace aidin_hand2
 namespace
 {
 
-constexpr double kPi = 3.14159265358979323846;
-
 HandDescription make_description()
 {
   HandDescription d{};
@@ -27,12 +25,11 @@ HandDescription make_description()
   d.finger_count        = gen2::kFingers.size();
   d.taxel_count =
       std::accumulate(gen2::kTactileAreaSizes.begin(), gen2::kTactileAreaSizes.end(), std::size_t{0});
-  d.task_count          = gen2::kTaskLength;
-  d.oriented_task_count = gen2::kOrientedTaskLength;
 
   d.actuator_names.assign(gen2::kActuatorNames.begin(), gen2::kActuatorNames.end());
   d.joint_names.assign(gen2::kJointNames.begin(), gen2::kJointNames.end());
-  d.frame_names.assign(gen2::kFrameNames.begin(), gen2::kFrameNames.end());
+  d.receive_names.assign(gen2::kFrameNames.begin(), gen2::kFrameNames.end());
+  d.transmit_names.assign(gen2::kTransmitNames.begin(), gen2::kTransmitNames.end());
   d.fingers.assign(gen2::kFingers.begin(), gen2::kFingers.end());
   d.actuator_finger.assign(gen2::kActuatorFingers.begin(), gen2::kActuatorFingers.end());
   d.joint_finger.assign(gen2::kJointFingers.begin(), gen2::kJointFingers.end());
@@ -40,12 +37,6 @@ HandDescription make_description()
   d.passive_joints.assign(gen2::kPassiveJoints.begin(), gen2::kPassiveJoints.end());
   d.tactile_areas.assign(gen2::kTactileAreas.begin(), gen2::kTactileAreas.end());
   d.tactile_area_sizes.assign(gen2::kTactileAreaSizes.begin(), gen2::kTactileAreaSizes.end());
-  for (double deg : gen2::kJointLowerDeg) d.joint_lower_rad.push_back(deg * kPi / 180.0);
-  for (double deg : gen2::kJointUpperDeg) d.joint_upper_rad.push_back(deg * kPi / 180.0);
-
-  d.count_per_revolution = gen2::kActuator.count_per_revolution;
-  d.rated_current_A      = gen2::kActuator.rated_current_A;
-  d.control_period_ms    = gen2::kControlPeriodMs;
   return d;
 }
 
@@ -58,6 +49,8 @@ const HandDescription& description()
 }  // namespace
 
 constexpr ModelComposition kGen2Composition{kinematics::gen2::kSolver, gen2::kHardStiffness, gen2::kActuator,
-                                            gen2::kDefaultStiffness, &description};
+                                            gen2::kDefaultStiffness, gen2::kTaskLength, gen2::kOrientedTaskLength,
+                                            gen2::kJointLowerDeg, gen2::kJointUpperDeg, gen2::kControlPeriodMs,
+                                            &description};
 
 }  // namespace aidin_hand2

@@ -1,9 +1,9 @@
-// The 500 Hz calls allocate nothing on the calling thread once each has run once, whatever the
-// command, and a wrong length is refused with E109 leaving the previous value in place
-// Runs a HandCore, which Hand forwards to, against the mock drives (mock_transport.cpp). The mock
-// never completes homing, so the peer marks the hand homed, as command_validators_test does
+// The 500 Hz calls allocate nothing on the calling thread once each has run once
+// A wrong length is refused with E109 and leaves the previous value in place
+// A refusal repeating within 10 s allocates nothing either
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -24,8 +24,7 @@ thread_local std::size_t t_allocations = 0;
 
 }  // namespace
 
-// The replacement pair uses malloc and free, which GCC reads as a mismatch wherever it inlines
-// them, so the warning is off for this whole file
+// GCC takes the inlined malloc and free of the replacement pair for a mismatch
 #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 
 void* operator new(std::size_t size)
@@ -40,8 +39,10 @@ void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace aidin_hand2::test
 {
+// The mock drives never complete a homing
 struct HandCoreTestPeer {
   static void mark_homed(HandCore& core) { core.homing_state_.store(HomingState::Succeeded); }
+  static void mark_unhomed(HandCore& core) { core.homing_state_.store(HomingState::NotRun); }
 };
 }  // namespace aidin_hand2::test
 
@@ -61,13 +62,21 @@ void check(bool ok, const std::string& what)
   }
 }
 
-void check_length_error(const Status& status, const std::string& message)
+// The call is refused with E109 and logs one line naming the lengths
+template <class Call>
+void check_length_error(Call&& call, const std::string& message)
 {
+  std::vector<std::string> lines;
+  set_log_callback([&lines](const LogRecord& record) {
+    if (record.code == error_code::kArrayLengthInvalid) lines.push_back(record.message);
+  });
+  const Status status = call();
+  set_log_callback(nullptr);
   check(status.code == error_code::kArrayLengthInvalid, "E109: " + message);
-  check(status.message == message, "message: " + message + " (got " + status.message + ")");
+  check(lines == std::vector<std::string>{message}, "logged: " + message);
 }
 
-// Reads the state until its echo shows mode, for up to 50 ms, true when it did
+// Whether the state echo shows mode within 50 ms, state left at the last read
 bool read_until(HandCore& core, HandState& state, CommandMode mode)
 {
   for (int attempt = 0; attempt < 50; ++attempt) {
@@ -87,7 +96,7 @@ void test_no_allocation(HandCore& core)
   ActuatorPositionCommand actuator(description);
   actuator.target.assign(description.actuator_count, 2000.0);
 
-  // Each call once, so that every buffer has reached its size
+  // Each call runs once first, sizing every buffer
   bool accepted = core.set_command(joint).ok() && core.set_command(actuator).ok() && core.set_command(Idle{}).ok();
   core.state(state);
   core.diagnostics(diagnostics);
@@ -104,7 +113,7 @@ void test_no_allocation(HandCore& core)
   t_counting = false;
   check(t_allocations == 1, "the counter sees one allocation, got " + std::to_string(t_allocations));
 
-  // Review Focus 3: each command shows in the echo before the next, so every length change is read
+  // Each command shows in the echo before the next one is set
   constexpr int kRounds = 300;
   int seen_joint = 0;
   int seen_actuator = 0;
@@ -131,6 +140,7 @@ void test_no_allocation(HandCore& core)
       lengths = lengths && state.commanded.target.empty();
     }
     core.diagnostics(diagnostics);
+    accepted = core.set_max_effort(600.0).ok() && accepted;
   }
   t_counting = false;
 
@@ -149,30 +159,75 @@ void test_length_errors(HandCore& core)
   kept.target.assign(description.active_joint_count, 0.1);
   check(core.set_command(kept).ok(), "a right length is accepted");
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  const HandState before = core.state();
-  const std::uint64_t rejected = core.diagnostics().rejected_command_count;
+  HandState before(description);
+  core.state(before);
+  Diagnostics diagnostics(description);
+  core.diagnostics(diagnostics);
+  const std::uint64_t rejected = diagnostics.rejected_command_count;
 
   JointPositionCommand wrong(description);
   wrong.target.assign(21, 0.0);
-  check_length_error(core.set_command(wrong), "cannot set command: target has 21 values, expected 16");
+  check_length_error([&] { return core.set_command(wrong); }, "cannot set command: target has 21 values, expected 16");
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  const HandState after = core.state();
+  HandState after(description);
+  core.state(after);
   check(after.commanded.command_mode == before.commanded.command_mode &&
             after.commanded.target == before.commanded.target,
         "the previous command stays");
-  check(core.diagnostics().rejected_command_count == rejected, "a wrong length is not a rejected command");
+  core.diagnostics(diagnostics);
+  check(diagnostics.rejected_command_count == rejected, "a wrong length is not a rejected command");
 
   const std::vector<double> max_effort = core.max_effort();
-  check_length_error(core.set_max_effort(std::vector<double>(15, 500.0)),
+  check_length_error([&] { return core.set_max_effort(std::vector<double>(15, 500.0)); },
                      "cannot set max effort: limit has 15 values, expected 16");
   check(core.max_effort() == max_effort, "the previous max effort stays");
 
   const JointImpedanceConfig config = core.joint_impedance_config();
   JointImpedanceConfig empty(description);
   empty.stiffness.clear();
-  check_length_error(core.set_controller_config(empty),
+  check_length_error([&] { return core.set_controller_config(empty); },
                      "cannot set controller config: stiffness has 0 values, expected 16");
   check(core.joint_impedance_config().stiffness == config.stiffness, "the previous config stays");
+}
+
+// Allocations of 300 calls of a refusal that already ran once, so that only its first one is logged
+template <class Call>
+std::size_t allocations_of_repeated(Call&& call)
+{
+  call();
+  t_allocations = 0;
+  t_counting = true;
+  for (int round = 0; round < 300; ++round) call();
+  t_counting = false;
+  return t_allocations;
+}
+
+// A refusal repeating within 10 s allocates nothing, only the line that logs it does
+void test_repeated_refusals(HandCore& core)
+{
+  const HandDescription& description = core.description();
+  const JointPositionCommand joint(description);
+  JointPositionCommand wrong(description);
+  wrong.target.assign(21, 0.0);
+  JointPositionCommand broken(description);
+  broken.target[0] = std::nan("");
+
+  HandCoreTestPeer::mark_unhomed(core);
+  const Status idle_unhomed = core.set_command(Idle{});
+  const std::size_t not_homed = allocations_of_repeated([&] { (void)core.set_command(joint); });
+  const std::size_t idle_not_homed = allocations_of_repeated([&] { (void)core.set_command(Idle{}); });
+  HandCoreTestPeer::mark_homed(core);
+  const std::size_t length = allocations_of_repeated([&] { (void)core.set_command(wrong); });
+  const std::size_t value = allocations_of_repeated([&] { (void)core.set_command(broken); });
+  const std::size_t max_effort = allocations_of_repeated([&] { (void)core.set_max_effort(std::nan("")); });
+
+  check(idle_unhomed.code == error_code::kNotHomed,
+        "Idle before homing is refused with E205, got " + std::to_string(idle_unhomed.code));
+  check(not_homed == 0, "a repeated E205 refusal allocates nothing, got " + std::to_string(not_homed));
+  check(idle_not_homed == 0, "a repeated E205 refusal of Idle allocates nothing, got " + std::to_string(idle_not_homed));
+  check(length == 0, "a repeated E109 refusal allocates nothing, got " + std::to_string(length));
+  check(value == 0, "a repeated E112 refusal allocates nothing, got " + std::to_string(value));
+  check(max_effort == 0, "a repeated E105 refusal allocates nothing, got " + std::to_string(max_effort));
 }
 
 }  // namespace
@@ -190,6 +245,7 @@ int main()
     HandCoreTestPeer::mark_homed(core);
     test_no_allocation(core);
     test_length_errors(core);
+    test_repeated_refusals(core);
     (void)core.stop();
   }
   core.close();

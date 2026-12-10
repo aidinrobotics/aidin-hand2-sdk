@@ -1,6 +1,7 @@
 // The public state and diagnostics take their sizes from a HandDescription
-// Tactile is one buffer read by area through Taxels views, and a view never comes from a temporary
+// Tactile: one buffer read by area through Taxels, never from a temporary
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <type_traits>
@@ -9,7 +10,6 @@
 #include <aidin_hand2/aidin_hand2.hpp>
 
 #include "types/hand_snapshot.hpp"
-#include "types/public_conversion.hpp"
 
 namespace
 {
@@ -144,7 +144,7 @@ void test_missing_area()
   }
 }
 
-// A moved-from state's buffer is gone, so every area reads empty and an access throws E110
+// A moved-from state reads every area empty and throws E110 on access
 void test_moved_from()
 {
   HandState from;
@@ -194,14 +194,28 @@ void test_diagnostics_sized()
 {
   const Diagnostics empty(gen2());
   check(empty.actuator_health.size() == 16, "actuator_health is 16");
-  check(empty.link_health.size() == 12, "link_health follows frame_names");
+  check(empty.comms_health.receive_status.size() == 12, "receive_status follows receive_names");
+  check(empty.comms_health.receive_interval_ms.size() == 12, "receive_interval_ms follows receive_names");
+  check(empty.comms_health.transmit_status.size() == 1, "transmit_status follows transmit_names");
+  check(empty.comms_health.transmit_interval_ms.size() == 1, "transmit_interval_ms follows transmit_names");
+  check(empty.comms_health.receive_status[0] == CommsStatus::Inactive &&
+            std::isnan(empty.comms_health.receive_interval_ms[0]),
+        "a new Diagnostics reads Inactive with no interval");
 
   DiagnosticsSnapshot snapshot{};
-  snapshot.link_health[11] = 10.0F;
+  check(std::isnan(snapshot.comms_health.transmit_interval_ms[0]), "a new snapshot holds no interval");
+  snapshot.comms_health.receive_status[11] = CommsStatus::Ok;
+  snapshot.comms_health.receive_interval_ms[11] = 10.0F;
+  snapshot.comms_health.transmit_status[0] = CommsStatus::Failed;
   Diagnostics diagnostics;
   to_public(snapshot, gen2(), diagnostics);
-  check(diagnostics.link_health.size() == 12 && diagnostics.link_health[11] == 10.0F,
-        "palm2 is the last link_health entry");
+  check(diagnostics.comms_health.receive_interval_ms.size() == 12 &&
+            diagnostics.comms_health.receive_status[11] == CommsStatus::Ok &&
+            diagnostics.comms_health.receive_interval_ms[11] == 10.0F,
+        "palm2 is the last receive entry");
+  check(diagnostics.comms_health.transmit_status.size() == 1 &&
+            diagnostics.comms_health.transmit_status[0] == CommsStatus::Failed,
+        "command is the transmit entry");
 }
 
 }  // namespace

@@ -1,14 +1,4 @@
-// Purpose: three safety regression guards, black box on the host
-//   (a) Mask: an active actuator not in the disabled set whose status word reads not enabled, or
-//       whose error code is set, is masked; CSP holds the measured position instead of the
-//       target and CST sends 0 torque
-//   (b) No FK NaN: an unreachable or implausible encoder count that makes FK return NaN does not
-//       leak that NaN into the joint state the controllers seed from
-//   (c) Error during homing: an actuator that took part as present and enabled and reports a
-//       homing error (bit13) at the trigger fails homing with SetHomeError and is named the cause,
-//       and one that never enables fails it in Enable rather than being left out
-// Not device in the loop, HandCore is constructed only and HomingSequence runs on made-up
-// StateFrames
+// Fault mask, FK NaN kept out of the joint state, actuator errors during homing
 
 #include <array>
 #include <cmath>
@@ -57,7 +47,7 @@ void check(bool ok, const char* what)
 
 HandConfig make_config()
 {
-  // Constructed only, never opened; Right has the identity CAN index order
+  // Constructed only, never opened
   return HandConfig{"can0", HandSide::Right, HandModel::Gen2};
 }
 
@@ -74,9 +64,7 @@ ActuatorStatus all_enabled_status()
   return status;
 }
 
-// (a) An active actuator not in the disabled set, with an error code or not enabled, is masked
-// ActuatorStatus is the decoded status word (enabled) and error code, and command_to_frames reads
-// it directly: not enabled is enabled[i] false, an error is error_code[i] other than None
+// An actuator not disabled is masked once it has an error code or is not enabled
 void test_fault_mask_defends_active_actuator(HandCore& core)
 {
   constexpr std::size_t kFaulted    = 3;     // error code set, still enabled
@@ -86,7 +74,7 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
   constexpr std::int32_t kHoldB     = 777;   // measured position of the actuator not enabled
   constexpr std::int32_t kTarget    = 5000;  // commanded target
 
-  // CSP (ActuatorPositionCommand): faulted and not enabled hold the measured position
+  // CSP (ActuatorPosition): faulted and not enabled hold the measured position
   {
     HandSnapshot state = healthy_state();
     state.actuators.position_count[kFaulted]    = static_cast<double>(kHoldA);
@@ -103,7 +91,6 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
 
     const auto frames = HandCoreTestPeer::command_to_frames(core, command, state, status);
 
-    // A faulted active actuator is never driven to the commanded target
     check(frames.target_position[kFaulted] != kTarget,
           "CSP: faulted actuator NOT driven with commanded value");
     check(frames.target_position[kFaulted] == kHoldA,
@@ -121,7 +108,7 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
           "ActuatorStatus reflects the not-enabled state");
   }
 
-  // CST (ActuatorEffortCommand): faulted and not enabled get 0 torque, a healthy one the target
+  // CST (ActuatorEffort): faulted and not enabled get 0 torque
   {
     HandSnapshot state = healthy_state();
     ActuatorStatus status = all_enabled_status();
@@ -143,9 +130,10 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
 
   // JointImpedance (CST): faulted gets 0 even where the impedance law gives a torque
   {
-    // Every joint at 20 deg, far from target 0, a large torque at the default stiffness
+    // Bent joints far from the target, a large torque at the default stiffness
     const std::vector<double> bent(kActiveJointCount, 20.0 * 3.14159265358979323846 / 180.0);
-    const std::vector<int> count = ik_joint_to_actuator(HandModel::Gen2, bent);
+    std::vector<int> count;
+    ik_joint_to_actuator(HandModel::Gen2, bent, count);
     HandSnapshot state = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = count[i];
     HandCoreTestPeer::fill_joint_state(core, state);
@@ -164,18 +152,19 @@ void test_fault_mask_defends_active_actuator(HandCore& core)
   }
 }
 
-// (b) A bad encoder count does not carry an FK NaN into the joint state
+// A bad encoder count does not carry an FK NaN into the joint state
 void test_fk_nan_does_not_propagate()
 {
-  // This encoder count does make the public FK return NaN, the hazard the guard defends against
+  // The public FK returns NaN for this count
   constexpr int kImplausibleEncoder = 1000000;  // unreachable, thumb and finger FK not finite
   const std::vector<int> encoder(kActuatorCount, kImplausibleEncoder);
-  const auto fk_joints = aidin_hand2::fk_actuator_to_joint(HandModel::Gen2, encoder);
+  std::vector<double> fk_joints;
+  aidin_hand2::fk_actuator_to_joint(HandModel::Gen2, encoder, fk_joints);
   bool fk_has_nonfinite = false;
   for (double value : fk_joints) if (!std::isfinite(value)) fk_has_nonfinite = true;
   check(fk_has_nonfinite, "public FK produces non-finite for implausible encoder (hazard is real)");
 
-  // HandCore::fill_joint_state keeps that NaN out of the joint state, holding the last valid angle
+  // fill_joint_state() keeps that NaN out and holds the last valid angle
   HandCore core(make_config());
   HandSnapshot state = healthy_state();
   for (std::size_t i = 0; i < kActuatorCount; ++i)
@@ -187,7 +176,7 @@ void test_fk_nan_does_not_propagate()
     if (!std::isfinite(state.joints.position_rad[i])) all_finite = false;
   check(all_finite, "fill_joint_state: FK NaN does NOT reach joint state");
 
-  // A good count gives finite angles, then a NaN count keeps the last valid ones, no jump to 0
+  // After a good count, a NaN count keeps the last valid angles
   {
     HandSnapshot good = healthy_state();
     good.actuators.position_count.fill(20000.0);  // reachable, finite angles
@@ -206,7 +195,7 @@ void test_fk_nan_does_not_propagate()
   }
 }
 
-// (c) A present actuator that reports an error during homing gives SetHomeError, not a silent home
+// A present actuator that reports a homing error gives SetHomeError
 
 namespace status_word_bits = aidin_hand2::status_word;
 namespace canfd = aidin_hand2::canfd;
@@ -264,8 +253,7 @@ void test_homing_present_but_faulted_actuator()
         "homing fault: faulted actuator flagged as failure cause");
 }
 
-// An actuator held in fault through the whole enable window fails homing in Enable, named as the
-// cause, since every actuator not disabled takes part
+// An actuator never enabled fails homing in Enable and is named the cause
 void test_homing_never_enabled_actuator_fails()
 {
   constexpr std::size_t kDead = 8;

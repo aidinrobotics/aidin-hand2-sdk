@@ -6,8 +6,7 @@
 #include <mutex>
 #include <string>
 
-// The bundled spdlog in cpp/third_party, header-only with its own fmt, whatever an including
-// project defines
+// The bundled spdlog, header-only with its own fmt, whatever an including project defines
 #undef SPDLOG_COMPILED_LIB
 #undef SPDLOG_SHARED_LIB
 #undef SPDLOG_FMT_EXTERNAL
@@ -24,7 +23,7 @@
 
 #include <aidin_hand2/logging/logging.hpp>
 
-// spdlog wiring for logging.cpp, kept out of the API file
+// spdlog wiring for logging.cpp
 
 namespace aidin_hand2::log_sinks
 {
@@ -33,10 +32,10 @@ namespace aidin_hand2::log_sinks
 inline constexpr const char* kConsolePattern = "[%E.%F] [aidin_hand2] %^%*%$ %v";
 inline constexpr const char* kFilePattern    = "[%E.%F] [aidin_hand2] [%l] %v";
 
-// A fault storm writes about 200 KiB/s, so one file holds well over an hour of it
+// A file past this size is followed by a new one
 inline constexpr std::size_t kLogFileMaxBytes = std::size_t{1} << 30;
 
-// The folder is kept under the smaller of these
+// The folder is kept under kLogFolderMaxBytes and under the disk capacity / divisor
 inline constexpr std::uintmax_t kLogFolderMaxBytes   = std::uintmax_t{4} << 30;
 inline constexpr std::uintmax_t kLogFolderDiskDivisor = 10;
 
@@ -54,7 +53,7 @@ inline spdlog::level::level_enum to_spdlog_level(LogLevel level)
   return spdlog::level::info;
 }
 
-// Renders "[level]" padded on the right so messages start at the same column
+// Renders "[level]" padded on the right to a fixed width
 class BracketedLevelFlag : public spdlog::custom_flag_formatter
 {
  public:
@@ -77,9 +76,8 @@ class BracketedLevelFlag : public spdlog::custom_flag_formatter
   }
 };
 
-// The run's own log file, opened at its first line and followed by a new one past
-// kLogFileMaxBytes. A file that cannot be opened leaves one warning for the caller to log, and
-// the sink stays quiet until the folder or the switch changes
+// The run's own log file, opened at its first line, a new file past kLogFileMaxBytes
+// After a failure the sink is silent until the folder or the switch changes
 class RunFileSink : public spdlog::sinks::base_sink<std::mutex>
 {
  public:
@@ -88,7 +86,7 @@ class RunFileSink : public spdlog::sinks::base_sink<std::mutex>
   void set_enabled(bool enabled);
   void set_directory(const std::string& directory);
 
-  // The warning a failed open left, empty when none, taken once
+  // The warning a failed open or write left, empty when none, taken once
   [[nodiscard]] std::string take_report();
 
  protected:
@@ -120,8 +118,7 @@ struct LoggerState {
   LogLevel console_level{LogLevel::Info};
   bool console_enabled{true};
 
-  // Stays the one slot for the process, so changing it never touches a sink list another thread
-  // is logging through
+  // The one callback slot for the process, under callback_mutex
   std::mutex callback_mutex;
   LogCallback callback;
 

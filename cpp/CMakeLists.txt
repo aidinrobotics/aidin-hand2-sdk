@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(aidin_hand2 VERSION 0.9.1 LANGUAGES CXX)
+project(aidin_hand2 VERSION 1.0.0 LANGUAGES CXX)
 
 # A printf format that no longer matches its argument is otherwise silent.
 add_compile_options(-Wall -Wextra)
@@ -69,6 +69,7 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/controllers/joint_position_controller.cpp
   src/hand_core/controllers/joint_impedance_controller.cpp
   src/hand_core/comms/hand_comms.cpp
+  src/hand_core/comms/tick_sync.cpp
   src/hand_core/comms/canfd/protocol.cpp
   src/hand_core/comms/canfd/transport.cpp
   src/hand_core/comms/state_machine/homing_sequence.cpp
@@ -81,7 +82,6 @@ add_library(aidin_hand2_objects OBJECT
   src/hand_core/model/gen2/gen2.cpp
   src/hand_core/model/gen2b/gen2b.cpp
   src/logging/logging.cpp
-  src/types/public_conversion.cpp
 )
 
 target_compile_features(aidin_hand2_objects PUBLIC cxx_std_17)
@@ -133,10 +133,10 @@ target_link_options(aidin_hand2 PRIVATE
   "-Wl,--no-undefined"
   "-Wl,--exclude-libs,${_kin_exclude_libs}")
 
-# The soname moves with the minor, as SameMinorVersion below
+# The soname moves with the major, as SameMajorVersion below
 set_target_properties(aidin_hand2 PROPERTIES
   VERSION ${PROJECT_VERSION}
-  SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
+  SOVERSION ${PROJECT_VERSION_MAJOR})
 
 add_library(aidin_hand2::aidin_hand2 ALIAS aidin_hand2)
 
@@ -246,6 +246,7 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/controllers/joint_position_controller.cpp
     src/hand_core/controllers/joint_impedance_controller.cpp
     src/hand_core/comms/hand_comms.cpp
+    src/hand_core/comms/tick_sync.cpp
     src/hand_core/comms/canfd/protocol.cpp
     src/hand_core/comms/state_machine/homing_sequence.cpp
     src/hand_core/kinematics/kinematics.cpp
@@ -257,9 +258,8 @@ if(AIDIN_HAND2_BUILD_TESTS)
     src/hand_core/model/gen2/gen2.cpp
     src/hand_core/model/gen2b/gen2b.cpp
     src/logging/logging.cpp
-    src/types/public_conversion.cpp
   )
-  foreach(test_name IN ITEMS liveness concurrency no_allocation)
+  foreach(test_name IN ITEMS liveness concurrency no_allocation workspace_clamp)
     add_executable(${test_name}_test tests/liveness/${test_name}_test.cpp ${AIDIN_HAND2_MOCK_SOURCES})
     target_compile_features(${test_name}_test PRIVATE cxx_std_17)
     target_include_directories(${test_name}_test PRIVATE
@@ -271,8 +271,26 @@ if(AIDIN_HAND2_BUILD_TESTS)
     target_include_directories(${test_name}_test SYSTEM PRIVATE ${AIDIN_HAND2_SPDLOG_INCLUDE_DIR})
     target_link_libraries(${test_name}_test PRIVATE
       aidin_hand2_kinematics Threads::Threads)
-    add_test(NAME ${test_name} COMMAND ${test_name}_test)
+    if(NOT test_name STREQUAL "liveness")
+      add_test(NAME ${test_name} COMMAND ${test_name}_test)
+    endif()
   endforeach()
+
+  # One ctest per liveness scenario so ctest -j runs them side by side; the names match liveness_test.cpp
+  set(AIDIN_HAND2_LIVENESS_SCENARIOS
+    full_lifecycle_bounded destroy_while_running_bounded silence_connect_bounded
+    unconfirmed_stop_faults host_allocation_while_running no_quick_stop_after_link_loss
+    realtime_setup_in_connection_info_only missing_tactile_frames_refuse_connect
+    loose_tactile_connects_without_tactile silent_actuator_is_no_response
+    tactile_lost_while_running tactile_only_reads_what_comes tactile_loss_repeats_are_counted
+    tactile_lost_while_connected
+    start_checks error_limit homing_failure_marks_actuators other_master transmit_health
+    transmit_frames cst_position_target status_word_loss_window frame_gap_schedule abrupt_end_stops_first
+  )
+  foreach(scenario IN LISTS AIDIN_HAND2_LIVENESS_SCENARIOS)
+    add_test(NAME liveness.${scenario} COMMAND liveness_test ${scenario})
+  endforeach()
+  add_test(NAME liveness.registered COMMAND liveness_test --expect ${AIDIN_HAND2_LIVENESS_SCENARIOS})
 
   # On a real hand only: HAND_TEST_CAN=can0 ctest -L hardware, a pass without HAND_TEST_CAN
   add_executable(hand_smoke_test tests/hardware/hand_smoke_test.cpp)
@@ -296,10 +314,7 @@ if(AIDIN_HAND2_BUILD_EXAMPLES)
     03_lifecycle_walkthrough    # 2. Lifecycle
     04_homing                   # 3. Homing
     05_max_effort               # 4. Control settings
-    06_position_controller
-    07_impedance_controller
-    08_idle                     # 5. Command
-    09_joint_position
+    09_joint_position           # 5. Command
     10_joint_impedance
     11_actuator_position
     12_actuator_effort
@@ -313,6 +328,7 @@ if(AIDIN_HAND2_BUILD_EXAMPLES)
     19_external_client
     20_exit_on_failure
     21_motion_sequence
+    22_hand_console             # All chapters on one screen
     basic_control
   )
   foreach(example IN LISTS AIDIN_HAND2_EXAMPLES)
@@ -367,11 +383,11 @@ configure_package_config_file(
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/aidin_hand2
 )
 
-# 0.x treats a minor bump as breaking
+# From 1.0 only a major bump is breaking
 write_basic_package_version_file(
   ${CMAKE_CURRENT_BINARY_DIR}/aidin_hand2ConfigVersion.cmake
   VERSION ${PROJECT_VERSION}
-  COMPATIBILITY SameMinorVersion
+  COMPATIBILITY SameMajorVersion
 )
 
 install(

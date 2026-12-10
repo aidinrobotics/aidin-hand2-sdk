@@ -1,18 +1,13 @@
-// Purpose: the HomingSequence phase order (Enable, Disable, ReEnable, PushToHardStop,
-//          SwitchToHomingMode, SetHome) and its success and failure verdicts, on synthetic
-//          StateFrames with no transport or hardware
-// Method: the control word mode step() returns tells which phase is running, and the next rx is
-//         the one a hand would send in it. The timing constants and tests are pinned to
-//         homing_sequence.cpp
+// HomingSequence: the phase order and the success and failure outcomes
+// Driven by synthetic StateFrames, no transport
 
 #include <cstdint>
 #include <cstdio>
 
-#include <aidin_hand2/types/description.hpp>  // kActuatorCount
-
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "hand_core/comms/state_machine/cia402.hpp"
 #include "hand_core/comms/state_machine/homing_sequence.hpp"
+#include "types/capacity.hpp"  // kActuatorCount
 
 namespace
 {
@@ -29,7 +24,7 @@ using aidin_hand2::ControlWordMode;
 using aidin_hand2::kActuatorCount;
 namespace canfd = aidin_hand2::canfd;
 
-// CiA402 state bits: enabled is Ready, SwitchedOn and OperationEnabled, switched on lacks bit2
+// Status words the synthetic hand reports
 constexpr std::uint16_t kEnabled    = aidin_hand2::status_word::kReadyToSwitchOn |
                                       aidin_hand2::status_word::kSwitchedOn |
                                       aidin_hand2::status_word::kOperationEnabled;   // 0x07
@@ -48,17 +43,16 @@ canfd::StateFrames make_rx(std::uint16_t status_word, std::int32_t velocity)
   return rx;
 }
 
-// The status words fed during SetHome, by the number of SetHome cycles so far
+// What the hand reports during SetHome
 enum class TriggerPolicy { Succeed, Timeout, Error };
 
-// Drives the sequence with an adaptive rx: SwitchOn (Disable) gets Switched On, Homing (SetHome)
-// gets bit12 or bit13 by policy, and every other mode gets enabled at rest
+// Feeds each cycle the rx a hand sends for the mode step() returned
 void drive(HomingSequence& seq, TriggerPolicy policy)
 {
   canfd::CommandFrames out{};
   canfd::StateFrames rx = make_rx(kEnabled, 0);
   int trigger_cycle = 0, guard = 0;
-  // Room for the time based enable window (2000), PushToHardStop (2000) and SwitchToHomingMode (1000)
+  // Guard above the cycle limits of all six phases combined
   while (seq.is_active() && guard++ < 12000) {
     const ControlWordMode mode = seq.step(rx, out);
     if (mode == ControlWordMode::SwitchOn) {
@@ -67,7 +61,7 @@ void drive(HomingSequence& seq, TriggerPolicy policy)
       ++trigger_cycle;
       std::uint16_t sw = kEnabled;  // bit12 starts at 0, homing in progress
       if (policy == TriggerPolicy::Succeed && trigger_cycle >= 3) sw |= kAttained;   // 0 to 1 edge
-      if (policy == TriggerPolicy::Error   && trigger_cycle >= 3) sw |= kHomingErr;  // error after progress
+      if (policy == TriggerPolicy::Error   && trigger_cycle >= 3) sw |= kHomingErr;
       rx = make_rx(sw, 0);
     } else {
       rx = make_rx(kEnabled, 0);  // Enable, ReEnable, PushToHardStop, SwitchToHomingMode
@@ -105,8 +99,7 @@ int main()
     check(count_problem(seq) == 0, "success: no failed actuator");
   }
 
-  // One pass: the homing trigger is seen once, with no second origin. Backing off the hard stop
-  // belongs to the hold command after homing, so the sequence ends on one origin
+  // One pass: SetHome runs once, with no second origin
   {
     HomingSequence seq;
     seq.start();
@@ -146,8 +139,7 @@ int main()
     check(count_problem(seq) == (int)kActuatorCount, "enable timeout: every actuator failed");
   }
 
-  // Every actuator not disabled has to enable: four of them (7 to 10) never do, so homing fails
-  // in Enable naming exactly those four
+  // Some actuators never enable: EnableTimeout names exactly those
   {
     HomingSequence seq; seq.start();
     const bool dead[kActuatorCount] = {false,false,false,false,false,false,false,

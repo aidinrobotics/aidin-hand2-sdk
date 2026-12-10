@@ -1,12 +1,5 @@
-// Purpose: the HomingSequence paths homing_sequence_test does not cover, on synthetic StateFrames
-//   1) DisableTimeout: the Disable phase never leaves Operation Enabled and times out
-//   2) start(disabled): an explicitly disabled actuator takes no part in any phase
-//   3) cancel(): cancelling mid way leaves the documented end state, InProgress kept and neither
-//      active nor succeeded
-//   4) The diagnostic accessors after a failure (current_phase, failed_phase)
-// Method: the control word mode step() returns tells which phase is running, and the next rx
-//   (status word, velocity) is fed as a hand would send it, the make_rx and mode adaptive rx
-//   pattern of homing_sequence_test
+// HomingSequence paths homing_sequence_test does not cover
+// DisableTimeout, a disabled mask, cancel() and the accessors after a failure
 
 #include <array>
 #include <cstddef>
@@ -14,11 +7,10 @@
 #include <cstdio>
 #include <cstring>
 
-#include <aidin_hand2/types/description.hpp>  // kActuatorCount
-
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "hand_core/comms/state_machine/cia402.hpp"
 #include "hand_core/comms/state_machine/homing_sequence.hpp"
+#include "types/capacity.hpp"  // kActuatorCount
 
 namespace
 {
@@ -36,7 +28,7 @@ using aidin_hand2::ControlWordMode;
 using aidin_hand2::kActuatorCount;
 namespace canfd = aidin_hand2::canfd;
 
-// CiA402 state bits, pinned as in homing_sequence_test
+// Status words the synthetic hand reports
 constexpr std::uint16_t kEnabled    = aidin_hand2::status_word::kReadyToSwitchOn |
                                       aidin_hand2::status_word::kSwitchedOn |
                                       aidin_hand2::status_word::kOperationEnabled;   // 0x07
@@ -54,8 +46,7 @@ canfd::StateFrames make_rx(std::uint16_t status_word, std::int32_t velocity)
   return rx;
 }
 
-// A healthy actuator's next status word by mode, the success policy of homing_sequence_test:
-// SwitchOn (Disable) leaves Operation Enabled, Homing (SetHome) attains after 3 cycles
+// A healthy actuator's next status word for the mode step() returned
 std::uint16_t live_status_for(ControlWordMode mode, int& trigger_cycle)
 {
   if (mode == ControlWordMode::SwitchOn) return kSwitchedOn;
@@ -63,7 +54,7 @@ std::uint16_t live_status_for(ControlWordMode mode, int& trigger_cycle)
     ++trigger_cycle;
     return (trigger_cycle >= 3) ? (kEnabled | kAttained) : kEnabled;
   }
-  trigger_cycle = 0;  // reset between triggers, so the next 0 to 1 edge is made again
+  trigger_cycle = 0;  // each SetHome entry gets a fresh 0 to 1 edge
   return kEnabled;
 }
 
@@ -78,9 +69,7 @@ int count_problem(const HomingSequence& seq)
 
 int main()
 {
-  // (1) DisableTimeout: every actuator stays Operation Enabled in Disable, so
-  //     no_present_operation_enabled never holds and the phase times out
-  //     (4) The accessors are checked at that failure too
+  // DisableTimeout: every actuator stays Operation Enabled through Disable
   {
     HomingSequence seq; seq.start();
     canfd::CommandFrames out{};
@@ -90,7 +79,7 @@ int main()
     while (seq.is_active() && guard++ < 12000) {
       const ControlWordMode mode = seq.step(rx, out);
       if (mode == ControlWordMode::SwitchOn) reached_disable = true;
-      // Operation Enabled in every phase, so Disable can never complete
+      // Operation Enabled in every phase, Disable included
       rx = make_rx(kEnabled, 0);
     }
     check(reached_disable, "DisableTimeout: the Disable phase was reached");
@@ -99,16 +88,14 @@ int main()
     // Every actuator that stayed Operation Enabled is the cause
     check(count_problem(seq) == (int)kActuatorCount, "DisableTimeout: every actuator failed");
 
-    // (4) The accessors
+    // Accessors after the failure
     check(seq.current_phase() == HomingPhase::Disable, "accessors: current_phase is Disable at the failure");
     check(seq.failed_phase() == HomingPhase::Disable, "accessors: failed_phase is Disable");
     check(std::strcmp(aidin_hand2::homing_phase_label(seq.failed_phase()), "(2/6) Disable") == 0,
           "accessors: the label of the failed phase");
   }
 
-  // (2) An explicit disabled mask on 2 and 5: those two report kEnabled throughout, yet take no
-  //     part. present_ has no public accessor, so the exclusion is checked through the push effort,
-  //     which fill_homing_command never sends to an actuator not taking part
+  // Disabled mask: the disabled actuators report enabled but never get effort
   {
     std::array<bool, kActuatorCount> disabled{};
     disabled[2] = true;
@@ -137,12 +124,12 @@ int main()
     check(count_problem(seq) == 0, "disabled mask: no failed actuator on success");
   }
 
-  // (3) cancel(): inactive at once, the outcome stays InProgress and is no success
+  // cancel(): inactive at once, the outcome stays InProgress and is no success
   {
     HomingSequence seq; seq.start();
     canfd::CommandFrames out{};
     const canfd::StateFrames rx = make_rx(kEnabled, 0);
-    for (int i = 0; i < 10; ++i) seq.step(rx, out);  // a few cycles, inside the enable window
+    for (int i = 0; i < 10; ++i) seq.step(rx, out);  // a few cycles, before any timeout
     check(seq.is_active(), "cancel: active before");
     seq.cancel();
     check(!seq.is_active(), "cancel: inactive after");

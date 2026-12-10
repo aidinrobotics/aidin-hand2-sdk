@@ -30,7 +30,7 @@ Hand HandManager::create(const HandConfig& config)
 {
   return guard_boundary(config.hand_side, "create hand", [&] {
     // interface_name, hand_side and hand_model are checked by the HandConfig constructor
-    // A hand_model changed since then throws E103 here, before a core is made and kept
+    // A hand_model changed after that throws kHandModelInvalid here, before a core is made
     const HandDescription* description = find_description(config.hand_model);
     if (description == nullptr) {
       throw Exception(config.hand_side, error_code::kHandModelInvalid,

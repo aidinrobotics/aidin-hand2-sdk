@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include <aidin_hand2/types/config.hpp>
@@ -11,16 +12,24 @@
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "hand_core/comms/canfd/transport.hpp"
 #include "hand_core/comms/state_machine/homing_sequence.hpp"
+#include "hand_core/comms/tick_sync.hpp"
+#include "types/hand_snapshot.hpp"
 #include "types/status.hpp"
 
 namespace aidin_hand2
 {
 
 // What write() puts in the control word
-//   Control     the enable ladder, or the homing sequence while it runs
-//   QuickStop   0x02 to every actuator, cancelling a running homing
-//   ClearError  the ladder's fault reset to a faulted actuator, Shutdown to the rest
-enum class TransmitMode { Control, QuickStop, ClearError };
+enum class TransmitMode {
+  // The enable ladder, or the homing sequence while it runs
+  Control,
+
+  // Quick stop to every actuator, cancelling a running homing
+  QuickStop,
+
+  // The ladder's fault reset to a faulted actuator, Shutdown to the rest
+  ClearError
+};
 
 // Owns the Transport that moves frames and the Protocol that gives them meaning
 // It activates the communication, while HandCore owns the typed commands and the loop
@@ -28,11 +37,10 @@ class HandComms {
  public:
   // -------------------------------- Lifetime --------------------------------
 
-  // actuator_count is the hand model's, the bound of disabled_actuators
+  // actuator_count bounds disabled_actuators, an index outside it dropped with a warning
   HandComms(HandConfig config, std::size_t actuator_count);
   ~HandComms();
 
-  // Transport cannot move and HandCore holds this by value, so neither copy nor move is allowed
   HandComms(const HandComms&) = delete;
   HandComms& operator=(const HandComms&) = delete;
   HandComms(HandComms&&) = delete;
@@ -40,9 +48,8 @@ class HandComms {
 
   // ----------------------------- Communication ------------------------------
 
-  // Makes frames flow, without enabling any drive: opens the socket, installs the filters, checks
-  // that no other master commands the hand and sets the TX headers, rolling back a partial open
-  // An interface_name of "auto" scans the CAN interfaces for the one this side is wired to
+  // Makes frames flow without enabling any drive, resolving "auto" first (blocking)
+  // Fails when another master is commanding the hand, and stays inactive on any failure
   [[nodiscard]] Status activate();
 
   // Safe to call repeatedly
@@ -62,8 +69,7 @@ class HandComms {
 
   // -------------------------------- RT path ---------------------------------
 
-  // Called every cycle, so these return false instead of a Status: building a message allocates
-  // Turning a failure into a sentence is the non-RT side's job
+  // Called every cycle, these never allocate and report a failure as a plain false
 
   // Starts the homing sequence, which write() then drives, false while not active
   [[nodiscard]] bool start_homing();
@@ -72,9 +78,17 @@ class HandComms {
   [[nodiscard]] bool read(HandSnapshot& hand_state, ActuatorStatus& actuator_status);
 
   // The control word comes from the internal state machine in the given mode
-  // False while not active or when a frame was not sent, with last_transmit_errno() telling why
+  // False while not active or when a send failed, last_transmit_errno() saying why
+  // Each call is one cycle of the transmit window, which counts it when every frame due went out
+  // The control word is due only while it changes or a drive has not reached its state
   [[nodiscard]] bool write(const canfd::CommandFrames& command_frames,
                            TransmitMode mode = TransmitMode::Control);
+
+  // Puts the command back to Inactive, for a cycle that does not call write()
+  void reset_transmit_tracker() noexcept;
+
+  // Whether write() has been called and nothing went out for more than loss_cycles calls
+  [[nodiscard]] bool transmit_lost(std::uint32_t loss_cycles) const noexcept;
 
   // Whether every enabled actuator reached quick stop, which is what stop() waits on
   [[nodiscard]] bool quick_stop_attained() const noexcept;
@@ -82,29 +96,41 @@ class HandComms {
   // Whether this actuator still has to confirm the quick stop
   [[nodiscard]] bool quick_stop_pending(std::size_t actuator_index) const noexcept;
 
-  // Whether the enable settled: every fault-free actuator reached Operation Enabled and at least
-  // one did. A faulted actuator is left to the fault reset ladder instead of being waited for
+  // Whether the enable settled, as status_word::enable_settled() defines it
   [[nodiscard]] bool drives_enabled() const noexcept;
 
   // Frames that arrived at least once in this session, bit i is canfd::StateFrame i
   [[nodiscard]] std::uint16_t frames_seen() const noexcept { return frames_seen_; }
 
-  // Frames seen before that have now been silent for more than loss_cycles read() calls
-  [[nodiscard]] std::uint16_t frames_lost(std::uint32_t loss_cycles) const noexcept;
+  // Frames seen before that have now been silent for more than loss_cycles read() calls,
+  // 0x124 (the status words) for more than status_word_loss_cycles
+  [[nodiscard]] std::uint16_t frames_lost(std::uint32_t loss_cycles, std::uint32_t status_word_loss_cycles) const noexcept;
 
-  // Per frame, 0 never arrived, -1 lost as frames_lost() counts it, otherwise the mean arrival
-  // interval in ms, cycle_ms being one read() call
-  void fill_link_health(std::array<float, kFrameCapacity>& link, std::uint32_t loss_cycles, float cycle_ms) const noexcept;
+  // Per frame and for the command, the status and the ms between the last two arrivals or sends
+  // loss_cycles and status_word_loss_cycles as in frames_lost()
+  void fill_comms_health(CommsHealthSnapshot& health, std::uint32_t loss_cycles,
+                         std::uint32_t status_word_loss_cycles) const noexcept;
 
-  // ConflictingCommand once another master's command arrived in this session, otherwise Decoded
+  // ConflictingCommand once another master's command arrived this session, else Decoded
   [[nodiscard]] canfd::DecodeResult last_receive_anomaly() const noexcept { return last_receive_anomaly_; }
 
-  // errno of the last failed TX, 0 when the reason is unknown
+  // read() calls since another master's command last arrived, 0 = in the last read()
+  // UINT32_MAX while none has arrived this session
+  [[nodiscard]] std::uint32_t cycles_since_conflicting_command() const noexcept
+  {
+    return cycles_since_conflicting_command_;
+  }
+
+  // errno of the last failed TX, 0 when none failed or the cause is unknown
   [[nodiscard]] int last_transmit_errno() const noexcept { return last_transmit_errno_; }
+
+  // The hand tick as read() saw it, which the loop schedules its wakeups from
+  [[nodiscard]] TickSync& tick_sync() noexcept { return tick_sync_; }
+  [[nodiscard]] const TickSync& tick_sync() const noexcept { return tick_sync_; }
 
   // --------------------------------- Homing ---------------------------------
 
-  // start_homing() starts the sequence, write() drives it, and is_homing() drops to false when it ends
+  // True from start_homing() until the sequence ends or is cancelled
   [[nodiscard]] bool is_homing() const noexcept;
 
   // Why it ended, and how far it had got
@@ -114,25 +140,67 @@ class HandComms {
   // Actuators that caused the last failure, all false on success
   [[nodiscard]] const std::array<bool, kActuatorCount>& last_homing_failed_actuators() const noexcept;
 
-  // Phase it stopped in
+  // Phase the last failure happened in
   [[nodiscard]] HomingPhase last_homing_failure_phase() const noexcept;
 
  private:
+  // ------------------------------ Link tracker ------------------------------
+
+  // The loss count and the last interval, for one frame or for the command
+  class LinkTracker {
+   public:
+    // Starts the loss count without an event, a no-op once started
+    void arm() noexcept;
+
+    // One call passes
+    void advance() noexcept;
+
+    // An event at time_ns, on one clock per tracker
+    void record(std::int64_t time_ns) noexcept;
+
+    // As before arm() or the first event
+    void reset() noexcept;
+
+    // Started and without an event for more than loss_cycles calls
+    [[nodiscard]] bool lost(std::uint32_t loss_cycles) const noexcept;
+
+    [[nodiscard]] CommsStatus status(std::uint32_t loss_cycles) const noexcept;
+
+    // ms between the last two events, NaN unless Ok with two events seen
+    [[nodiscard]] float interval_ms(std::uint32_t loss_cycles) const noexcept;
+
+   private:
+    // The last event's time, and the gap to the one before it, -1 before two events
+    std::int64_t last_ns_{0};
+    std::int64_t interval_ns_{-1};
+
+    // Calls since the last event or arm(), reset to 0 by an event
+    std::uint32_t cycles_since_{0};
+
+    bool armed_{false};
+    bool seen_{false};
+  };
+
   // -------------------------------- Internal --------------------------------
 
   // Guards start_homing, read and write
   [[nodiscard]] bool is_active() const noexcept { return transport_.is_open(); }
 
-  // Walks the CAN interfaces for one carrying this side's state frames and pins
-  // config_.interface_name to it, failing with InterfaceUnavailable when none does
+  // Pins config_.interface_name to the first CAN interface that decodes this side's frames
+  // E308 when there is no CAN interface, E309 when none decodes
   [[nodiscard]] Status discover_interface();
 
-  // Resets the frame's age and folds the arrival into its mean interval
-  void record_arrival(canfd::StateFrame frame) noexcept;
+  // Resets the frame's age and records its kernel receive time
+  void record_arrival(canfd::StateFrame frame, std::int64_t received_ns) noexcept;
+
+  // Ages every receive tracker by one cycle, once per cycle before its arrivals are recorded
+  void advance_receive_trackers() noexcept;
+
+  // Drains the RX queue into rx_frames_
+  void drain_receive_queue();
 
   // ------------------------------- Variables --------------------------------
 
-  // Always set in the constructor init list, since HandConfig has no default constructor
   HandConfig config_;
 
   // config_.disabled_actuators spread into a per-actuator lookup, fixed after construction
@@ -146,30 +214,30 @@ class HandComms {
   // Latest decode, which is what the control word state machine reads
   canfd::StateFrames rx_frames_{};
 
-  // Previous control word per actuator, needed for the fault reset rising edge
+  // Control word per actuator last sent, needed for the fault reset rising edge and to skip a repeat
   std::array<std::uint16_t, kActuatorCount> last_control_word_{};
 
-  // Only an actuator seen with bit5 high may later count a bit5 low as quick stop reached,
-  // so a zeroed or never received status word cannot be mistaken for one
+  // Seen with bit5 high, before which a bit5 low does not count as quick stop reached
   std::array<bool, kActuatorCount> quick_stop_seen_high_{};
 
   HomingSequence homing_;
 
-  // Per state frame: read() calls since it last arrived, reset to 0 by an arrival
-  std::array<std::uint32_t, canfd::kStateFrameCount> cycles_since_frame_{};
+  // Per state frame, its arrivals over the read() calls, on CLOCK_REALTIME
+  std::array<LinkTracker, canfd::kStateFrameCount> receive_trackers_{};
 
-  // Per state frame: a window opens at the first arrival and closes after kLinkWindowCycles,
-  // its cycles over its arrivals being the mean interval
-  std::array<std::uint32_t, canfd::kStateFrameCount> window_cycles_{};
-  std::array<std::uint32_t, canfd::kStateFrameCount> window_arrivals_{};
-  std::array<float, canfd::kStateFrameCount>         mean_interval_cycles_{};
+  // The sends that went out over the write() calls, armed by the first write(), on steady_clock
+  LinkTracker transmit_tracker_{};
 
-  // Bit i is canfd::StateFrame i, frames_averaged_ once a frame's first window has closed
+  // Bit i is canfd::StateFrame i
   std::uint16_t frames_seen_{0};
-  std::uint16_t frames_averaged_{0};
 
   canfd::DecodeResult last_receive_anomaly_{canfd::DecodeResult::Decoded};
+  std::uint32_t cycles_since_conflicting_command_{UINT32_MAX};
   int last_transmit_errno_{0};
+
+  // Fed by read() with each 0x121 arrival
+  TickSync tick_sync_{};
+
 };
 
 }  // namespace aidin_hand2

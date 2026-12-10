@@ -24,7 +24,7 @@ namespace detail
   return "[E" + std::to_string(code) + "] " + message;
 }
 
-// "[left] " or "[right] ", in front of every message about one hand, log line or exception
+// "[left] " or "[right] ", in front of every message about one hand
 [[nodiscard]] constexpr const char* hand_prefix(HandSide side) noexcept
 {
   return side == HandSide::Left ? "[left] " : "[right] ";
@@ -34,7 +34,7 @@ namespace detail
 
 // --------------------------------- Exception --------------------------------
 
-// Thrown by every public call
+// Thrown by a failed public call, except the set_*() calls and reset_tactile_bias() that return false
 class AIDIN_HAND2_EXPORT Exception : public std::runtime_error {
  public:
   // An SDK failure, whose what() is "[E<code>] <message>"
@@ -60,13 +60,17 @@ class AIDIN_HAND2_EXPORT Exception : public std::runtime_error {
   std::uint16_t code_{0};
 };
 
-// True for a failure that reconnecting may fix once its cause is fixed: E3xx, E401, E403 and E404
-// Looks only at the code and changes nothing, the caller decides whether and when to reconnect
-[[nodiscard]] inline bool can_reconnect(const Exception& error) noexcept
+// True for a failure reconnecting may fix once its cause is fixed
+// Looks only at the code: E3xx, E401, E403 and E404
+[[nodiscard]] inline bool can_reconnect(std::uint16_t code) noexcept
 {
-  const std::uint16_t code = error.code();
   return code / 100 == 3 || code == error_code::kNoFirstFrame || code == error_code::kReceiveLost ||
          code == error_code::kTransmitFailed;
+}
+
+[[nodiscard]] inline bool can_reconnect(const Exception& error) noexcept
+{
+  return can_reconnect(error.code());
 }
 
 }  // namespace aidin_hand2

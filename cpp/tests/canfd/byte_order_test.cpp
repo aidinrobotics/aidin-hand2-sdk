@@ -1,7 +1,5 @@
-// 목적: Protocol의 CAN payload 직렬화가 (1) little-endian, (2) 한 frame 안 두 영역
-//       (statusword=status+error, effort=target+max) 레이아웃을 지키는지 검증.
-// 방법: shift 기반 LE 오라클로 frame 바이트를 만들거나 읽어, decode/encode 결과와 대조한다.
-//       (라이브러리는 memcpy로 직렬화 → LE host에서만 오라클과 일치)
+// Protocol payload byte order and the two sections of status word and effort frames
+// Holds on a little endian host only
 
 #include <linux/can.h>
 
@@ -24,7 +22,7 @@ void check(bool ok, const char* what)
   }
 }
 
-// shift 기반 LE 오라클 (라이브러리 memcpy와 독립).
+// Shift based LE oracle, independent of the library memcpy
 void put_le16(std::uint8_t* b, std::uint16_t v) { b[0] = std::uint8_t(v); b[1] = std::uint8_t(v >> 8); }
 void put_le32(std::uint8_t* b, std::int32_t s)
 {
@@ -46,9 +44,9 @@ int main()
   using namespace aidin_hand2::canfd;
 
   Protocol protocol(HandSide::Left);
-  const auto filters = protocol.rx_filters();  // [0]=position, [3]=status_word (rx_filters 순서)
+  const auto filters = protocol.rx_filters();  // [0] position, [3] status_word
 
-  // 1) decode: position frame이 LE int32을 읽는가.
+  // 1) decode: the position frame reads LE int32
   {
     canfd_frame rx{};
     rx.can_id = filters[0].can_id;
@@ -56,11 +54,11 @@ int main()
     put_le32(rx.data, 0x01020304);
     StateFrames sf{};
     check(protocol.decode(rx, sf) == DecodeResult::Decoded, "decode position: result");
-    // position 은 드라이브 원점 그대로다.
+    // position is taken as is, in the drive's origin
     check(sf.actual_position[0] == 0x01020304, "decode position: LE int32");
   }
 
-  // 2) decode: statusword frame의 두 영역 — status(0~31B), error(32~63B).
+  // 2) decode: the status word frame, status in bytes 0-31 and error in 32-63
   {
     canfd_frame rx{};
     rx.can_id = filters[3].can_id;
@@ -73,7 +71,7 @@ int main()
     check(sf.error_code[0]  == 0x2310, "decode statusword: error section");
   }
 
-  // 3) encode: target_position LE int32 + effort 두 영역 target(0~31B)/max(32~63B).
+  // 3) encode: target_position LE int32, effort target in bytes 0-31 and max in 32-63
   {
     CommandFrames cf{};
     cf.target_position[0] = 0x0A0B0C0D;
@@ -87,7 +85,7 @@ int main()
     check(get_le16(tx.target_effort.data + 32) == 0x3344, "encode effort: max section");
   }
 
-  // 4) encode scatter: SDK actuator i 의 값이 wire 슬롯 i 로 순서대로 나간다 (identity).
+  // 4) encode scatter: SDK actuator i goes to wire slot i
   {
     CommandFrames cf{};
     for (std::size_t i = 0; i < kActuatorCount; ++i)
@@ -101,8 +99,7 @@ int main()
     check(ok, "encode scatter: SDK i -> wire slot i");
   }
 
-  // 5) round-trip: encode 한 wire 바이트를 그대로 decode 하면 SDK 순서가 보존된다
-  //    (encode/decode 가 같은 순서로 scatter/gather 하므로 왕복은 identity).
+  // 5) round trip: decoding the encoded wire bytes keeps the SDK order
   {
     CommandFrames cf{};
     for (std::size_t i = 0; i < kActuatorCount; ++i)

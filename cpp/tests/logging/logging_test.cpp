@@ -1,11 +1,5 @@
-// Purpose: logging wiring, the public functions, the run's log file, the callback record and the
-//   line format
-//   1) The file: one per run under set_log_directory(), named <program>_<time>_<pid>.log
-//   2) The callback: LogRecord fields, the message without the prefix the file shows
-//   3) log_at(): the record keeps the time it was given
-//   4) The callback is replaced and cleared, and set_log_to_file(false) stops the file
-//   5) A folder that cannot be written is one warning, not an exception
-// Method: the formatted line is read back from the file, which always keeps Debug
+// Logging: the run's log file and its line format, the callback record, log_at() and the refusal log
+// A folder that cannot be written is one warning, not an exception
 
 #include <unistd.h>
 
@@ -59,7 +53,7 @@ int main()
   std::filesystem::remove_all(directory);
   set_log_directory(directory.string());
 
-  // 1) The file
+  // The log file
   log_info(HandSide::Left, "lifecycle sample");
   log_warn(HandSide::Left, 504, "coded warning sample");
   flush_log();
@@ -77,7 +71,7 @@ int main()
   check(content.find("[left] [E504] coded warning sample") != std::string::npos,
         "coded warning = [side] [E<code>] message");
 
-  // 2) The callback record
+  // The callback record
   std::vector<LogRecord> received;
   set_log_callback([&received](const LogRecord& record) { received.push_back(record); });
   const auto before = std::chrono::system_clock::now();
@@ -95,7 +89,7 @@ int main()
     check(received[1].code == 403 && received[1].message == "callback warn sample", "code apart from the message");
   }
 
-  // 3) log_at() keeps the time it was given
+  // log_at() keeps the time it was given
   received.clear();
   const std::int64_t given = 1'700'000'000'123'456'789;
   log_at(LogLevel::Info, given, HandSide::Left, 0, "timed sample");
@@ -103,7 +97,35 @@ int main()
             std::chrono::duration_cast<std::chrono::nanoseconds>(received[0].time.time_since_epoch()).count() == given,
         "log_at() keeps its time");
 
-  // 4) Replaced, cleared, and the file switched off
+  // take_rejection(): a new code at once, the same code once per 10 s with the count left out
+  constexpr std::int64_t kSecond = 1'000'000'000;
+  RejectionLog rejections;
+  std::uint64_t left_out = 99;
+  int taken = 0;
+  for (std::int64_t i = 0; i < 5000; ++i) {
+    if (take_rejection(rejections, kSecond + i * 2'000'000, 205, left_out)) ++taken;
+  }
+  check(taken == 1 && left_out == 0, "a refusal repeating at 500 Hz is taken once in 10 s");
+  check(take_rejection(rejections, 11 * kSecond, 205, left_out) && left_out == 4999,
+        "10 s later it is taken again with the count left out");
+  check(take_rejection(rejections, 11 * kSecond + 1, 403, left_out) && left_out == 0,
+        "another code is taken at once");
+
+  // log_rejection(): the level from the code, the count after the message
+  std::vector<LogRecord> rejected;
+  set_log_callback([&rejected](const LogRecord& record) { rejected.push_back(record); });
+  log_rejection(HandSide::Left, 205, "cannot set command: not homed", 4999);
+  log_rejection(HandSide::Left, 107, "joint impedance stiffness", 0);
+  log_rejection(HandSide::Left, 207, "hand is destroyed", 0);
+  log_rejection(HandSide::Left, 901, "unexpected", 0);
+  check(rejected.size() == 4 && rejected[0].level == LogLevel::Info && rejected[0].code == 205 &&
+            rejected[0].message == "cannot set command: not homed (4999 more since the last line)",
+        "a hand that was not ready is info, with the count left out");
+  check(rejected.size() == 4 && rejected[1].level == LogLevel::Warn && rejected[1].message == "joint impedance stiffness" &&
+            rejected[2].level == LogLevel::Warn && rejected[3].level == LogLevel::Warn,
+        "a wrong argument, a destroyed hand and an unexpected failure are warnings");
+
+  // The callback replaced and cleared, and the file switched off
   std::vector<LogRecord> replaced;
   set_log_callback([&replaced](const LogRecord& record) { replaced.push_back(record); });
   log_info(HandSide::Left, "after replace");
@@ -119,7 +141,7 @@ int main()
   check(read_file(log_file).find("not in the file") == std::string::npos, "set_log_to_file(false) stops the file");
   set_log_to_file(true);
 
-  // 5) A folder that cannot be written
+  // A folder that cannot be written
   std::vector<LogRecord> warnings;
   set_log_callback([&warnings](const LogRecord& record) {
     if (record.level == LogLevel::Warn) warnings.push_back(record);

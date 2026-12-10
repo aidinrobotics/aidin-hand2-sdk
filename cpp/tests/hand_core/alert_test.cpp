@@ -1,13 +1,4 @@
-// Purpose: the Diagnostics::alert table, through the static HandCore::compute_alert()
-// No HandCore is built, the peer calls the function directly
-//   Error  Faulted, an issue on an actuator not disabled, a hand frame lost (-1) or still 0 after
-//          the settle time, an actuator not disabled and not enabled while Running
-//   Warn   an actuator error code with no issue, a tactile frame lost or still 0 after the settle
-//          time, a mean loop period of 3 ms or more
-//   None   everything else, and Disconnected always
-// The side the connection mode leaves out is not read, tactile for HandOnly and the hand for
-// TactileOnly
-// Method: change one field of a healthy Diagnostics at a time, Error wins over Warn
+// Diagnostics::alert for each field and connection mode
 
 #include <cstdio>
 
@@ -45,7 +36,7 @@ void check(bool ok, const char* what)
   }
 }
 
-// link_health is in canfd::StateFrame order, the hand frames before Thumb and the tactile frames from it
+// receive_status order: hand frames before StateFrame::Thumb, tactile frames from it
 std::size_t at(canfd::StateFrame frame) { return static_cast<std::size_t>(frame); }
 const std::size_t kFirstTactile = at(canfd::StateFrame::Thumb);
 
@@ -55,8 +46,12 @@ DiagnosticsSnapshot healthy(HandLifecycle lifecycle = HandLifecycle::Connected)
   DiagnosticsSnapshot d{};
   d.lifecycle = lifecycle;
   for (std::size_t frame = 0; frame < canfd::kStateFrameCount; ++frame) {
-    d.link_health[frame] = frame < kFirstTactile ? 2.0f : 10.0f;
+    d.comms_health.receive_status[frame] = CommsStatus::Ok;
+    d.comms_health.receive_interval_ms[frame] = frame < kFirstTactile ? 2.0f : 10.0f;
   }
+  const bool sending = lifecycle == HandLifecycle::Running;
+  d.comms_health.transmit_status[0] = sending ? CommsStatus::Ok : CommsStatus::Inactive;
+  if (sending) d.comms_health.transmit_interval_ms[0] = 2.0f;
   d.loop_health.period_ms = 2.0;
   for (ActuatorHealth& actuator : d.actuator_health) {
     actuator.enabled = lifecycle == HandLifecycle::Running;
@@ -64,7 +59,7 @@ DiagnosticsSnapshot healthy(HandLifecycle lifecycle = HandLifecycle::Connected)
   return d;
 }
 
-AlertContext context(ConnectionMode mode = ConnectionMode::HandAndTactile, bool settled = true)
+AlertContext context(ConnectionMode mode = ConnectionMode::TactileIncluded, bool settled = true)
 {
   AlertContext c{};
   c.connection_mode = mode;
@@ -81,7 +76,8 @@ void test_lifecycle()
   // Disconnected holds the values of the moment it closed and is still None
   DiagnosticsSnapshot d = healthy(HandLifecycle::Disconnected);
   d.actuator_health[3].issue = ActuatorIssue::NoResponse;
-  d.link_health[at(canfd::StateFrame::Position)] = -1.0f;
+  d.comms_health.receive_status[at(canfd::StateFrame::Position)] = CommsStatus::Lost;
+  d.comms_health.transmit_status[0] = CommsStatus::Failed;
   check(compute_alert(d, context()) == Alert::None, "Disconnected is None");
 }
 
@@ -136,14 +132,14 @@ void test_hand_frames()
 {
   for (std::size_t frame = 0; frame < kFirstTactile; ++frame) {
     DiagnosticsSnapshot lost = healthy();
-    lost.link_health[frame] = -1.0f;
+    lost.comms_health.receive_status[frame] = CommsStatus::Lost;
     check(compute_alert(lost, context()) == Alert::Error, "a lost hand frame is Error");
 
     DiagnosticsSnapshot never = healthy();
-    never.link_health[frame] = 0.0f;
+    never.comms_health.receive_status[frame] = CommsStatus::Inactive;
     check(compute_alert(never, context()) == Alert::Error, "a hand frame still missing after settling is Error");
-    check(compute_alert(never, context(ConnectionMode::HandAndTactile, false)) == Alert::None,
-          "a hand frame at 0 before settling is None");
+    check(compute_alert(never, context(ConnectionMode::TactileIncluded, false)) == Alert::None,
+          "an Inactive hand frame before settling is None");
     check(compute_alert(lost, context(ConnectionMode::TactileOnly)) == Alert::None,
           "TactileOnly does not read the hand frames");
   }
@@ -153,16 +149,16 @@ void test_tactile_frames()
 {
   for (std::size_t frame = kFirstTactile; frame < canfd::kStateFrameCount; ++frame) {
     DiagnosticsSnapshot lost = healthy();
-    lost.link_health[frame] = -1.0f;
+    lost.comms_health.receive_status[frame] = CommsStatus::Lost;
     check(compute_alert(lost, context()) == Alert::Warn, "a lost tactile frame is Warn");
 
     DiagnosticsSnapshot never = healthy();
-    never.link_health[frame] = 0.0f;
+    never.comms_health.receive_status[frame] = CommsStatus::Inactive;
     check(compute_alert(never, context()) == Alert::Warn, "a tactile frame still missing after settling is Warn");
-    check(compute_alert(never, context(ConnectionMode::HandAndTactile, false)) == Alert::None,
-          "a tactile frame at 0 before settling is None");
-    check(compute_alert(lost, context(ConnectionMode::HandOnly)) == Alert::None,
-          "HandOnly does not read the tactile frames");
+    check(compute_alert(never, context(ConnectionMode::TactileIncluded, false)) == Alert::None,
+          "an Inactive tactile frame before settling is None");
+    check(compute_alert(lost, context(ConnectionMode::TactileExcluded)) == Alert::None,
+          "TactileExcluded does not read the tactile frames");
   }
 }
 
@@ -188,11 +184,24 @@ void test_error_wins()
 {
   DiagnosticsSnapshot d = healthy(HandLifecycle::Running);
   d.loop_health.period_ms = 5.0;
-  d.link_health[at(canfd::StateFrame::Thumb)] = -1.0f;
+  d.comms_health.receive_status[at(canfd::StateFrame::Thumb)] = CommsStatus::Lost;
   d.actuator_health[4].actuator_error_code = ActuatorErrorCode::OverTemperatureError;
   check(compute_alert(d, context()) == Alert::Warn, "several Warn conditions are Warn");
-  d.link_health[at(canfd::StateFrame::StatusWord)] = -1.0f;
+  d.comms_health.receive_status[at(canfd::StateFrame::StatusWord)] = CommsStatus::Lost;
   check(compute_alert(d, context()) == Alert::Error, "Error wins over Warn");
+}
+
+void test_transmit()
+{
+  DiagnosticsSnapshot failed = healthy(HandLifecycle::Running);
+  failed.comms_health.transmit_status[0] = CommsStatus::Failed;
+  check(compute_alert(failed, context()) == Alert::Error, "a failed transmit is Error");
+  check(compute_alert(failed, context(ConnectionMode::TactileOnly)) == Alert::Error,
+        "a failed transmit is Error in any connection mode");
+
+  DiagnosticsSnapshot idle = healthy(HandLifecycle::Connected);
+  idle.comms_health.transmit_status[0] = CommsStatus::Inactive;
+  check(compute_alert(idle, context()) == Alert::None, "an Inactive transmit while not sending is None");
 }
 
 }  // namespace
@@ -208,6 +217,7 @@ int main()
   test_tactile_only_ignores_actuators();
   test_loop_period();
   test_error_wins();
+  test_transmit();
   if (g_failures == 0) {
     std::printf("alert_test: PASS\n");
   }

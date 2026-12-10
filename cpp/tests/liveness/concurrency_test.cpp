@@ -1,19 +1,4 @@
-// Purpose: lifecycle calls on one hand from several threads at once, on the link-time mock
-// transport (Drives mode) the liveness test also uses
-//
-// Each scenario runs in a forked child, so an abnormal end such as std::terminate counts as that
-// scenario's failure and the next one starts from a clean mock
-//
-// Scenarios:
-//   A. Two connect() at once: both succeed, one connecting and one finding it connected
-//   B. disconnect() while run() waits for the enable: run() fails soon after, and connect() works
-//      again afterwards
-//   C. destroy() and disconnect() at once: the process survives
-//   D. stop() during home(): home() returns E203 soon after and stop() succeeds
-//   E. A Faulted the RT thread stored survives a later transition_to() from the user thread
-//
-// Convention: anonymous namespace, check(bool, const char*) with g_failures, main prints PASS and
-// returns the failure count
+// Lifecycle calls on one hand from several threads at once, on the mock transport
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -25,11 +10,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <string>
 #include <thread>
 
 #include <aidin_hand2/hand/hand.hpp>
 #include <aidin_hand2/hand/hand_manager.hpp>
+#include <aidin_hand2/logging/logging.hpp>
 #include <aidin_hand2/types/config.hpp>
+#include <aidin_hand2/types/diagnostics.hpp>
 #include <aidin_hand2/types/error.hpp>
 
 #include "hand_core/hand_core.hpp"
@@ -38,7 +26,7 @@
 namespace aidin_hand2::test
 {
 
-// The single-writer rule is checked on the core itself, because the race window is a few instructions
+// Direct access to the core's lifecycle for the single-writer check
 struct HandCoreTestPeer {
   static void set_observed(HandCore& core, HandLifecycle lifecycle) { core.lifecycle_.store(lifecycle); }
   static void transition_to(HandCore& core, HandLifecycle next) { core.transition_to(next); }
@@ -75,18 +63,19 @@ double elapsed_ms(Clock::time_point start)
 }
 
 // 0 = the call returned, otherwise the code it threw
-std::uint16_t code_of(const std::function<void()>& call)
+std::uint16_t code_of(const std::function<void()>& call, std::string* message = nullptr)
 {
   try {
     call();
   } catch (const Exception& error) {
+    if (message != nullptr) *message = error.what();
     return error.code() == 0 ? 1 : error.code();
   }
   return 0;
 }
 
-// Runs one scenario in a child, whose exit code is its failure count. A hang past `budget` or a
-// signal counts as one failure
+// Runs one scenario in a forked child, whose exit code is its failure count
+// A hang past budget_seconds or a signal counts as one failure
 void run_isolated(const char* name, void (*scenario)(), int budget_seconds = 20)
 {
   std::fflush(stdout);
@@ -132,7 +121,7 @@ void scenario_concurrent_connect()
 
   check(first == 0, "A: first connect() succeeds");
   check(second == 0, "A: overlapping connect() succeeds too, already connected");
-  check(hand.get_diagnostics().lifecycle == HandLifecycle::Connected, "A: the hand is Connected");
+  check(hand.get_lifecycle() == HandLifecycle::Connected, "A: the hand is Connected");
   manager.destroy(hand);
 }
 
@@ -146,10 +135,11 @@ void scenario_disconnect_during_run()
   check(code_of([&] { hand.connect(); }) == 0, "B: precondition, connect() succeeds");
 
   std::uint16_t run_code = 0;
+  std::string run_message;
   double run_returned_ms = 0.0;
   const Clock::time_point start = Clock::now();
   std::thread runner([&] {
-    run_code = code_of([&] { hand.run(); });
+    run_code = code_of([&] { hand.run(); }, &run_message);
     run_returned_ms = elapsed_ms(start);
   });
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -158,9 +148,9 @@ void scenario_disconnect_during_run()
   runner.join();
 
   check(disconnect_code == 0, "B: disconnect() succeeds");
-  check(run_code == error_code::kInterrupted, "B: the interrupted run() fails with E203");
+  check(run_code == 0, "B: the interrupted run() returns without an exception");
   check(run_returned_ms < disconnect_returned_ms + 500.0, "B: run() returns soon after disconnect()");
-  check(hand.get_diagnostics().lifecycle == HandLifecycle::Disconnected, "B: the hand is Disconnected");
+  check(hand.get_lifecycle() == HandLifecycle::Disconnected, "B: the hand is Disconnected");
 
   mock::set_drives_enable(true);
   check(code_of([&] { hand.connect(); }) == 0, "B: connect() works again afterwards");
@@ -197,12 +187,19 @@ void scenario_stop_during_home()
   HandManager manager;
   Hand hand = manager.create(make_config());
   check(code_of([&] { hand.connect(); }) == 0, "D: precondition, connect() succeeds");
+  std::atomic<bool> interrupt_logged{false};
+  set_log_callback([&](const LogRecord& record) {
+    if (record.level == LogLevel::Info && record.message == "home hand interrupted by a stop request") {
+      interrupt_logged.store(true);
+    }
+  });
 
   std::uint16_t home_code = 0;
+  std::string home_message;
   double home_returned_ms = 0.0;
   const Clock::time_point start = Clock::now();
   std::thread homer([&] {
-    home_code = code_of([&] { hand.home(); });
+    home_code = code_of([&] { hand.home(); }, &home_message);
     home_returned_ms = elapsed_ms(start);
   });
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -213,8 +210,94 @@ void scenario_stop_during_home()
 
   check(stop_code == 0, "D: stop() succeeds");
   check(stop_ms < 1000.0, "D: stop() is not held up by home()");
-  check(home_code == error_code::kInterrupted, "D: home() fails with E203");
+  check(home_code == 0, "D: the interrupted home() returns without an exception");
   check(home_returned_ms < 300.0 + stop_ms + 100.0, "D: home() returns soon after stop()");
+  check(hand.get_lifecycle() == HandLifecycle::Connected, "D: the hand is Connected");
+  Diagnostics diagnostics(hand.get_description());
+  hand.get_diagnostics(diagnostics);
+  check(diagnostics.homing_state != HomingState::Succeeded, "D: with no home position");
+  check(interrupt_logged.load(), "D: the interrupt is logged as home hand interrupted by a stop request");
+  set_log_callback(nullptr);
+  manager.destroy(hand);
+}
+
+// F. disconnect() while connect() waits for a silent hand
+void scenario_disconnect_during_connect()
+{
+  mock::set_mode(mock::Mode::Silence);
+  HandManager manager;
+  Hand hand = manager.create(make_config());
+
+  std::uint16_t connect_code = 0;
+  double connect_returned_ms = 0.0;
+  const Clock::time_point start = Clock::now();
+  std::thread connector([&] {
+    connect_code = code_of([&] { hand.connect(); });
+    connect_returned_ms = elapsed_ms(start);
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  const std::uint16_t disconnect_code = code_of([&] { hand.disconnect(); });
+  connector.join();
+
+  check(disconnect_code == 0, "F: disconnect() succeeds");
+  check(connect_code == 0, "F: the interrupted connect() returns without an exception");
+  check(connect_returned_ms < 1000.0, "F: connect() returns soon after disconnect(), not after its 10 s");
+  check(hand.get_lifecycle() == HandLifecycle::Disconnected, "F: the hand is Disconnected");
+  manager.destroy(hand);
+}
+
+// G. stop() while clear_fault() reconnects a faulted hand, the fault keeping its cause
+void scenario_stop_during_clear_fault()
+{
+  mock::set_mode(mock::Mode::Drives);
+  HandManager manager;
+  Hand hand = manager.create(make_config());
+  check(code_of([&] { hand.connect(); }) == 0, "G: precondition, connect() succeeds");
+  check(code_of([&] { hand.run(); }) == 0, "G: precondition, run() succeeds");
+  mock::set_frames(0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  check(hand.get_lifecycle() == HandLifecycle::Faulted, "G: precondition, the silent hand is Faulted");
+
+  std::uint16_t clear_code = 0;
+  std::thread clearer([&] { clear_code = code_of([&] { hand.clear_fault(); }); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  (void)code_of([&] { hand.stop(); });
+  clearer.join();
+
+  Diagnostics diagnostics(hand.get_description());
+  hand.get_diagnostics(diagnostics);
+  check(clear_code == 0, "G: the interrupted clear_fault() returns without an exception");
+  check(diagnostics.lifecycle == HandLifecycle::Faulted, "G: the hand stays Faulted");
+  check(diagnostics.error_code == error_code::kReceiveLost, "G: with the cause it had before, E403");
+  manager.destroy(hand);
+}
+
+// H. stop() while run() homes first
+void scenario_stop_during_auto_home()
+{
+  mock::set_mode(mock::Mode::Drives);
+  HandConfig config = make_config();
+  config.auto_home = true;
+  HandManager manager;
+  Hand hand = manager.create(config);
+  check(code_of([&] { hand.connect(); }) == 0, "H: precondition, connect() succeeds");
+  std::atomic<bool> interrupt_logged{false};
+  set_log_callback([&](const LogRecord& record) {
+    if (record.level == LogLevel::Info && record.message == "run hand interrupted by a stop request") {
+      interrupt_logged.store(true);
+    }
+  });
+
+  std::uint16_t run_code = 0;
+  std::thread runner([&] { run_code = code_of([&] { hand.run(); }); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  (void)code_of([&] { hand.stop(); });
+  runner.join();
+
+  check(run_code == 0, "H: the interrupted run() returns without an exception");
+  check(hand.get_lifecycle() == HandLifecycle::Connected, "H: the hand is Connected");
+  check(interrupt_logged.load(), "H: the interrupt is logged as run hand interrupted by a stop request");
+  set_log_callback(nullptr);
   manager.destroy(hand);
 }
 
@@ -236,6 +319,10 @@ int main()
   run_isolated("C destroy during disconnect", scenario_destroy_during_disconnect, 60);
   run_isolated("D stop during home", scenario_stop_during_home);
   run_isolated("E faulted not overwritten", scenario_faulted_not_overwritten);
+  run_isolated("F disconnect during connect", scenario_disconnect_during_connect);
+  run_isolated("G stop during clear_fault", scenario_stop_during_clear_fault);
+  run_isolated("H stop during auto home", scenario_stop_during_auto_home);
+
   if (g_failures == 0) {
     std::printf("concurrency_test: PASS\n");
   }

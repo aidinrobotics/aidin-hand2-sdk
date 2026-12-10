@@ -1,9 +1,4 @@
-// Purpose: the rules that fill HandState.commanded, no hardware
-//   Command source: target is the received command's target, setpoint the sent frame's setpoint
-//   Internal and None sources: a cycle the command did not apply, command_mode keeps the kind,
-//   target and setpoint are all NaN and setpoint_mode is None
-//   Idle has a NaN target, and once applied its setpoint is effort 0
-// No HandCore is built, fill_commanded() is static and the peer calls it directly
+// HandState.commanded as HandCore::fill_commanded() fills it for each source
 
 #include <array>
 #include <cmath>
@@ -119,7 +114,7 @@ void test_not_applied(CommandSource source, const std::string& name)
   check(all_nan(echo.setpoint), name + ": setpoint is NaN");
 }
 
-// Nothing of the previous cycle remains, a cycle not applied after an applied one reads NaN
+// A cycle not applied after an applied one reads NaN
 void test_not_applied_after_applied()
 {
   CommandedSnapshot echo{};

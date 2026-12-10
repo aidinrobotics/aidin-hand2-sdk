@@ -1,13 +1,4 @@
-// Purpose: the command input checks of HandCore and the [0, 2000] clamp of set_max_effort, black
-// box on the host with no socket opened
-//   is_command_valid: NaN and Inf dropped, ActuatorPosition outside int32 dropped, valid accepted
-//   set_controller_config: NaN, Inf and negative filter values refused, joint impedance defaults
-//   and range
-//   set_max_effort: in range kept, negative to 0, above 2000 to 2000, NaN and Inf refused
-//   max_effort() and the config getters: the defaults, then the last accepted value only
-// Method: is_command_valid is reached through set_command, behind check_allowed(SetCommand)
-// HandCoreTestPeer, a friend in hand_core.hpp, opens that gate with Running and homed
-// set_max_effort and set_controller_config have no gate and are called as they are
+// HandCore command and config input checks, the max effort clamp and the getters
 
 #include <array>
 #include <cmath>
@@ -28,14 +19,14 @@ namespace aidin_hand2::test
 {
 // Exposes only what this file needs
 struct HandCoreTestPeer {
-  // Running and homed, the precondition of check_allowed(SetCommand), no socket touched
+  // Running and homed, the precondition of check_allowed(SetCommand)
   static void open_command_gate(HandCore& core)
   {
     core.requested_lifecycle_.store(HandLifecycle::Running);
     core.lifecycle_.store(HandLifecycle::Running);
     core.homing_state_.store(HomingState::Succeeded);
   }
-  // Back to Disconnected, so the destructor has nothing to stop
+  // Ends in Disconnected, where the destructor has nothing to stop
   static void disconnected(HandCore& core)
   {
     core.requested_lifecycle_.store(HandLifecycle::Disconnected);
@@ -72,16 +63,22 @@ bool rejected(const Status& status, std::uint16_t code)
   return !status.ok() && status.code == code;
 }
 
-// set_command drops an invalid value with an ok Status and counts it in rejected_command_count
+std::uint64_t rejected_count(const HandCore& core)
+{
+  Diagnostics diagnostics;
+  core.diagnostics(diagnostics);
+  return diagnostics.rejected_command_count;
+}
+
+// An invalid value is refused with E112, counted in rejected_command_count
 template <class Command>
 bool dropped(HandCore& core, const Command& command)
 {
-  const std::uint64_t before = core.diagnostics().rejected_command_count;
+  const std::uint64_t before = rejected_count(core);
   const Status status = core.set_command(command);
-  return status.ok() && core.diagnostics().rejected_command_count == before + 1;
+  return rejected(status, error_code::kCommandValueInvalid) && rejected_count(core) == before + 1;
 }
 
-// Test 1: a valid command is accepted
 void test_valid_commands_accepted(HandCore& core)
 {
   {
@@ -102,7 +99,6 @@ void test_valid_commands_accepted(HandCore& core)
   }
 }
 
-// Test 2: NaN and Inf are dropped
 void test_non_finite_rejected(HandCore& core)
 {
   {
@@ -127,7 +123,7 @@ void test_non_finite_rejected(HandCore& core)
   }
 }
 
-// Test 3: set_controller_config, the joint position filter values are finite and not negative
+// Joint position filter values must be finite and not negative
 void test_controller_config_filter_rejected(HandCore& core)
 {
   constexpr std::uint16_t kInvalid = error_code::kJointPositionConfigInvalid;
@@ -155,8 +151,7 @@ void test_controller_config_filter_rejected(HandCore& core)
   }
 }
 
-// Test 4: set_controller_config, the joint impedance defaults and range
-// Defaults: stiffness 0.8, target filter on at 10 Hz
+// The joint impedance defaults and the accepted range
 void test_joint_impedance_config(HandCore& core)
 {
   const JointImpedanceConfig defaults(gen2());
@@ -189,7 +184,7 @@ void test_joint_impedance_config(HandCore& core)
         "target cutoff NaN rejected");
 }
 
-// Test 5: ActuatorPosition outside int32 is dropped
+// ActuatorPosition outside int32 is dropped
 void test_actuator_position_int32_range(HandCore& core)
 {
   constexpr double kMax = static_cast<double>(std::numeric_limits<std::int32_t>::max());
@@ -204,16 +199,16 @@ void test_actuator_position_int32_range(HandCore& core)
     check(dropped(core, cmd), "ActuatorPosition below int32 min rejected");
   }
   {
-    ActuatorPositionCommand cmd(gen2());  cmd.target.assign(cmd.target.size(), kMax);  // INT32_MAX itself is accepted
+    ActuatorPositionCommand cmd(gen2());  cmd.target.assign(cmd.target.size(), kMax);  // INT32_MAX
     check(core.set_command(cmd).ok(), "ActuatorPosition at int32 max accepted");
   }
   {
-    ActuatorPositionCommand cmd(gen2());  cmd.target.assign(cmd.target.size(), kMin);  // INT32_MIN itself is accepted
+    ActuatorPositionCommand cmd(gen2());  cmd.target.assign(cmd.target.size(), kMin);  // INT32_MIN
     check(core.set_command(cmd).ok(), "ActuatorPosition at int32 min accepted");
   }
 }
 
-// Test 6: set_max_effort clamps to [0, 2000]
+// set_max_effort clamps to [0, 2000]
 void test_set_max_effort_clamp(HandCore& core)
 {
   std::vector<double> limit(gen2().actuator_count, 1500.0);  // in range
@@ -252,7 +247,6 @@ bool same_config(const JointImpedanceConfig& a, const JointImpedanceConfig& b)
   return a.stiffness == b.stiffness && a.filter_enabled == b.filter_enabled && a.cutoff_freq == b.cutoff_freq;
 }
 
-// Test 7: the getter defaults of a new core
 void test_getter_defaults()
 {
   const HandCore core(make_config());
@@ -261,7 +255,7 @@ void test_getter_defaults()
   check(same_config(core.joint_impedance_config(), JointImpedanceConfig(gen2())), "default joint impedance config");
 }
 
-// Test 8: a getter reads the last accepted value, a refused one leaves nothing
+// A getter reads the last accepted value, a refused one leaves nothing
 void test_getters_follow_accepted_values(HandCore& core)
 {
   std::vector<double> limit(gen2().actuator_count, 700.0);

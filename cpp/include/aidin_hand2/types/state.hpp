@@ -25,14 +25,18 @@ struct TactileStateAccess;
 
 // -------------------------------- Lifecycle ---------------------------------
 
-// Connected observes with nothing sent and no torque, Running is under control
-// stop() returns to Connected once the actuators confirm the quick stop
-// Faulted is a stop the SDK made on an error, left through clear_fault() or disconnect()
+// Where the hand is in its lifecycle
 enum class HandLifecycle {
   Disconnected = 0,
-  Connected    = 1,
-  Running      = 2,
-  Faulted      = 3,
+
+  // Linked, nothing sent and no torque
+  Connected = 1,
+
+  // Under control
+  Running = 2,
+
+  // Stopped by the SDK on an error, until clear_fault() or disconnect()
+  Faulted = 3,
 };
 
 // HandLifecycle name for logs
@@ -77,9 +81,8 @@ struct ActuatorState {
   std::vector<std::int16_t> current_mA{};
 };
 
-// Joint angles, velocities and estimated torques from the actuator readings, each sized joint_count
-// Effort is from current_mA and the motor torque constant only
-// The passive q4 of each digit follows its q3 in velocity and is NaN in effort
+// Joint angles, velocities and estimated torques, each sized joint_count
+// Effort is from current_mA alone, and NaN for a passive joint
 struct JointState {
   std::vector<double> position_rad{};
   std::vector<double> velocity_rad_s{};
@@ -87,7 +90,7 @@ struct JointState {
 };
 
 // A read-only view of one tactile area inside a TactileState
-// Valid until that TactileState is destroyed, assigned, moved or resized by Hand::get_state(out)
+// Valid until that TactileState is resized, reassigned, moved or destroyed
 class Taxels
 {
  public:
@@ -119,10 +122,8 @@ class Taxels
   friend class TactileState;
 };
 
-// Raw sensor values, no unit and no normalization
+// Raw values in tactile_areas order, no unit, read one area at a time
 // After Hand::set_tactile_bias(), the difference from the bias
-// One buffer of taxel_count values in tactile_areas order, read one area at a time
-// A temporary gives no view, so read it from a HandState kept in a variable
 class TactileState
 {
  public:
@@ -133,7 +134,7 @@ class TactileState
   {
   }
 
-  // Empty for an area the hand does not have, and for every area once the buffer is moved out
+  // Empty for an area the hand does not have, or after a move
   Taxels operator[](TactileArea area) const&
   {
     const auto slot = static_cast<std::size_t>(area);
@@ -146,6 +147,7 @@ class TactileState
   // The area of the same name
   Taxels operator[](Finger finger) const& { return (*this)[static_cast<TactileArea>(finger)]; }
 
+  // Read from a HandState kept in a variable, not a temporary
   Taxels operator[](TactileArea area) const&& = delete;
   Taxels operator[](Finger finger) const&& = delete;
 
@@ -165,10 +167,10 @@ class TactileState
     std::size_t count{};
   };
 
-  // One per TactileArea value up to Palm, the last, count 0 for an area the hand does not have
+  // One per TactileArea value, count 0 for an area the hand does not have
   using Areas = std::array<Area, static_cast<std::size_t>(TactileArea::Palm) + 1>;
 
-  // Each listed area starts where the one before it ends, cut short at taxel_count
+  // Areas follow each other in list order, cut short at taxel_count
   static Areas areas_of(const HandDescription& description)
   {
     Areas areas{};
@@ -191,7 +193,7 @@ class TactileState
 
 // ------------------------------- Command echo -------------------------------
 
-// The setpoint kind sent to each actuator, fixed values, a new kind takes the next number
+// The setpoint kind sent to each actuator, fixed values
 enum class SetpointMode {
   None             = 0,
   ActuatorPosition = 1,
@@ -210,12 +212,14 @@ enum class SetpointMode {
 }
 
 // What controlled the hand this cycle, fixed values
-//   None      nothing sent, the lifecycle is Connected or Faulted
-//   Command   the received command
-//   Internal  the SDK itself: quick stop, homing, the hold after run(), or the idle before homing
 enum class CommandSource {
-  None     = 0,
-  Command  = 1,
+  // Nothing sent
+  None = 0,
+
+  // The received command
+  Command = 1,
+
+  // The SDK itself, such as a stop, homing or the hold after run()
   Internal = 2,
 };
 
@@ -230,26 +234,28 @@ enum class CommandSource {
   return "Unknown";
 }
 
-// target is what the command asked for, as long as that command's target, empty for Idle
-// setpoint is what each actuator was sent, encoder count or 0.1% of rated current, sized actuator_count
-// Both are NaN unless source is Command
+// The command echo, target and setpoint NaN unless source is Command
 struct CommandedState {
   CommandMode command_mode{CommandMode::Idle};
+
+  // What the command asked for, empty for Idle
   std::vector<double> target{};
+
   SetpointMode setpoint_mode{SetpointMode::None};
+
+  // What each actuator was sent, count or 0.1% of rated
   std::vector<double> setpoint{};
+
   CommandSource source{CommandSource::None};
 };
 
 // -------------------------------- Hand state --------------------------------
 
-// timestamp is CLOCK_REALTIME ns, stamped once per cycle whether or not a frame arrived
-// It stops advancing in Faulted, and 0 = unset
-// Tactile areas in one HandState may be up to one tactile period apart, each board sending on its own
+// Everything observed in one cycle
 struct HandState {
   HandState() = default;
 
-  // Every array at this model's size, so that Hand::get_state(HandState&) does not allocate
+  // Every array at this model's size
   explicit HandState(const HandDescription& description) : tactile(description)
   {
     actuators.position_count.resize(description.actuator_count);
@@ -262,10 +268,15 @@ struct HandState {
     commanded.setpoint.resize(description.actuator_count);
   }
 
+  // CLOCK_REALTIME ns of the cycle, frozen in Faulted, 0 = unset
   std::int64_t timestamp{};
+
   ActuatorState actuators{};
   JointState joints{};
+
+  // Areas may be up to one tactile period apart
   TactileState tactile{};
+
   CommandedState commanded{};
 };
 

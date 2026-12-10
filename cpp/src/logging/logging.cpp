@@ -22,6 +22,9 @@
 #include "logging/log.hpp"
 #include "logging/log_sinks.hpp"
 
+// The definitions of the public logging.hpp, the internal log.hpp and the parts of log_sinks.hpp
+// not inline there, under the Public API, Internal API and Run file sink banners below
+
 namespace aidin_hand2
 {
 
@@ -31,7 +34,7 @@ namespace
 namespace fs = std::filesystem;
 using namespace log_sinks;
 
-// The logger of lines that belong to no hand
+// The console and file logger, and the callback logger for lines of no hand
 constexpr const char* kSdkLogger = "aidin_hand2";
 
 // "aidin_hand2.left" or "aidin_hand2.right"
@@ -136,7 +139,6 @@ void log_critical(HandSide side, std::uint16_t code, const std::string& message)
   log_at(LogLevel::Critical, 0, side, code, message);
 }
 
-// 0 for now, so the lines logged where they happen share the path of the timed ones
 void log_at(LogLevel level, std::int64_t realtime_nanoseconds, HandSide side, std::uint16_t code,
             const std::string& message)
 {
@@ -145,6 +147,35 @@ void log_at(LogLevel level, std::int64_t realtime_nanoseconds, HandSide side, st
                         : std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
                               std::chrono::nanoseconds(realtime_nanoseconds)));
   dispatch(level, time, logger_name(side), detail::hand_prefix(side), code, message);
+}
+
+bool take_rejection(RejectionLog& log, std::int64_t steady_nanoseconds, std::uint16_t code,
+                    std::uint64_t& left_out)
+{
+  constexpr std::int64_t kSameCodeIntervalNs = 10'000'000'000;
+  const std::int64_t now =
+      steady_nanoseconds != 0
+          ? steady_nanoseconds
+          : std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count();
+
+  std::lock_guard<std::mutex> lock(log.mutex);
+  if (code == log.code && now - log.logged_nanoseconds < kSameCodeIntervalNs) {
+    ++log.left_out;
+    return false;
+  }
+  left_out = code == log.code ? log.left_out : 0;
+  log.code = code;
+  log.logged_nanoseconds = now;
+  log.left_out = 0;
+  return true;
+}
+
+void log_rejection(HandSide side, std::uint16_t code, const std::string& message, std::uint64_t left_out)
+{
+  const bool wrong_call = code / 100 == 1 || code / 100 == 9 || code == error_code::kHandDestroyed;
+  log_at(wrong_call ? LogLevel::Warn : LogLevel::Info, 0, side, code,
+         left_out == 0 ? message : message + " (" + std::to_string(left_out) + " more since the last line)");
 }
 
 // ------------------------------- Run file sink ------------------------------
@@ -269,7 +300,7 @@ void dispatch(LogLevel level, std::chrono::system_clock::time_point time, const 
     }
   }
 
-  // A warning reaches the disk at once, since a crash right after it would lose it otherwise
+  // A warning and above reach the disk at once
   if (line.level >= spdlog::level::warn) {
     state.console_sink->flush();
     state.file_sink->flush();
@@ -303,7 +334,8 @@ std::string run_name()
 
 bool parse_log_name(const std::string& file_name, long& pid)
 {
-  constexpr std::size_t kStampLength = 15;  // YYYYmmdd-HHMMSS
+  // YYYYmmdd-HHMMSS
+  constexpr std::size_t kStampLength = 15;
   if (file_name.size() < 4 || file_name.compare(file_name.size() - 4, 4, ".log") != 0) return false;
   const auto digits = [&file_name](std::size_t from, std::size_t count) {
     for (std::size_t i = from; i < from + count; ++i) {
@@ -349,7 +381,7 @@ void remove_old_logs(const fs::path& directory)
     const std::uintmax_t size = entry->file_size(error);
     if (error) continue;
     total += size;
-    // A run still going may be writing it, and a pid this user cannot signal is still a run
+    // Files of a live run are kept, a pid this user cannot signal counting as live
     const bool running = pid == static_cast<long>(getpid()) ||
                          kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
     files.push_back({entry->path(), entry->last_write_time(error), size, !running});

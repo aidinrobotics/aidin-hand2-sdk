@@ -108,7 +108,7 @@ enum class HandModel {
 
 // ----------------------------- Hand description -----------------------------
 
-// One hand model's layout: what each public array holds, in which order and how many
+// What each public array holds and in which order, for one hand model
 struct HandDescription {
   HandModel model{};
 
@@ -117,14 +117,13 @@ struct HandDescription {
   std::size_t active_joint_count{};
   std::size_t finger_count{};
   std::size_t taxel_count{};
-  std::size_t task_count{};
-  std::size_t oriented_task_count{};
 
   std::vector<std::string> actuator_names{};
   std::vector<std::string> joint_names{};
 
-  // CAN frame names, the order of the link health in Diagnostics
-  std::vector<std::string> frame_names{};
+  // The name of each CommsHealth::receive_interval_ms and transmit_interval_ms entry, in order
+  std::vector<std::string> receive_names{};
+  std::vector<std::string> transmit_names{};
 
   // The fingers the model has, in order
   std::vector<Finger> fingers{};
@@ -142,31 +141,21 @@ struct HandDescription {
   // The tactile areas the model has in buffer order, and the taxels in each
   std::vector<TactileArea> tactile_areas{};
   std::vector<std::size_t> tactile_area_sizes{};
-
-  // Encoder count per motor turn, and the current at effort 1000
-  double count_per_revolution{};
-  double rated_current_A{};
-
-  // Per joint
-  std::vector<double> joint_lower_rad{};
-  std::vector<double> joint_upper_rad{};
-
-  double control_period_ms{};
 };
 
-// The same object for the life of the program, throws E103 for a value outside HandModel
+// The same object for the life of the program
 [[nodiscard]] AIDIN_HAND2_EXPORT const HandDescription& get_description(HandModel model);
 
 // --------------------------------- Hand info --------------------------------
 
-// What the hand reports about itself, read on connect() and kept after disconnect()
-// Empty or nullopt when the hand does not report it
+// What the hand reports about itself on connect(), empty if it does not
 struct HandInfo {
   std::string serial_number{};
 
   // The master board firmware
   std::string firmware_version{};
 
+  // connect() refuses one other than HandConfig::hand_model (E111)
   std::optional<HandModel> hand_model{};
 };
 

@@ -11,21 +11,21 @@
 namespace aidin_hand2
 {
 
-// The six homing steps in order, the names the log shows
+// The homing steps in order, named as the log shows them
 enum class HomingPhase {
   // Walk the control word ladder to Operation Enabled on every actuator not disabled
   Enable,
 
-  // Disable Operation in mode 6, so the next step can clear the homing attained bit
+  // Disable Operation in homing mode, the first half of clearing bit12
   Disable,
 
   // Enable Operation again and confirm bit12 is 0 on every actuator
   ReEnable,
 
-  // Push to the hard stop in CST, which is where the true origin is
+  // Push to the hard stop, the origin, in CST
   PushToHardStop,
 
-  // Keep pushing and switch to mode 6, so the next step can raise bit4
+  // Keep pushing and switch to homing mode before SetHome raises bit4
   SwitchToHomingMode,
 
   // Raise bit4 to trigger the drive homing and wait for the bit12 rising edge
@@ -65,7 +65,7 @@ enum class HomingOutcome {
   SetHomeTimeout,
 };
 
-// The failure cause in the words of the log and the E504 message
+// The failure cause in the words of the log
 [[nodiscard]] constexpr const char* homing_failure_reason(HomingOutcome outcome) noexcept
 {
   switch (outcome) {
@@ -80,8 +80,8 @@ enum class HomingOutcome {
   return "homing did not complete";
 }
 
-// PushToHardStop and SwitchToHomingMode are time based and cannot fail, so the outcome alone names
-// the phase
+// The phase a failure outcome comes from
+// PushToHardStop and SwitchToHomingMode are time based and never fail
 [[nodiscard]] constexpr HomingPhase homing_failure_phase(HomingOutcome outcome) noexcept
 {
   switch (outcome) {
@@ -96,28 +96,18 @@ enum class HomingOutcome {
   return HomingPhase::Enable;
 }
 
-// Homing state machine, pure logic with no transport
-// HandComms::start_homing() starts it and every RT cycle drives it through step()
-//
-// Every actuator not disabled takes part and has to reach Operation Enabled within the enable
-// window, so a dead motor is left out with HandConfig::disabled_actuators, not by the sequence
-//
-// Disable and ReEnable run before the push because 0x07 drops the power stage: doing it afterwards
-// would let the pressed fingers slip and set the origin away from the hard stop
-// The cost is that the mode changes twice while enabled, and both steps run in mode 6, since bit12
-// only means homing attained there
-//
-// step() fills out with this cycle's command and returns the control word mode for the caller
+// Homing state machine with no transport, stepped once per RT cycle
+// No phase after PushToHardStop may drop the torque
 class HomingSequence {
  public:
   // Restarts from Enable and clears the outcome and the latches
-  // disabled marks actuators to keep out of every step
+  // Every actuator not in disabled takes part, and one that never enables fails the sequence
   void start(const std::array<bool, kActuatorCount>& disabled = {});
 
-  // Releases a running sequence at once, which is how stop() interrupts homing
+  // Ends a running sequence at once, its outcome left InProgress
   void cancel();
 
-  // Advances one cycle from the last decoded state, returning this cycle's control word mode
+  // Advances one cycle from the last decoded state, filling out except its control word
   ControlWordMode step(const canfd::StateFrames& rx, canfd::CommandFrames& out);
 
   [[nodiscard]] bool is_active() const noexcept { return active_; }
@@ -137,9 +127,8 @@ class HomingSequence {
   // Moves to the next phase and resets the cycle counter
   void enter_phase(HomingPhase next_phase);
 
-  // Updates attained_, failed_ and outcome_ from the bit12 rising edge, a bit13 error or a timeout
-  // Only failures are decided here, the success outcome belongs to the caller
-  // Returns true once every actuator taking part has attained
+  // True once every actuator taking part has attained
+  // Sets outcome_ only on a bit13 error or the timeout, success being left to the caller
   bool evaluate_homing_trigger(const canfd::StateFrames& rx);
 
   bool          active_{false};
@@ -156,7 +145,7 @@ class HomingSequence {
   // Reached Operation Enabled inside the enable window
   std::array<bool, kActuatorCount>         enabled_seen_{};
 
-  // Saw bit12 at 0 after the trigger, which is homing in progress
+  // Saw bit12 at 0 after the trigger
   std::array<bool, kActuatorCount>         in_progress_seen_{};
 
   // Saw the bit12 rising edge with bit13 clear

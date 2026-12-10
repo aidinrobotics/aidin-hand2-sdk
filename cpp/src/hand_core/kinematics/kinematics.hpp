@@ -57,11 +57,11 @@ struct Solver {
   void (*ik_oriented_task_to_joint)(const std::array<double, ORIENTED_TASK_NUM>& task,
                                     std::array<double, ACTIVE_JOINT_NUM>& active_joint);
 
-  // d(active joint)/d(encoder), rad per count, row-major 16 x 16
+  // d(active joint)/d(encoder), rad per count, row-major, row joint
   void (*jacobian_actuator_to_joint)(const std::array<double, ACTIVE_JOINT_NUM>& active_joint,
                                      std::array<double, ACTIVE_JOINT_NUM * ACTUATOR_NUM>& jacobian);
 
-  // d(encoder)/d(active joint), count per rad, row-major 16 x 16
+  // d(encoder)/d(active joint), count per rad, row-major, row actuator
   void (*jacobian_joint_to_actuator)(const std::array<double, ACTIVE_JOINT_NUM>& active_joint,
                                      std::array<double, ACTUATOR_NUM * ACTIVE_JOINT_NUM>& jacobian);
 
@@ -73,12 +73,13 @@ struct Solver {
 
 // ------------------------- Joint velocity and effort ------------------------
 
-// rad/s per joint, velocity_rpm through the Jacobian at the pose in state, the passive q4 included
+// rad/s per joint, velocity_rpm through the Jacobian at the pose in state
+// Each passive q4 is its slope times the velocity of its q3
 std::array<double, JOINT_NUM> fk_actuator_to_joint_velocity(
     const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state);
 
 // Nm per active joint, current_mA through the transposed Jacobian at the pose in state
-// Effort leaves out gear losses
+// Losses are not counted
 std::array<double, ACTIVE_JOINT_NUM> fk_actuator_to_joint_effort(
     const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state);
 

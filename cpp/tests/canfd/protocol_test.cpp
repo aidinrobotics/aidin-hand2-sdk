@@ -1,14 +1,4 @@
-// Purpose: the public Protocol contract that byte_order_test does not cover, black box
-//   1) decode() result classes: Unknown, LengthError, ConflictingCommand, Error, Decoded
-//      (velocity INT32, current INT16, tactile finger, palm upper, lower and palm2)
-//   2) frames_to_hand_state(): the five finger tactile mapping and the index arithmetic that
-//      flattens the three palm pads into 58 cells
-//   3) frames_to_actuator_status(): the status word enabled mask, error_code to ActuatorErrorCode,
-//      and silent only for a slot that is 0 throughout
-//   4) HandSide::Right: a left ID is Unknown and a right ID Decoded, the IDs chosen per side
-//   5) decode() names the state frame it decoded, in the order of the frame masks
-// The LE encode and decode round trip of byte_order_test (position, status word, effort) is not
-// repeated
+// Protocol decode results, tactile and status mapping and per-side IDs, black box
 
 #include <linux/can.h>
 
@@ -63,14 +53,16 @@ canfd_frame make_frame(std::uint32_t can_id, std::uint8_t len)
   return rx;
 }
 
-// 1) decode() result classes
 void test_decode_classification()
 {
   Protocol protocol(HandSide::Left);
-  // rx_filters order (protocol.cpp): [0] position, [1] velocity, [2] current, [3] status_word,
-  //   [4..8] finger0..4, [9] palm_upper, [10] palm_lower, [11] palm2, [12..16] the 5 commands
+  // rx_filters order
+  //   [0..3]    position, velocity, current, status_word
+  //   [4..8]    finger0..4
+  //   [9..11]   palm_upper, palm_lower, palm2
+  //   [12..15]  the four commands
   const auto f = protocol.rx_filters();
-  check(f.size() == 17, "rx_filters: 12 state + 5 command = 17 ids");
+  check(f.size() == 16, "rx_filters: 12 state + 4 command = 16 ids");
 
   StateFrames sf{};
 
@@ -102,10 +94,9 @@ void test_decode_classification()
     check(protocol.decode(rx4, sf) == DecodeResult::LengthError, "decode: short palm2 -> LengthError");
   }
 
-  // ConflictingCommand: this hand's command ID, host to hand only, means another master commands
+  // ConflictingCommand: receiving this hand's command ID means another master
   {
-    // The command IDs are rx_filters[12..16], each checked
-    for (std::size_t i = 12; i < 17; ++i) {
+    for (std::size_t i = 12; i < 16; ++i) {
       auto rx = make_frame(f[i].can_id, 64);
       check(protocol.decode(rx, sf) == DecodeResult::ConflictingCommand,
             "decode: command id -> ConflictingCommand");
@@ -164,7 +155,7 @@ void test_decode_classification()
     check(s.palm2[0] == 0x3333, "decode palm2: cell0");
   }
 
-  // Decoded: a frame longer than the minimum (CAN FD DLC padding) passes, only shorter is refused
+  // Decoded: a frame longer than the minimum (CAN FD DLC padding) passes
   {
     auto rx = make_frame(f[2].can_id, 64);  // current needs 32 B, 64 B of padding is fine
     StateFrames c{};
@@ -172,13 +163,13 @@ void test_decode_classification()
   }
 }
 
-// 2) frames_to_hand_state(): tactile mapping and palm flattening
+// Tactile mapping and palm flattening
 void test_frames_to_hand_state()
 {
   Protocol protocol(HandSide::Left);
   StateFrames sf{};
 
-  // Taxel i of each finger holds finger_base + i, which shows a mixed finger mapping
+  // Taxel i of finger f holds finger_base[f] + i
   const std::uint16_t finger_base[kFingerCount] = {1000, 2000, 3000, 4000, 5000};
   for (std::size_t i = 0; i < kTactileTaxelsPerFinger; ++i) {
     sf.tactile_thumb[i]  = static_cast<std::uint16_t>(finger_base[0] + i);
@@ -188,8 +179,7 @@ void test_frames_to_hand_state()
     sf.tactile_baby[i]   = static_cast<std::uint16_t>(finger_base[4] + i);
   }
 
-  // The three palm pads carry the pad and local index in the value: upper 10000+, lower 20000+,
-  // palm2 30000+
+  // Palm values: upper 10000 + i, lower 20000 + i, palm2 30000 + i
   for (std::size_t i = 0; i < kPalm1UpperCount; ++i)
     sf.palm1_upper[i] = static_cast<std::uint16_t>(10000 + i);
   for (std::size_t i = 0; i < kPalm1LowerCount; ++i)
@@ -206,14 +196,13 @@ void test_frames_to_hand_state()
   protocol.frames_to_hand_state(sf, state);
   const auto& taxels = state.tactile.values;
 
-  // Five finger tactile mapping: finger f taxel i at f * 17 + i, == finger_base[f] + i
   bool finger_ok = true;
   for (std::size_t fdx = 0; fdx < kFingerCount; ++fdx)
     for (std::size_t i = 0; i < kTactileTaxelsPerFinger; ++i)
       finger_ok &= (taxels[fdx * kTactileTaxelsPerFinger + i] == static_cast<double>(finger_base[fdx] + i));
   check(finger_ok, "frames_to_hand_state: tactile 5-finger mapping (thumb,index,middle,ring,baby)");
 
-  // The palm flattening index arithmetic against an independent oracle, after the 85 finger taxels:
+  // Palm cells after the finger taxels
   //   [85 .. 104]   <- palm1_upper[i]          (== 10000+i)
   //   [105 .. 124]  <- palm1_lower[i]          (== 20000+i)
   //   [125 .. 142]  <- palm2[i]                (== 30000+i)
@@ -250,13 +239,13 @@ void test_frames_to_hand_state()
   check(state.actuators.current_mA[9] == -50.0, "frames_to_hand_state: current_mA cast");
 }
 
-// 3) frames_to_actuator_status(): enabled mask and error code mapping
+// Enabled mask, error code mapping and silent
 void test_frames_to_actuator_status()
 {
   Protocol protocol(HandSide::Left);
   StateFrames sf{};
 
-  // Enabled is (status & 0x6F) == 0x27, bits outside the mask (4 = 0x10, 7 = 0x80) do not matter
+  // Enabled is (status & 0x6F) == 0x27, other bits do not matter
   sf.status_word[0] = 0x0027;                 // exact Operation Enabled -> true
   sf.status_word[1] = 0x0027 | 0x10 | 0x80;   // bits outside the mask set -> still true
   sf.status_word[2] = 0x0000;                 // -> false
@@ -309,7 +298,6 @@ void test_frames_to_actuator_status()
   check(silent_status.silent[8], "status.silent[8]: every value 0 -> silent");
 }
 
-// 4) HandSide::Right: the CAN IDs chosen per side
 void test_right_side_ids()
 {
   Protocol left(HandSide::Left);
@@ -347,9 +335,18 @@ void test_right_side_ids()
     check(right.decode(rx, sf) == DecodeResult::ConflictingCommand,
           "right protocol: right cmd id 0x111 -> ConflictingCommand");
   }
+  // The other side's command ids are Unknown, never another master
+  for (std::uint32_t id = 0x111; id <= 0x114; ++id) {
+    auto rx = make_frame(id, 64);
+    check(left.decode(rx, sf) == DecodeResult::Unknown, "left protocol: right cmd id -> Unknown");
+  }
+  for (std::uint32_t id = 0x211; id <= 0x214; ++id) {
+    auto rx = make_frame(id, 64);
+    check(right.decode(rx, sf) == DecodeResult::Unknown, "right protocol: left cmd id -> Unknown");
+  }
 }
 
-// 5) decode() names the state frame, bit i of a frame mask being StateFrame i
+// Bit i of a frame mask is StateFrame i
 void test_decode_names_the_frame()
 {
   Protocol protocol(HandSide::Left);
@@ -367,6 +364,22 @@ void test_decode_names_the_frame()
         "the hand and tactile masks split the 12 frames");
 }
 
+// state_id() gives back the id decode() takes, the right side 0x100 below the left
+void test_state_id()
+{
+  constexpr std::uint32_t kLeftStateIds[kStateFrameCount] = {
+      0x221, 0x222, 0x223, 0x224, 0x231, 0x232, 0x233, 0x234, 0x235, 0x236, 0x237, 0x238};
+  bool left = true;
+  bool right = true;
+  for (std::size_t i = 0; i < kStateFrameCount; ++i) {
+    const auto frame = static_cast<StateFrame>(i);
+    left &= state_id(HandSide::Left, frame) == kLeftStateIds[i];
+    right &= state_id(HandSide::Right, frame) == kLeftStateIds[i] - 0x100;
+  }
+  check(left, "state_id(): the left ids in StateFrame order");
+  check(right, "state_id(): the right ids in StateFrame order");
+}
+
 }  // namespace
 
 int main()
@@ -376,6 +389,7 @@ int main()
   test_frames_to_actuator_status();
   test_right_side_ids();
   test_decode_names_the_frame();
+  test_state_id();
 
   if (g_failures == 0) {
     std::printf("protocol_test: PASS\n");

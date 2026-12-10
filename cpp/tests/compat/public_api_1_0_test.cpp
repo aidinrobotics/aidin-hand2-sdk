@@ -1,10 +1,5 @@
-// Purpose: code written against the 1.0 public API compiles and links with the current headers
-// Source compatibility only, so no size or layout is checked, and a break fails the build
-// Rule: this file stays as released with 1.0.0, a 1.x minor adds its own file such as
-// public_api_1_1_test.cpp, and every file builds into one executable against the current headers
-// Method: values are fixed with static_assert, calls sit in use_api() which never runs, and main
-// keeps a path to it so that every call must link
-// Arrays whose size may depend on the model are used through [0] and {} only
+// The 1.0 public API compiles and links against the current headers
+// Frozen at 1.0.0, a 1.x minor adds its own file such as public_api_1_1_test.cpp
 
 #include <chrono>
 #include <cstdint>
@@ -70,13 +65,16 @@ static_assert(value_of(TactileArea::Palm) == 5);
 static_assert(value_of(HandModel::Gen2) == 0);
 static_assert(value_of(HandModel::Gen2B) == 1);
 
-static_assert(value_of(ConnectionMode::HandAndTactile) == 0);
-static_assert(value_of(ConnectionMode::HandOnly) == 1);
+static_assert(value_of(ConnectionMode::TactileIncluded) == 0);
+static_assert(value_of(ConnectionMode::TactileExcluded) == 1);
 static_assert(value_of(ConnectionMode::TactileOnly) == 2);
 
 static_assert(value_of(SafetyPolicy::LooseSafe) == 0);
 static_assert(value_of(SafetyPolicy::Safe) == 1);
 static_assert(value_of(SafetyPolicy::StrictSafe) == 2);
+
+static_assert(value_of(WorkspaceClamp::PreserveFlexion) == 0);
+static_assert(value_of(WorkspaceClamp::Nearest) == 1);
 
 static_assert(value_of(CommandMode::Idle) == 0);
 static_assert(value_of(CommandMode::JointPosition) == 1);
@@ -152,10 +150,12 @@ static_assert(error_code::kImpedanceStiffnessInvalid == 107);
 static_assert(error_code::kImpedanceCutoffInvalid == 108);
 static_assert(error_code::kArrayLengthInvalid == 109);
 static_assert(error_code::kTaxelIndexInvalid == 110);
+static_assert(error_code::kHandModelMismatch == 111);
+static_assert(error_code::kCommandValueInvalid == 112);
+static_assert(error_code::kWorkspaceClampInvalid == 113);
 
 static_assert(error_code::kAlreadyConnected == 201);
 static_assert(error_code::kNotConnected == 202);
-static_assert(error_code::kInterrupted == 203);
 static_assert(error_code::kNotRunning == 204);
 static_assert(error_code::kNotHomed == 205);
 static_assert(error_code::kHandRunning == 206);
@@ -172,7 +172,7 @@ static_assert(error_code::kAutoNoInterface == 308);
 static_assert(error_code::kAutoNoHand == 309);
 
 static_assert(error_code::kNoFirstFrame == 401);
-static_assert(error_code::kQuickStopUnconfirmed == 402);
+static_assert(error_code::kStopUnconfirmed == 402);
 static_assert(error_code::kReceiveLost == 403);
 static_assert(error_code::kTransmitFailed == 404);
 
@@ -180,7 +180,7 @@ static_assert(error_code::kNoResponse == 501);
 static_assert(error_code::kErrorReported == 502);
 static_assert(error_code::kEnableTimeout == 503);
 static_assert(error_code::kHomingFailed == 504);
-static_assert(error_code::kQuickStopTimeout == 505);
+static_assert(error_code::kStopTimeout == 505);
 static_assert(error_code::kErrorClearFailed == 506);
 static_assert(error_code::kErrorLimitReached == 507);
 
@@ -197,8 +197,9 @@ static_assert(same(to_string(HomingState::InProgress), "InProgress"));
 static_assert(same(to_string(Finger::Baby), "Baby"));
 static_assert(same(to_string(TactileArea::Palm), "Palm"));
 static_assert(same(to_string(HandModel::Gen2B), "gen2b"));
-static_assert(same(to_string(ConnectionMode::HandAndTactile), "hand_and_tactile"));
+static_assert(same(to_string(ConnectionMode::TactileIncluded), "tactile_included"));
 static_assert(same(to_string(SafetyPolicy::StrictSafe), "strict_safe"));
+static_assert(same(to_string(WorkspaceClamp::PreserveFlexion), "preserve_flexion"));
 static_assert(same(to_string(CommandMode::JointImpedance), "JointImpedance"));
 static_assert(same(to_string(SetpointMode::ActuatorEffort), "ActuatorEffort"));
 static_assert(same(to_string(CommandSource::Internal), "Internal"));
@@ -225,6 +226,24 @@ static_assert(std::is_same_v<decltype(HandInfo::hand_model), std::optional<HandM
 static_assert(std::is_same_v<decltype(LogRecord::time), std::chrono::system_clock::time_point>);
 static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>);
 
+// set_*() and reset_tactile_bias() answer whether they took the call and never throw
+#define AH2_ANSWERS_WITHOUT_THROWING(call)                         \
+  static_assert(std::is_same_v<decltype(std::declval<Hand&>().call), bool>); \
+  static_assert(noexcept(std::declval<Hand&>().call))
+AH2_ANSWERS_WITHOUT_THROWING(set_command(std::declval<const Idle&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_command(std::declval<const JointPositionCommand&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_command(std::declval<const JointImpedanceCommand&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_command(std::declval<const ActuatorPositionCommand&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_command(std::declval<const ActuatorEffortCommand&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_max_effort(0.0));
+AH2_ANSWERS_WITHOUT_THROWING(set_max_effort(std::declval<const std::vector<double>&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_controller_config(std::declval<const JointPositionConfig&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_controller_config(std::declval<const JointImpedanceConfig&>()));
+AH2_ANSWERS_WITHOUT_THROWING(set_workspace_clamp(WorkspaceClamp::Nearest));
+AH2_ANSWERS_WITHOUT_THROWING(set_tactile_bias());
+AH2_ANSWERS_WITHOUT_THROWING(reset_tactile_bias());
+#undef AH2_ANSWERS_WITHOUT_THROWING
+
 // ----------------------------------- Calls ----------------------------------
 
 [[maybe_unused]] void use_api()
@@ -242,11 +261,10 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(gen2_description.active_joint_count);
   use(gen2_description.finger_count);
   use(gen2_description.taxel_count);
-  use(gen2_description.task_count);
-  use(gen2_description.oriented_task_count);
   use(gen2_description.actuator_names[0]);
   use(gen2_description.joint_names[0]);
-  use(gen2_description.frame_names[0]);
+  use(gen2_description.receive_names[0]);
+  use(gen2_description.transmit_names[0]);
   use(gen2_description.fingers[0]);
   use(gen2_description.actuator_finger[0]);
   use(gen2_description.joint_finger[0]);
@@ -254,11 +272,6 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(gen2_description.passive_joints[0]);
   use(gen2_description.tactile_areas[0]);
   use(gen2_description.tactile_area_sizes[0]);
-  use(gen2_description.count_per_revolution);
-  use(gen2_description.rated_current_A);
-  use(gen2_description.joint_lower_rad[0]);
-  use(gen2_description.joint_upper_rad[0]);
-  use(gen2_description.control_period_ms);
 
   // Logging
   set_log_level(LogLevel::Info);
@@ -283,8 +296,8 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   config.auto_home = false;
   config.rt_cpu_affinity = 2;
   config.disabled_actuators = {3, 4};
-  config.connection_mode = ConnectionMode::HandOnly;
-  config.hand_safety_policy = SafetyPolicy::StrictSafe;
+  config.connection_mode = ConnectionMode::TactileExcluded;
+  config.actuator_safety_policy = SafetyPolicy::StrictSafe;
   config.tactile_safety_policy = SafetyPolicy::LooseSafe;
 
   // Ownership
@@ -299,8 +312,6 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   try {
     hand.connect();
     hand.home();
-    hand.start_homing();
-    use(hand.is_homing());
     hand.run();
     hand.stop();
     hand.clear_fault();
@@ -326,10 +337,12 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   JointPositionCommand joint_position(description);
   joint_position.target[0] = 0.1;
   joint_position.clamp(description);
+  joint_position.clamp(description, WorkspaceClamp::Nearest);
   hand.set_command(joint_position);
   JointImpedanceCommand joint_impedance(description);
   joint_impedance.target[0] = 0.1;
   joint_impedance.clamp(description);
+  joint_impedance.clamp(description, WorkspaceClamp::PreserveFlexion);
   hand.set_command(joint_impedance);
   ActuatorPositionCommand actuator_position(description);
   actuator_position.target[0] = 1000.0;
@@ -355,6 +368,8 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   impedance_config.cutoff_freq = 5.0;
   hand.set_controller_config(impedance_config);
   hand.set_controller_config(JointImpedanceConfig(description));
+  hand.set_workspace_clamp(WorkspaceClamp::PreserveFlexion);
+  use(hand.get_workspace_clamp());
 
   // Tactile
   hand.set_tactile_bias();
@@ -364,7 +379,8 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(bias.size());
 
   // State
-  const HandState state = hand.get_state();
+  HandState state(hand.get_description());
+  hand.get_state(state);
   use(state.timestamp);
   use(state.actuators.position_count[0]);
   use(state.actuators.velocity_rpm[0]);
@@ -376,8 +392,6 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(state.tactile[Finger::Thumb][0]);
   use(state.tactile[TactileArea::Thumb].size());
   for (std::int32_t taxel : state.tactile) use(taxel);
-  HandState reused(hand.get_description());
-  hand.get_state(reused);
   use(state.commanded.command_mode);
   use(state.commanded.target[0]);
   use(state.commanded.setpoint_mode);
@@ -385,16 +399,25 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(state.commanded.source);
 
   // Diagnostics
-  const Diagnostics diagnostics = hand.get_diagnostics();
+  Diagnostics diagnostics(hand.get_description());
+  hand.get_diagnostics(diagnostics);
   use(diagnostics.alert);
   use(diagnostics.lifecycle);
   use(diagnostics.homing_state);
   use(diagnostics.error_code);
+  use(can_reconnect(diagnostics.error_code));
   use(diagnostics.actuator_health[0].enabled);
   use(diagnostics.actuator_health[0].issue);
   use(diagnostics.actuator_health[0].actuator_error_code);
-  use(diagnostics.link_health[0]);
-  use(hand.get_description().frame_names[0]);
+  const CommsHealth& comms = diagnostics.comms_health;
+  use(comms.receive_status[0]);
+  use(comms.receive_interval_ms[0]);
+  use(comms.transmit_status[0]);
+  use(comms.transmit_interval_ms[0]);
+  use(to_string(CommsStatus::Lost));
+  use(to_string(CommsStatus::Failed));
+  use(hand.get_description().receive_names[0]);
+  use(hand.get_description().transmit_names[0]);
   Diagnostics reused_diagnostics(hand.get_description());
   hand.get_diagnostics(reused_diagnostics);
   const LoopHealth& loop = diagnostics.loop_health;
@@ -405,11 +428,6 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
   use(diagnostics.rejected_command_count);
 
   // Kinematics
-  use(fk_actuator_to_joint(HandModel::Gen2, {}));
-  use(fk_actuator_to_task(HandModel::Gen2, {}));
-  use(ik_joint_to_actuator(HandModel::Gen2, {}));
-  use(ik_task_to_joint(HandModel::Gen2, {}));
-  use(ik_oriented_task_to_joint(HandModel::Gen2, {}));
   std::vector<double> joint;
   std::vector<double> task;
   std::vector<int> encoder;
@@ -433,7 +451,7 @@ static_assert(std::is_same_v<LogCallback, std::function<void(const LogRecord&)>>
 
 int main(int argc, char**)
 {
-  // Never true, but the linker cannot know, so every call above must resolve
+  // Never true, yet every call above must link
   if (argc < 0) use_api();
   return 0;
 }

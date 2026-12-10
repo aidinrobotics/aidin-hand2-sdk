@@ -1,14 +1,4 @@
-// Purpose: nothing staged or recorded before a fault outlives the way back, no hardware
-//   (a) run() after clear_fault(): the control request starts from Idle, never from the command
-//       staged before the fault
-//   (b) disconnect() leaves Running and clears the staged command, also when the stop it waits on
-//       is not confirmed
-//   (c) connect() puts the last controller config back for the RT thread it starts
-//   (d) a clear_fault() that cannot reopen leaves the hand Faulted with the cause of that failure,
-//       rendered as what happened
-//   (e) Diagnostics::error_code holds the cause while Faulted and is 0 otherwise
-// No socket is opened: the interface name does not exist and clear_fault() always fails to reopen,
-// while the lifecycle and the cause are set through the test peer
+// The way back from a fault: staged command, controller config and error_code
 
 #include <chrono>
 #include <cstdio>
@@ -32,7 +22,7 @@ struct HandCoreTestPeer {
     core.fault_cause_ = {code, 12, 0};
     core.lifecycle_.store(HandLifecycle::Faulted);
   }
-  // disconnect() takes the stop branch when both the request and the observation are Running
+  // Running in request and observation, where disconnect() stops the hand first
   static void force_running(HandCore& core)
   {
     core.requested_lifecycle_.store(HandLifecycle::Running);
@@ -92,13 +82,20 @@ void check(bool ok, const char* what)
   if (!ok) { std::printf("  FAIL: %s\n", what); ++g_failures; }
 }
 
+std::uint16_t error_code_of(const HandCore& core)
+{
+  Diagnostics diagnostics;
+  core.diagnostics(diagnostics);
+  return diagnostics.error_code;
+}
+
 // A name that never opens, the premise of every clear_fault() below
 HandConfig make_config()
 {
   return HandConfig{"ah2_no_such_iface", HandSide::Right, HandModel::Gen2};
 }
 
-// (a) The control request of run() after clear_fault() starts from Idle
+// The control request of run() after clear_fault() starts from Idle
 void test_control_request_starts_from_idle()
 {
   HandCore core{make_config()};
@@ -106,7 +103,7 @@ void test_control_request_starts_from_idle()
   check(std::holds_alternative<ActuatorPositionTarget>(HandCoreTestPeer::staged(core).controller),
         "premise: a position command is staged");
 
-  // Connected, where a successful clear_fault() ends, with the command from before the fault
+  // Connected, as after a successful clear_fault(), with the pre-fault command staged
   HandCoreTestPeer::force_connected(core);
   HandCoreTestPeer::request_control(core);
 
@@ -116,26 +113,25 @@ void test_control_request_starts_from_idle()
   HandCoreTestPeer::disconnected(core);
 }
 
-// (b) disconnect() from Running clears the staged command even when the stop is not confirmed
+// disconnect() from Running clears the staged command also on an unconfirmed stop
 void test_disconnect_clears_staged_command()
 {
   HandCore core{make_config()};
   HandCoreTestPeer::stage_position_command(core);
   HandCoreTestPeer::force_running(core);
 
-  std::thread rt = HandCoreTestPeer::fault_pending_stop(core, error_code::kQuickStopTimeout);
+  std::thread rt = HandCoreTestPeer::fault_pending_stop(core, error_code::kStopTimeout);
   const Status result = core.disconnect();
   rt.join();
 
-  check(result.code == error_code::kQuickStopTimeout, "premise: the stop is not confirmed, E505");
+  check(result.code == error_code::kStopTimeout, "premise: the stop is not confirmed, E505");
   check(std::holds_alternative<Idle>(HandCoreTestPeer::staged(core).controller),
         "disconnect() resets the staged command to Idle whether or not the stop is confirmed");
   check(HandCoreTestPeer::lifecycle(core) == HandLifecycle::Disconnected,
         "disconnect() closes after the unconfirmed stop");
 }
 
-// (c) connect() puts the last controller config back for the RT thread
-// RealtimeBuffer hands a value over once, and each connect() starts an RT thread from the default
+// connect() puts the last controller config back for the RT thread it starts
 void test_connect_republishes_staged_config()
 {
   HandCore core{make_config()};
@@ -156,7 +152,7 @@ void test_connect_republishes_staged_config()
   check(after.joint_position.cutoff_freq == 42.0, "the republished value is the last one set");
 }
 
-// (d) A failed clear_fault() leaves the hand Faulted with the cause of its own failure
+// A failed clear_fault() stays Faulted with the cause of its own failure
 void test_failed_clear_fault_records_its_cause()
 {
   HandCore core{make_config()};
@@ -168,10 +164,10 @@ void test_failed_clear_fault_records_its_cause()
         "premise: the interface does not exist, clear_fault() fails with E301");
   check(HandCoreTestPeer::lifecycle(core) == HandLifecycle::Faulted,
         "a failed clear_fault() stays Faulted, the retry is clear_fault() again");
-  check(core.diagnostics().error_code == error_code::kInterfaceNotFound,
+  check(error_code_of(core) == error_code::kInterfaceNotFound,
         "error_code is the cause of the failed clear_fault()");
 
-  const std::string phrase = fault_phrase(core.diagnostics().error_code);
+  const std::string phrase = fault_phrase(error_code_of(core));
   check(phrase == "fault clear failed", "the phrase names the event that happened");
   check(phrase.find("communication lost") == std::string::npos, "no event that never happened is reported");
 
@@ -182,21 +178,21 @@ void test_failed_clear_fault_records_its_cause()
   HandCoreTestPeer::disconnected(core);
 }
 
-// (e) error_code holds the cause only while Faulted
+// Diagnostics::error_code holds the cause only while Faulted
 void test_error_code_follows_lifecycle()
 {
   HandCore core{make_config()};
-  check(core.diagnostics().error_code == 0, "0 before any fault");
+  check(error_code_of(core) == 0, "0 before any fault");
 
   HandCoreTestPeer::force_faulted(core, error_code::kReceiveLost);
-  check(core.diagnostics().error_code == 403, "receive lost is 403");
+  check(error_code_of(core) == 403, "receive lost is 403");
 
   HandCoreTestPeer::force_faulted(core, error_code::kControlLoopTerminated);
-  check(core.diagnostics().error_code == 602, "loop terminated is 602");
+  check(error_code_of(core) == 602, "loop terminated is 602");
 
   // A successful clear_fault() ends in Connected
   HandCoreTestPeer::force_connected(core);
-  check(core.diagnostics().error_code == 0, "0 once out of Faulted");
+  check(error_code_of(core) == 0, "0 once out of Faulted");
   HandCoreTestPeer::disconnected(core);
 }
 

@@ -27,20 +27,20 @@ enum class LogLevel {
 
 // --------------------------------- Record -----------------------------------
 
-// One log line as the callback receives it, the console and the file show the same fields
+// One log line as the callback receives it
 struct LogRecord {
   LogLevel level{LogLevel::Info};
 
-  // When it happened, which for the control loop's events is the cycle they happened in
+  // When it happened
   std::chrono::system_clock::time_point time{};
 
-  // "aidin_hand2.left" or "aidin_hand2.right", "aidin_hand2" for a line about no one hand
+  // "aidin_hand2.left" or "aidin_hand2.right", "aidin_hand2" when no hand
   std::string logger{};
 
   // A number from error_codes.hpp, 0 when the line has none
   std::uint16_t code{0};
 
-  // The text without the "[left] [E404] " the console and the file put in front
+  // The text without the "[left] [E<code>] " prefix
   std::string message{};
 };
 
@@ -53,9 +53,7 @@ AIDIN_HAND2_EXPORT void set_log_level(LogLevel level);
 AIDIN_HAND2_EXPORT void set_log_to_console(bool enabled);
 
 // Turn the log file on or off, on by default
-// Each run writes its own <program>_<time>_<pid>.log and starts a new file past 1 GiB, and when
-// the folder grows past the smaller of 10% of its disk and 4 GiB the oldest files of runs that
-// have ended are removed. A folder that cannot be written is one warning, not an exception
+// A folder that cannot be written gives a warning, not an exception
 AIDIN_HAND2_EXPORT void set_log_to_file(bool enabled);
 
 // The folder of the log files, ~/.aidin_hand/log by default
@@ -67,9 +65,8 @@ AIDIN_HAND2_EXPORT void flush_log();
 
 // --------------------------------- Callback ---------------------------------
 
-// Every line from Debug up, independent of the console and the file, on the thread that logs it
-// One callback at a time, nullptr clears it, and it must not log through the SDK itself
-// An exception it throws is dropped
+// Every line from Debug up, on the thread that logs it, nullptr clears it
+// One callback at a time, and it must not log through the SDK
 using LogCallback = std::function<void(const LogRecord&)>;
 AIDIN_HAND2_EXPORT void set_log_callback(LogCallback callback);
 

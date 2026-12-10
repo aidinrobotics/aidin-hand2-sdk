@@ -1,4 +1,4 @@
-// Exception carries a code, what() leads with the code, and can_reconnect() follows the code
+// Exception: the code, the what() prefix and can_reconnect()
 #include <cstdio>
 #include <string>
 
@@ -24,6 +24,7 @@ void check(bool ok, const char* what)
 // Numbered without gaps, the way the error message table lists them
 static_assert(error_code::kTactileOnly == 104);
 static_assert(error_code::kImpedanceCutoffInvalid == 108);
+static_assert(error_code::kWorkspaceClampInvalid == 113);
 static_assert(error_code::kHandDestroyed == 207);
 static_assert(error_code::kAutoNoHand == 309);
 static_assert(error_code::kTransmitFailed == 404);
@@ -39,7 +40,7 @@ void test_sdk_exception()
         "what() leads with the code");
 }
 
-// A failure about one hand names it first, the way its log lines do
+// A failure about one hand names it first
 void test_sdk_exception_of_a_hand()
 {
   const Exception error(HandSide::Left, 401, "cannot connect hand: no data received from can0 within 300 ms");
@@ -56,15 +57,21 @@ void test_can_reconnect()
   check(reconnect(error_code::kNoFirstFrame), "E401 is worth a reconnect");
   check(reconnect(error_code::kReceiveLost), "E403 is worth a reconnect");
   check(reconnect(error_code::kTransmitFailed), "E404 is worth a reconnect");
-  check(!reconnect(error_code::kQuickStopUnconfirmed), "E402 is not worth a reconnect");
+  check(!reconnect(error_code::kStopUnconfirmed), "E402 is not worth a reconnect");
   check(!reconnect(error_code::kInterfaceNameEmpty), "E1xx is not worth a reconnect");
   check(!reconnect(error_code::kNotConnected), "E2xx is not worth a reconnect");
-  check(!reconnect(error_code::kQuickStopTimeout), "E5xx is not worth a reconnect");
+  check(!reconnect(error_code::kStopTimeout), "E5xx is not worth a reconnect");
   check(!reconnect(error_code::kControlLoopTerminated), "E6xx is not worth a reconnect");
   check(!reconnect(error_code::kInternalError), "E9xx is not worth a reconnect");
+
+  // The same answer from the number alone, as Diagnostics::error_code holds it in Faulted
+  check(can_reconnect(error_code::kReceiveLost) && can_reconnect(error_code::kInterfaceDown),
+        "E403 and E3xx as numbers are worth a reconnect");
+  check(!can_reconnect(error_code::kErrorLimitReached) && !can_reconnect(std::uint16_t{0}),
+        "E507 and 0 as numbers are not worth a reconnect");
 }
 
-// HandConfig throws from a public header, so its numbers are written there and must match the table
+// HandConfig's codes, written in its public header, match the table
 void test_hand_config_codes()
 {
   try {

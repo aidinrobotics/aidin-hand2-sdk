@@ -1,4 +1,4 @@
-// The realtime path keeps its own fixed-size types, so RealtimeBuffer can hold them
+// Realtime types are trivially copyable, and the tactile snapshot order
 // The tactile snapshot is one flat array: five fingers of 17, then the palm of 58
 
 #include <cstdio>
@@ -7,7 +7,6 @@
 #include "hand_core/comms/canfd/protocol.hpp"
 #include "types/hand_command.hpp"
 #include "types/hand_snapshot.hpp"
-#include "types/public_conversion.hpp"
 
 namespace
 {

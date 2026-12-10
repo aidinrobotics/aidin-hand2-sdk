@@ -18,7 +18,7 @@ namespace aidin_hand2
 
 class HandCore;
 
-// Non-owning handle to one hand; HandManager owns the resources
+// Non-owning handle to one hand, HandManager owns the resources
 class AIDIN_HAND2_EXPORT Hand {
  public:
   Hand(const Hand&) = delete;
@@ -29,90 +29,85 @@ class AIDIN_HAND2_EXPORT Hand {
 
   // ------------------------------- Connection -------------------------------
 
-  // Open the CAN socket and wait up to 10 s for the hand's frames, nothing is sent (blocking)
-  // run(), home() and clear_fault() within 1 s of it wait out the rest of that second
+  // Connect to the hand without enabling the actuators (blocking, 10 s timeout)
   void connect();
 
-  // Stop the actuators if needed and close the CAN socket (blocking)
+  // Stop the actuators if needed and disconnect (blocking, 1 s timeout)
   void disconnect();
 
-  // Clear the actuator errors back to Connected, reopening first from Faulted (blocking)
-  // From Faulted homing is needed again
+  // Clear the fault and the actuator errors, back to Connected (blocking)
   void clear_fault();
 
   // -------------------------------- Operation -------------------------------
 
-  // Enable the actuators, holding where they are until the first command (blocking)
+  // Enable the actuators and hold their position (blocking, 4 s timeout)
   void run();
 
-  // Quick stop the actuators and return to Connected (blocking)
+  // Stop the actuators and return to Connected (blocking, 1 s timeout)
   void stop();
 
   // Hard stop homing (blocking)
   void home();
 
-  // Hard stop homing (non-blocking)
-  void start_homing();
-
-  // True while a homing sequence is running
-  [[nodiscard]] bool is_homing() const;
-
   // -------------------------------- Command ---------------------------------
 
+  // The set_*() calls and reset_tactile_bias() never throw
+  // They return false for a refused call, log why and keep what was set before
+
   // Latch a new target and switch to that controller
-  // A target of another length than the model's is refused with E109, the previous command staying
-  void set_command(const Idle& command);
-  void set_command(const JointPositionCommand& command);
-  void set_command(const JointImpedanceCommand& command);
-  void set_command(const ActuatorPositionCommand& command);
-  void set_command(const ActuatorEffortCommand& command);
+  bool set_command(const Idle& command) noexcept;
+  bool set_command(const JointPositionCommand& command) noexcept;
+  bool set_command(const JointImpedanceCommand& command) noexcept;
+  bool set_command(const ActuatorPositionCommand& command) noexcept;
+  bool set_command(const ActuatorEffortCommand& command) noexcept;
 
   // The mode of the command last latched, by set_command() or by the SDK
   [[nodiscard]] CommandMode get_command_mode() const;
 
   // --------------------------------- Config ---------------------------------
 
-  // Cap the actuator current, 0.1% of rated, 0-2000, one value or actuator_count values (E109 otherwise)
-  void set_max_effort(double limit);
-  void set_max_effort(const std::vector<double>& limit);
+  // Cap the actuator current, 0.1% of rated, 0-2000
+  bool set_max_effort(double limit) noexcept;
+  bool set_max_effort(const std::vector<double>& limit) noexcept;
 
-  // The max effort in effect from the next cycle on, after the clamp, actuator_count values
+  // The max effort in effect from the next cycle on, after the clamp
   [[nodiscard]] std::vector<double> get_max_effort() const;
 
   // Set the joint position filter or the joint impedance gains
-  void set_controller_config(const JointPositionConfig& config);
-  void set_controller_config(const JointImpedanceConfig& config);
+  bool set_controller_config(const JointPositionConfig& config) noexcept;
+  bool set_controller_config(const JointImpedanceConfig& config) noexcept;
 
   // The config in effect from the next cycle on
   [[nodiscard]] JointPositionConfig get_joint_position_config() const;
   [[nodiscard]] JointImpedanceConfig get_joint_impedance_config() const;
 
+  // How set_command() pulls a joint target into the workspace, Nearest by default
+  // Applies from the next set_command(), a target already latched stays as it was
+  bool set_workspace_clamp(WorkspaceClamp mode) noexcept;
+  [[nodiscard]] WorkspaceClamp get_workspace_clamp() const;
+
   // -------------------------------- Tactile ---------------------------------
 
   // Make the current tactile values zero from the next cycle on (non-blocking)
-  void set_tactile_bias();
+  bool set_tactile_bias() noexcept;
 
   // Report the raw tactile values again from the next cycle on (non-blocking)
-  void reset_tactile_bias();
+  bool reset_tactile_bias() noexcept;
 
   // The reading set_tactile_bias() took, all zero when none is set
   [[nodiscard]] TactileState get_tactile_bias() const;
 
   // ------------------------------ Observation -------------------------------
 
-  // What the hand was observed to reach, the same as get_diagnostics().lifecycle
+  // Observed lifecycle, the same as Diagnostics::lifecycle
   [[nodiscard]] HandLifecycle get_lifecycle() const;
 
   // Last observed actuator, joint, tactile and commanded state
-  [[nodiscard]] HandState get_state() const;
-
-  // The same into out, without allocating once out has this model's sizes (HandState(description))
+  // Written into out, reusing its storage
   void get_state(HandState& out) const;
 
-  // Alert, lifecycle, homing, and the health of the link, the loop and each actuator
-  [[nodiscard]] Diagnostics get_diagnostics() const;
-
-  // The same into out, without allocating once out has this model's sizes (Diagnostics(description))
+  // Alert, lifecycle, homing, and comms, loop and actuator health
+  // Written into out, reusing its storage
   void get_diagnostics(Diagnostics& out) const;
 
   // What the hand reported about itself on connect()

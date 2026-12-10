@@ -15,25 +15,35 @@ namespace aidin_hand2
 struct ModelComposition {
   const kinematics::Solver& solver;
 
-  // Nm/rad per active joint at stiffness 1; the long finger j3 follows the pose instead
+  // Nm/rad per active joint at stiffness 1, the long finger j3 computed from the pose
   std::array<double, kActiveJointCount> hard_stiffness;
 
   ActuatorConstants actuator;
 
-  // The stiffness JointImpedanceConfig(description) puts on every active joint, 0..1 of hard_stiffness
+  // The stiffness JointImpedanceConfig(description) gives every active joint, 0..1
   double default_stiffness;
 
-  // The public layout, a function so that a composition is a compile-time constant
+  // Lengths of the task and oriented task vectors of the kinematics
+  std::size_t task_length;
+  std::size_t oriented_task_length;
+
+  // Per joint
+  std::array<double, kJointCount> joint_lower_deg;
+  std::array<double, kJointCount> joint_upper_deg;
+
+  double control_period_ms;
+
+  // The public layout, built on the first call
   const HandDescription& (*description)();
 };
 
-// The composition of model, nullptr for a value outside HandModel
+// nullptr for a value outside HandModel
 [[nodiscard]] const ModelComposition* find_composition(HandModel model) noexcept;
 
-// The composition of a hand model, Gen2's for a value outside HandModel
+// Gen2's for a value outside HandModel
 const ModelComposition& composition_of(HandModel model);
 
-// The description of model, nullptr for a value outside HandModel
+// nullptr for a value outside HandModel
 [[nodiscard]] const HandDescription* find_description(HandModel model) noexcept;
 
 // What a message refusing a value outside HandModel ends with, after "cannot <action>: "

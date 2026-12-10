@@ -1,12 +1,4 @@
-// Purpose: the joint space impedance controller, on the host with no hardware
-//   1) Joint torque to actuator effort: the Jacobian transpose, the 2-rod pairs, long finger j3 on
-//      d3 only
-//   2) Joint impedance torque: the stiffness term and the damping term from the inertia at the pose
-//   3) compute(): from FK angles and rpm to the frame, the clamp, a NaN pose, the home pose, the
-//      target filter and velocity limit, the stiffness ramp and the hard stop margin
-// Expected values are from Gen2 kinematics at the reference pose (thumb 20/20/0/20 deg, long
-// fingers 0/20/20 deg)
-// For the same torque Gen2B doubles the effort of the thumb d1 d2 pair, whose hard stiffness is 1/4
+// Joint impedance controller: torque to effort, the impedance torque and compute()
 
 #include <array>
 #include <cmath>
@@ -40,7 +32,7 @@ constexpr long kPeriodNs = 2'000'000;  // 500 Hz
 using Config = JointImpedanceSettings;
 using Active = std::array<double, kActiveJointCount>;
 
-// Every expected number is Gen2's
+// Expected numbers are Gen2's unless the check names Gen2B
 const ModelComposition& kGen2  = kGen2Composition;
 const ModelComposition& kGen2B = kGen2BComposition;
 
@@ -55,7 +47,6 @@ Active pose_deg(std::array<double, 4> thumb, std::array<double, 3> finger)
   return q;
 }
 
-// Reference pose
 Active reference_pose() { return pose_deg({20, 20, 0, 20}, {0, 20, 20}); }
 
 struct Jacobians {
@@ -94,8 +85,7 @@ bool efforts_are(const std::array<double, kActuatorCount>& effort,
   return true;
 }
 
-// Test 1: joint torque to actuator effort, s the effort factor of the thumb d1 d2 pair
-// (Gen2 1, Gen2B 2)
+// s: effort factor of the thumb d1 d2 pair, 1 on Gen2 and 2 on Gen2B
 void test_joint_torque_to_effort(const ModelComposition& model, double s)
 {
   const Jacobians j = jacobians_at(model, reference_pose());
@@ -108,10 +98,9 @@ void test_joint_torque_to_effort(const ModelComposition& model, double s)
   check(efforts_are(effort(3, 5), {{3, 82.76}}), "thumb j3 1 deg at K 5");
   check(efforts_are(effort(4, 3.75), {{4, 77.52}, {5, -77.52}}), "index j1 is the differential mode");
   check(efforts_are(effort(5, 22.5), {{4, 186.75}, {5, 186.75}}), "index j2 is the common mode");
-  // No reaction share of the d3 link goes to d1 d2, j2 holds it with its own stiffness
   check(efforts_are(effort(6, 6.75), {{6, 151.90}}), "index j3 drives d3 only");
 
-  // Thumb q2 at 20 deg: the two rod shares split, and the j1 torque still lands on j1 only
+  // Thumb q2 at 20 deg: uneven d1 d2 split, the torque still on j1 only
   const Jacobians tilted = jacobians_at(model, pose_deg({20, 20, 20, 20}, {0, 20, 20}));
   const auto split = controllers::joint_torque_to_effort(model.actuator, torque_on(1, 90 * kDeg), tilted.joint_per_count);
   check(efforts_are(split, {{1, 308.99 * s}, {2, 373.60 * s}}), "thumb j1 at j2 20 deg splits 308.99 / 373.60 (x2 on Gen2B)");
@@ -125,7 +114,6 @@ void test_joint_torque_to_effort(const ModelComposition& model, double s)
   check(std::abs(back[2]) < 1e-6, "no torque leaks to j2");
 }
 
-// Test 2: joint impedance torque
 void test_joint_impedance_torque()
 {
   const Active q = reference_pose();
@@ -136,7 +124,7 @@ void test_joint_impedance_torque()
   config.stiffness.fill(0.0);
   config.stiffness[0] = 1.0;
 
-  // Thumb j0 stiffness 1 is the hard 27.4 N m/rad
+  // Thumb j0 stiffness 1 is the hard 27.4 Nm/rad
   Active target = q;
   target[0] += 1.0 * kDeg;
   const Active still{};
@@ -151,8 +139,7 @@ void test_joint_impedance_torque()
                  0.239110) < 1e-6,
         "stiffness scales the hard stiffness linearly");
 
-  // q0 velocity 0.61698 rad/s is d0 at 6000 rpm, inertia 1018.4^2 x 3.3e-9 = 3.4224e-3 kg m^2
-  // Thumb j0 has a fixed damping ratio of 0.62, D = 0.37972
+  // q0 at 0.61698 rad/s is d0 at 6000 rpm, damping ratio 0.62
   Active moving{};
   moving[0] = 0.61698;
   const Active damped = controllers::joint_impedance_torque(hard, actuator,q, q, moving, config.stiffness, j.count_per_joint);
@@ -163,7 +150,7 @@ void test_joint_impedance_torque()
   check(controllers::joint_impedance_torque(hard, actuator,q, q, moving, soft.stiffness, j.count_per_joint)[0] == 0.0,
         "no stiffness, no damping");
 
-  // Gen2B thumb j1 hard is 15 N m/rad (1/4 of Gen2's 60), 0.261799 for a 1 deg error
+  // 1 deg at the thumb j1 hard stiffness, Gen2B 15 Nm/rad and Gen2 60 Nm/rad
   Config thumb_j1{};
   thumb_j1.stiffness.fill(0.0);
   thumb_j1.stiffness[1] = 1.0;
@@ -177,8 +164,7 @@ void test_joint_impedance_torque()
                                                      j.count_per_joint)[1] - 1.047198) < 1e-6,
         "Gen2 thumb j1 stiffness 1 is 60 N m/rad");
 
-  // Long finger j3 hard keeps the motor side stiffness 3.62e-5 N m/rad: middle j3 (9) has J^-1 536
-  // at (0, 20, 20), 10.40 N m/rad, and at (0, 80, 0) J^-1 744 stops at the cap 652, 15.39 N m/rad
+  // Middle j3 hard: 10.40 Nm/rad at (0, 20, 20), capped at 15.39 Nm/rad at (0, 80, 0)
   Config j3{};
   j3.stiffness.fill(0.0);
   j3.stiffness[9] = 1.0;
@@ -228,7 +214,7 @@ Active active_of(const HandSnapshot& state)
   return active;
 }
 
-// Stiffness 1 (27.4 N m/rad) on thumb j0 only, the rest 0, target filter off for the law alone
+// Stiffness 1 on thumb j0 only, target filter off
 Config thumb_j0_gains()
 {
   Config config{};
@@ -238,7 +224,7 @@ Config thumb_j0_gains()
   return config;
 }
 
-// The last frame of 100 cycles on a fixed state, the time the target needs for 50 deg at 250 deg/s
+// The last frame of 100 cycles on a fixed state
 canfd::CommandFrames run_settled(const Active& target, const Config& config, const HandSnapshot& state, double max_effort)
 {
   controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
@@ -259,7 +245,6 @@ bool all_cst(const canfd::CommandFrames& frames)
   return true;
 }
 
-// Test 3: compute()
 void test_compute()
 {
   const HandSnapshot state = state_at(reference_pose());
@@ -293,7 +278,7 @@ void test_compute()
   for (std::size_t i = 0; i < kActuatorCount; ++i) zero = zero && blind.target_effort[i] == 0;
   check(zero, "compute: a NaN pose sends zero effort");
 
-  // e. Home pose (count 0, joint 0) and thumb j0 1 deg give a finite effort within max_effort
+  // e. Home pose (count 0, joint 0) with a thumb j0 1 deg target
   HandSnapshot home{};
   Active home_target{};
   home_target[0] = 1.0 * kDeg;
@@ -302,8 +287,7 @@ void test_compute()
   for (std::size_t i = 0; i < kActuatorCount; ++i) bounded = bounded && std::abs(edge.target_effort[i]) <= 1000;
   check(bounded && edge.target_effort[0] > 0, "compute: the home pose gives a bounded effort toward the target");
 
-  // f. The target filter (10 Hz default) starts at the measured pose, about 0 on the first cycle
-  //    and the 1 deg effort after 1 s
+  // f. Target filter: about 0 on the first cycle, the 1 deg effort after 1 s
   {
     Config filtered = thumb_j0_gains();
     filtered.filter_enabled = true;
@@ -320,8 +304,7 @@ void test_compute()
           "compute: the target filter starts at the measured pose and settles on the target");
   }
 
-  // g. The target moves at most 250 deg/s: a 1 deg step is 0.5 deg (162.15) on the first cycle
-  //    and 1 deg (324.30) on the second
+  // g. A 1 deg step at 250 deg/s: 0.5 deg on the first cycle, 1 deg on the second
   {
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
     JointImpedanceTarget command{};
@@ -336,8 +319,7 @@ void test_compute()
           "compute: the target moves at most 250 deg/s");
   }
 
-  // h. A new stiffness is approached with a 0.2 s time constant: changed from 1 to 0.5, the next
-  //    cycle is at 0.995, 322.7
+  // h. Stiffness 1 to 0.5, 0.2 s time constant: 0.995 (322.7) on the next cycle
   {
     Config ramp = thumb_j0_gains();
     controllers::JointImpedanceController controller(kPeriodNs, kGen2.solver, kGen2.hard_stiffness, kGen2.actuator);
@@ -352,11 +334,11 @@ void test_compute()
     check(frames.target_effort[0] >= 321 && frames.target_effort[0] <= 324, "compute: a new stiffness is approached, not jumped to");
   }
 
-  // Thumb j0 at 2 deg (d0 4197), i and j change d0 only
+  // Thumb j0 at 2 deg, i and j change d0 only
   std::array<int, kActuatorCount> near_stop{};
   kGen2.solver.ik_joint_to_actuator(pose_deg({2, 20, 0, 20}, {0, 20, 20}), near_stop);
 
-  // i. A -1 deg target is raised to d0 1000 (0.486 deg)
+  // i. A -1 deg target is raised to d0 at kMinTargetCount
   {
     const HandSnapshot at_2deg = state_from_counts(near_stop);
     Active below = active_of(at_2deg);
@@ -370,8 +352,7 @@ void test_compute()
     check(std::abs(raised - direct) <= 1, "compute: a target below count 1000 is raised to it");
   }
 
-  // j. Below count 1000 only the negative bound tapers to 0 at count 0, d0 500 at 30000 rpm
-  //    gives -500
+  // j. Below kStopZoneCount the bound toward the stop tapers to 0 at count 0
   {
     auto at = [&](int d0, double rpm) {
       std::array<int, kActuatorCount> count = near_stop;

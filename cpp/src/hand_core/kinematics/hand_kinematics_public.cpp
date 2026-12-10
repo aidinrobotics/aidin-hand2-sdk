@@ -11,8 +11,7 @@
 #include "hand_core/kinematics/kinematics.hpp"
 #include "hand_core/model/model_composition.hpp"
 
-// Each call takes the hand model, checks the input length against its description and runs its
-// solver on fixed-size copies
+// Each call checks the input length for the model, then runs its solver on fixed-size copies
 
 namespace aidin_hand2
 {
@@ -20,7 +19,7 @@ namespace aidin_hand2
 namespace
 {
 
-// The description of hand_model, throws E103 for a value outside HandModel
+// E103 for a value outside HandModel
 const HandDescription& description_of(HandModel hand_model)
 {
   if (const HandDescription* description = find_description(hand_model)) return *description;
@@ -62,13 +61,6 @@ void fk_actuator_to_joint(HandModel hand_model, const std::vector<int>& encoder,
   output(joint_fixed, description.joint_count, joint);
 }
 
-std::vector<double> fk_actuator_to_joint(HandModel hand_model, const std::vector<int>& encoder)
-{
-  std::vector<double> joint;
-  fk_actuator_to_joint(hand_model, encoder, joint);
-  return joint;
-}
-
 void fk_actuator_to_task(HandModel hand_model, const std::vector<int>& encoder, std::vector<double>& task)
 {
   const HandDescription& description = description_of(hand_model);
@@ -76,14 +68,7 @@ void fk_actuator_to_task(HandModel hand_model, const std::vector<int>& encoder, 
   std::array<double, kinematics::JOINT_NUM> joint_fixed{};
   std::array<double, kinematics::TASK_NUM> task_fixed{};
   composition_of(hand_model).solver.fk_actuator_to_joint(input, joint_fixed, task_fixed);
-  output(task_fixed, description.task_count, task);
-}
-
-std::vector<double> fk_actuator_to_task(HandModel hand_model, const std::vector<int>& encoder)
-{
-  std::vector<double> task;
-  fk_actuator_to_task(hand_model, encoder, task);
-  return task;
+  output(task_fixed, composition_of(hand_model).task_length, task);
 }
 
 // ---------------------------- Inverse kinematics ----------------------------
@@ -98,27 +83,13 @@ void ik_joint_to_actuator(HandModel hand_model, const std::vector<double>& activ
   output(encoder_fixed, description.actuator_count, encoder);
 }
 
-std::vector<int> ik_joint_to_actuator(HandModel hand_model, const std::vector<double>& active_joint)
-{
-  std::vector<int> encoder;
-  ik_joint_to_actuator(hand_model, active_joint, encoder);
-  return encoder;
-}
-
 void ik_task_to_joint(HandModel hand_model, const std::vector<double>& task, std::vector<double>& active_joint)
 {
   const HandDescription& description = description_of(hand_model);
-  const auto input = fixed_input<double, kinematics::TASK_NUM>(task, description.task_count, "task");
+  const auto input = fixed_input<double, kinematics::TASK_NUM>(task, composition_of(hand_model).task_length, "task");
   std::array<double, kinematics::ACTIVE_JOINT_NUM> active_fixed{};
   composition_of(hand_model).solver.ik_task_to_joint(input, active_fixed);
   output(active_fixed, description.active_joint_count, active_joint);
-}
-
-std::vector<double> ik_task_to_joint(HandModel hand_model, const std::vector<double>& task)
-{
-  std::vector<double> active_joint;
-  ik_task_to_joint(hand_model, task, active_joint);
-  return active_joint;
 }
 
 void ik_oriented_task_to_joint(HandModel hand_model, const std::vector<double>& oriented_task,
@@ -126,18 +97,11 @@ void ik_oriented_task_to_joint(HandModel hand_model, const std::vector<double>& 
 {
   const HandDescription& description = description_of(hand_model);
   const auto input = fixed_input<double, kinematics::ORIENTED_TASK_NUM>(oriented_task,
-                                                                        description.oriented_task_count,
+                                                                        composition_of(hand_model).oriented_task_length,
                                                                         "oriented_task");
   std::array<double, kinematics::ACTIVE_JOINT_NUM> active_fixed{};
   composition_of(hand_model).solver.ik_oriented_task_to_joint(input, active_fixed);
   output(active_fixed, description.active_joint_count, active_joint);
-}
-
-std::vector<double> ik_oriented_task_to_joint(HandModel hand_model, const std::vector<double>& oriented_task)
-{
-  std::vector<double> active_joint;
-  ik_oriented_task_to_joint(hand_model, oriented_task, active_joint);
-  return active_joint;
 }
 
 }  // namespace aidin_hand2

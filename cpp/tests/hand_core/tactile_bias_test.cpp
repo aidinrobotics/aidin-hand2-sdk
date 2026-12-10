@@ -1,10 +1,4 @@
-// Purpose: how the tactile bias is applied within one RT loop cycle, no hardware
-//   (a) with no request the raw values pass through and the bias is 0
-//   (b) the cycle that takes a set request uses its own raw values as the bias and reads 0
-//   (c) later cycles read raw minus bias, negative differences down to -65535 included
-//   (d) a request is consumed once, and only that cycle pushes an event for the log
-//   (e) after a reset request the raw values return and the bias is 0
-//   (f) in Disconnected, with no RT loop, set and reset are refused with E202
+// The tactile bias set and reset requests, as the RT loop applies them each cycle
 
 #include <cstdio>
 
@@ -12,7 +6,6 @@
 #include <aidin_hand2/types/state.hpp>
 
 #include "hand_core/hand_core.hpp"
-#include "types/public_conversion.hpp"
 
 using namespace aidin_hand2;
 
@@ -57,7 +50,7 @@ HandConfig make_config()
 std::size_t finger_taxel(std::size_t f, std::size_t t) { return f * kTactileTaxelsPerFinger + t; }
 std::size_t palm_taxel(std::size_t t) { return kFingerCount * kTactileTaxelsPerFinger + t; }
 
-// A different value per taxel shows a mixed index, with the end values 0 and 65535 included
+// A different value per taxel, both end values included
 HandSnapshot raw_state()
 {
   HandSnapshot state{};
@@ -71,7 +64,7 @@ HandSnapshot raw_state()
   return state;
 }
 
-// The public bias against the raw values it was taken from, Gen2 holding every taxel of the snapshot
+// Public bias against raw values, Gen2 holding every taxel of the snapshot
 bool tactile_equal(const TactileState& a, const TactileSnapshot& b)
 {
   if (a.size() != b.values.size()) return false;
@@ -96,7 +89,6 @@ bool tactile_all(const TactileSnapshot& s, std::int32_t value)
   return true;
 }
 
-// (a)
 void test_no_request_passes_raw()
 {
   HandCore core{make_config()};
@@ -108,7 +100,6 @@ void test_no_request_passes_raw()
   check(tactile_all(core.tactile_bias(), 0), "(a) the bias is 0");
 }
 
-// (b)(c)(d)(e)
 void test_set_then_reset()
 {
   HandCore core{make_config()};
@@ -152,7 +143,6 @@ void test_set_then_reset()
   check(tactile_all(core.tactile_bias(), 0), "(e) the bias is 0 after the reset");
 }
 
-// (f)
 void test_refused_without_loop()
 {
   HandCore core{make_config()};

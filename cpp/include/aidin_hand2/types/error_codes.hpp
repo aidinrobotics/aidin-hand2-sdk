@@ -5,13 +5,9 @@
 
 #include <cstdint>
 
-// One number per cause, the value Exception::code(), Diagnostics::error_code and the log line carry
+// One number per cause, in exceptions, Diagnostics::error_code and the log
 // The hundreds digit is where to look for the cause
-//   1 the arguments, 2 the call order, 3 the PC's CAN setup, 4 the link, 5 the actuators,
-//   6 the SDK control loop, 9 unexpected
-// Within a digit the numbers follow the order a hand is used along create, connect, run, home,
-// command and config, stop, disconnect, clear_fault and destroy, with the realtime events last
-// A number is never changed or reused, and a new cause takes the next free number of its digit
+// Never changed or reused, a new cause takes the next free number of its digit
 
 namespace aidin_hand2::error_code
 {
@@ -22,7 +18,7 @@ constexpr std::uint16_t kInterfaceNameEmpty          = 101;
 constexpr std::uint16_t kHandSideInvalid             = 102;
 constexpr std::uint16_t kHandModelInvalid            = 103;
 
-// run() or home() with ConnectionMode::TactileOnly, which controls no actuator
+// run() or home() with ConnectionMode::TactileOnly
 constexpr std::uint16_t kTactileOnly                 = 104;
 
 constexpr std::uint16_t kMaxEffortInvalid            = 105;
@@ -36,14 +32,19 @@ constexpr std::uint16_t kArrayLengthInvalid          = 109;
 // A tactile taxel read past the end of its area
 constexpr std::uint16_t kTaxelIndexInvalid           = 110;
 
+// connect() on a hand that reports a model other than HandConfig::hand_model
+constexpr std::uint16_t kHandModelMismatch           = 111;
+
+// set_command() with a NaN or Inf target, or an actuator position target outside int32
+constexpr std::uint16_t kCommandValueInvalid         = 112;
+
+// set_workspace_clamp() with a value outside WorkspaceClamp
+constexpr std::uint16_t kWorkspaceClampInvalid       = 113;
+
 // ----------------------------- E2xx Call order ------------------------------
 
 constexpr std::uint16_t kAlreadyConnected            = 201;
 constexpr std::uint16_t kNotConnected                = 202;
-
-// run() or home() ended by stop() or disconnect() from another thread
-constexpr std::uint16_t kInterrupted                 = 203;
-
 constexpr std::uint16_t kNotRunning                  = 204;
 constexpr std::uint16_t kNotHomed                    = 205;
 
@@ -69,7 +70,7 @@ constexpr std::uint16_t kAutoNoHand                  = 309;
 // ---------------------------- E4xx Communication ----------------------------
 
 constexpr std::uint16_t kNoFirstFrame                = 401;
-constexpr std::uint16_t kQuickStopUnconfirmed        = 402;
+constexpr std::uint16_t kStopUnconfirmed             = 402;
 constexpr std::uint16_t kReceiveLost                 = 403;
 constexpr std::uint16_t kTransmitFailed              = 404;
 
@@ -77,17 +78,17 @@ constexpr std::uint16_t kTransmitFailed              = 404;
 
 constexpr std::uint16_t kNoResponse                  = 501;
 
-// run() or home() while an actuator reports an error the policy does not clear
+// run() or home() with an actuator error the policy does not clear
 constexpr std::uint16_t kErrorReported               = 502;
 
 constexpr std::uint16_t kEnableTimeout               = 503;
 constexpr std::uint16_t kHomingFailed                = 504;
-constexpr std::uint16_t kQuickStopTimeout            = 505;
+constexpr std::uint16_t kStopTimeout                 = 505;
 
-// An actuator error not cleared, in its recovery time while running or by clear_fault()
+// Actuator errors or enable losses that did not clear in time
 constexpr std::uint16_t kErrorClearFailed            = 506;
 
-// Actuator errors or enable losses while running reached the safety policy limit
+// Actuator errors or enable losses reached the safety policy limit
 constexpr std::uint16_t kErrorLimitReached           = 507;
 
 // ------------------- E6xx Control and communication loop --------------------
@@ -99,7 +100,7 @@ constexpr std::uint16_t kControlLoopTerminated       = 602;
 
 constexpr std::uint16_t kUnexpectedException         = 901;
 
-// A condition inside the SDK that should always hold did not, which is an SDK bug
+// An SDK bug, a condition that should always hold did not
 constexpr std::uint16_t kInternalError               = 902;
 
 }  // namespace aidin_hand2::error_code

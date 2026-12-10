@@ -1,5 +1,6 @@
 #include <aidin_hand2/hand/hand.hpp>
 
+#include <exception>
 #include <memory>
 #include <utility>
 
@@ -19,6 +20,13 @@ std::shared_ptr<HandCore> lock_core(const std::weak_ptr<HandCore>& core, HandSid
 // Runs the action on the locked core and raises a failed Status as an exception
 template <class Action>
 void invoke(const std::weak_ptr<HandCore>& core, HandSide side, Action&& action);
+
+using SetCall = HandCore::SetCall;
+
+// Runs a set_*() action on the locked core, false for a refusal or any failure, which log_rejection() logs
+template <class Action>
+bool accept(const std::weak_ptr<HandCore>& core, HandSide side, SetCall call, const char* action,
+            Action&& run) noexcept;
 
 }  // namespace
 
@@ -63,53 +71,43 @@ void Hand::home()
   guard_boundary(side_, "home hand", [&] { invoke(core_, side_, [](HandCore& c) { return c.home(); }); });
 }
 
-void Hand::start_homing()
-{
-  guard_boundary(side_, "home hand", [&] { invoke(core_, side_, [](HandCore& c) { return c.start_homing(); }); });
-}
-
-bool Hand::is_homing() const
-{
-  return guard_boundary(side_, "read homing state", [&] { return lock_core(core_, side_)->is_homing(); });
-}
-
 // --------------------------------- Command ----------------------------------
 
-void Hand::set_command(const Idle& command)
+bool Hand::set_command(const Idle& command) noexcept
 {
-  guard_boundary(side_, "set command", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_command(command); }); });
+  return accept(core_, side_, SetCall::Command, "set command", [&](HandCore& c) { return c.set_command(command); });
 }
 
-void Hand::set_command(const JointPositionCommand& command)
+bool Hand::set_command(const JointPositionCommand& command) noexcept
 {
-  guard_boundary(side_, "set command", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_command(command); }); });
+  return accept(core_, side_, SetCall::Command, "set command", [&](HandCore& c) { return c.set_command(command); });
 }
 
-void Hand::set_command(const JointImpedanceCommand& command)
+bool Hand::set_command(const JointImpedanceCommand& command) noexcept
 {
-  guard_boundary(side_, "set command", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_command(command); }); });
+  return accept(core_, side_, SetCall::Command, "set command", [&](HandCore& c) { return c.set_command(command); });
 }
 
-void Hand::set_command(const ActuatorPositionCommand& command)
+bool Hand::set_command(const ActuatorPositionCommand& command) noexcept
 {
-  guard_boundary(side_, "set command", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_command(command); }); });
+  return accept(core_, side_, SetCall::Command, "set command", [&](HandCore& c) { return c.set_command(command); });
 }
 
-void Hand::set_command(const ActuatorEffortCommand& command)
+bool Hand::set_command(const ActuatorEffortCommand& command) noexcept
 {
-  guard_boundary(side_, "set command", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_command(command); }); });
+  return accept(core_, side_, SetCall::Command, "set command", [&](HandCore& c) { return c.set_command(command); });
 }
 
 // ---------------------------------- Config ----------------------------------
 
-void Hand::set_max_effort(double limit)
+bool Hand::set_max_effort(double limit) noexcept
 {
-  set_max_effort(std::vector<double>(description_->actuator_count, limit));
+  return accept(core_, side_, SetCall::MaxEffort, "set max effort", [&](HandCore& c) { return c.set_max_effort(limit); });
 }
 
-void Hand::set_max_effort(const std::vector<double>& limit)
+bool Hand::set_max_effort(const std::vector<double>& limit) noexcept
 {
-  guard_boundary(side_, "set max effort", [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_max_effort(limit); }); });
+  return accept(core_, side_, SetCall::MaxEffort, "set max effort", [&](HandCore& c) { return c.set_max_effort(limit); });
 }
 
 std::vector<double> Hand::get_max_effort() const
@@ -117,16 +115,16 @@ std::vector<double> Hand::get_max_effort() const
   return guard_boundary(side_, "read max effort", [&] { return lock_core(core_, side_)->max_effort(); });
 }
 
-void Hand::set_controller_config(const JointPositionConfig& config)
+bool Hand::set_controller_config(const JointPositionConfig& config) noexcept
 {
-  guard_boundary(side_, "set controller config",
-                 [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_controller_config(config); }); });
+  return accept(core_, side_, SetCall::ControllerConfig, "set controller config",
+                [&](HandCore& c) { return c.set_controller_config(config); });
 }
 
-void Hand::set_controller_config(const JointImpedanceConfig& config)
+bool Hand::set_controller_config(const JointImpedanceConfig& config) noexcept
 {
-  guard_boundary(side_, "set controller config",
-                 [&] { invoke(core_, side_, [&](HandCore& c) { return c.set_controller_config(config); }); });
+  return accept(core_, side_, SetCall::ControllerConfig, "set controller config",
+                [&](HandCore& c) { return c.set_controller_config(config); });
 }
 
 JointPositionConfig Hand::get_joint_position_config() const
@@ -141,16 +139,29 @@ JointImpedanceConfig Hand::get_joint_impedance_config() const
                         [&] { return lock_core(core_, side_)->joint_impedance_config(); });
 }
 
-// --------------------------------- Tactile ----------------------------------
-
-void Hand::set_tactile_bias()
+bool Hand::set_workspace_clamp(WorkspaceClamp mode) noexcept
 {
-  guard_boundary(side_, "set tactile bias", [&] { invoke(core_, side_, [](HandCore& c) { return c.set_tactile_bias(); }); });
+  return accept(core_, side_, SetCall::WorkspaceClamp, "set workspace clamp",
+                [&](HandCore& c) { return c.set_workspace_clamp(mode); });
 }
 
-void Hand::reset_tactile_bias()
+WorkspaceClamp Hand::get_workspace_clamp() const
 {
-  guard_boundary(side_, "reset tactile bias", [&] { invoke(core_, side_, [](HandCore& c) { return c.reset_tactile_bias(); }); });
+  return guard_boundary(side_, "read workspace clamp", [&] { return lock_core(core_, side_)->workspace_clamp(); });
+}
+
+// --------------------------------- Tactile ----------------------------------
+
+bool Hand::set_tactile_bias() noexcept
+{
+  return accept(core_, side_, SetCall::SetTactileBias, "set tactile bias",
+                [](HandCore& c) { return c.set_tactile_bias(); });
+}
+
+bool Hand::reset_tactile_bias() noexcept
+{
+  return accept(core_, side_, SetCall::ResetTactileBias, "reset tactile bias",
+                [](HandCore& c) { return c.reset_tactile_bias(); });
 }
 
 TactileState Hand::get_tactile_bias() const
@@ -165,19 +176,9 @@ HandLifecycle Hand::get_lifecycle() const
   return guard_boundary(side_, "read lifecycle", [&] { return lock_core(core_, side_)->lifecycle(); });
 }
 
-HandState Hand::get_state() const
-{
-  return guard_boundary(side_, "read state", [&] { return lock_core(core_, side_)->state(); });
-}
-
 void Hand::get_state(HandState& out) const
 {
   guard_boundary(side_, "read state", [&] { lock_core(core_, side_)->state(out); });
-}
-
-Diagnostics Hand::get_diagnostics() const
-{
-  return guard_boundary(side_, "read diagnostics", [&] { return lock_core(core_, side_)->diagnostics(); });
 }
 
 void Hand::get_diagnostics(Diagnostics& out) const
@@ -218,6 +219,45 @@ template <class Action>
 void invoke(const std::weak_ptr<HandCore>& core, HandSide side, Action&& action)
 {
   throw_if_error(side, action(*lock_core(core, side)));
+}
+
+// For a refusal with no core to log through: a destroyed hand or an unexpected failure
+RejectionLog& coreless_rejection_log(HandSide side, SetCall call)
+{
+  static RejectionLog logs[2][static_cast<std::size_t>(SetCall::WorkspaceClamp) + 1];
+  return logs[side == HandSide::Left ? 0 : 1][static_cast<std::size_t>(call)];
+}
+
+// A failure while logging is dropped, so that the call still returns
+void log_unexpected(HandSide side, SetCall call, const char* action, const char* detail) noexcept
+{
+  try {
+    std::uint64_t left_out = 0;
+    if (take_rejection(coreless_rejection_log(side, call), 0, error_code::kUnexpectedException, left_out)) {
+      log_rejection(side, error_code::kUnexpectedException, unexpected_failure(action, detail), left_out);
+    }
+  } catch (...) {
+  }
+}
+
+template <class Action>
+bool accept(const std::weak_ptr<HandCore>& core, HandSide side, SetCall call, const char* action,
+            Action&& run) noexcept
+{
+  try {
+    // The core logs its own refusals
+    if (const std::shared_ptr<HandCore> locked = core.lock()) return run(*locked).ok();
+
+    std::uint64_t left_out = 0;
+    if (take_rejection(coreless_rejection_log(side, call), 0, error_code::kHandDestroyed, left_out)) {
+      log_rejection(side, error_code::kHandDestroyed, hand_destroyed().message, left_out);
+    }
+  } catch (const std::exception& unexpected) {
+    log_unexpected(side, call, action, unexpected.what());
+  } catch (...) {
+    log_unexpected(side, call, action, "unknown exception");
+  }
+  return false;
 }
 
 }  // namespace

@@ -8,7 +8,7 @@ namespace
 
 constexpr double kPi = 3.14159265358979323846;
 
-// The 21-joint FK output without each digit's passive q4
+// FK joints without each digit's passive q4
 std::array<double, ACTIVE_JOINT_NUM> active_joints_of(const std::array<double, JOINT_NUM>& joints)
 {
   std::array<double, ACTIVE_JOINT_NUM> active{};
@@ -23,7 +23,6 @@ std::array<double, ACTIVE_JOINT_NUM> active_joints_of(const std::array<double, J
 
 // ------------------------- Joint velocity and effort ------------------------
 
-// velocity = (d joint/d encoder) * encoder rate, and each q4 its slope times the velocity of its q3
 std::array<double, JOINT_NUM> fk_actuator_to_joint_velocity(
     const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state)
 {
@@ -54,7 +53,6 @@ std::array<double, JOINT_NUM> fk_actuator_to_joint_velocity(
   return velocity;
 }
 
-// effort = (2 pi / count per revolution) * (d encoder/d joint)^T * motor torque
 std::array<double, ACTIVE_JOINT_NUM> fk_actuator_to_joint_effort(
     const Solver& solver, const ActuatorConstants& actuator, const HandSnapshot& state)
 {

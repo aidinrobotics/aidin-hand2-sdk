@@ -1,7 +1,5 @@
-// Purpose: RealtimeEventRing on one thread (FIFO, pop on an empty ring, overflow drop with
-//   count_dropped, slot reuse across the wrap) and as a two-thread SPSC queue (no loss, order kept)
-// Method: one thread compares push and pop results against a fixed sequence, two threads push a
-//   sequence number in detail with retry and the consumer checks it has no gap and no repeat
+// RealtimeEventRing: FIFO, empty pop, overflow drop and the index wrap
+// Two threads: no loss, order kept
 
 #include <atomic>
 #include <cstdint>
@@ -39,11 +37,9 @@ void test_fifo_and_empty()
   RealtimeEvent out{};
   out.detail = -1;
 
-  // Empty ring, pop is false and out is untouched
   check(!ring.pop(out), "pop on an empty ring is false");
   check(out.detail == -1, "a failed pop leaves out untouched");
 
-  // FIFO, 5 pushes come back in the same order with the same fields
   for (std::int32_t i = 0; i < 5; ++i) check(ring.push(make_event(i)), "push succeeds with room left");
   for (std::int32_t i = 0; i < 5; ++i) {
     check(ring.pop(out), "pop succeeds as many times as push");
@@ -59,13 +55,12 @@ void test_overflow_drop()
   RealtimeEventRing ring;
   const std::size_t capacity = RealtimeEventRing::kCapacity;
 
-  // Up to the capacity push succeeds, past it the event is dropped and counted without blocking
+  // Past the capacity a push is dropped and counted without blocking
   for (std::size_t i = 0; i < capacity; ++i)
     check(ring.push(make_event(static_cast<std::int32_t>(i))), "push within the capacity succeeds");
   for (int i = 0; i < 6; ++i) check(!ring.push(make_event(999)), "push on a full ring is false");
   check(ring.count_dropped() == 6, "count_dropped is the number dropped");
 
-  // A dropped event leaves no trace and the rest keep their order
   RealtimeEvent out{};
   for (std::size_t i = 0; i < capacity; ++i) {
     check(ring.pop(out), "a full ring pops its capacity");
@@ -73,7 +68,6 @@ void test_overflow_drop()
   }
   check(!ring.pop(out), "a dropped event is never popped");
 
-  // After draining, push works again on the reused slots
   check(ring.push(make_event(7)), "push resumes after draining");
   check(ring.pop(out) && out.detail == 7, "the resumed push pops normally");
 }
@@ -82,7 +76,7 @@ void test_wraparound()
 {
   RealtimeEventRing ring;
   RealtimeEvent out{};
-  // Many times the capacity one in, one out, across the index wrap at kCapacity
+  // One in, one out, many times past the index wrap at kCapacity
   for (std::int32_t i = 0; i < 3000; ++i) {
     check(ring.push(make_event(i)), "wraparound push succeeds");
     check(ring.pop(out) && out.detail == i, "wraparound pop value matches");
@@ -96,7 +90,7 @@ void test_spsc_lossless_order()
   constexpr std::int32_t kTotal = 200000;
   std::atomic<bool> go{false};
 
-  // The producer retries on a full ring, checking the lossless path itself
+  // The producer retries on a full ring
   std::thread producer([&] {
     while (!go.load(std::memory_order_acquire)) {}
     for (std::int32_t i = 0; i < kTotal; ++i) {

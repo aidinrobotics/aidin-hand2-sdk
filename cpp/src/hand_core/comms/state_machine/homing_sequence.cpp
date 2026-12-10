@@ -11,21 +11,19 @@ namespace aidin_hand2
 namespace
 {
 
-// Sequence parameters, confirmed on hardware
-// Percent of rated current, 1000 being 100%
+// 0.1% of rated current
 constexpr std::int16_t kPushEffort = -800;
 constexpr std::int16_t kMaxEffort  = 1000;
-// PushToHardStop ends on a fixed duration rather than a velocity test, which the small vibration
-// at the settling point would make unrepeatable
+// Lengths of PushToHardStop and SwitchToHomingMode
 constexpr int          kPushCycles   = 2000;
 constexpr int          kSwitchCycles = 1000;
 
-// Tail of SwitchToHomingMode spent in mode 6, so SetHome can raise bit4
+// Tail of SwitchToHomingMode spent in homing mode
 constexpr int          kEdgeCycles   = 1000;
-// Timeouts, which only lengthen the wait on failure
-constexpr int          kEnableTimeoutCycles  = 2000;  // 4s @500Hz
-constexpr int          kClearTimeoutCycles   = 2000;  // 4s @500Hz, Disable and ReEnable
-constexpr int          kSetHomeTimeoutCycles = 2000;  // 4s @500Hz
+// Phase timeouts, kClearTimeoutCycles covering both Disable and ReEnable
+constexpr int          kEnableTimeoutCycles  = 2000;
+constexpr int          kClearTimeoutCycles   = 2000;
+constexpr int          kSetHomeTimeoutCycles = 2000;
 
 using ActuatorMask = std::array<bool, kActuatorCount>;
 
@@ -35,8 +33,7 @@ bool any_present(const ActuatorMask& present)
   return false;
 }
 
-// Actuators not taking part get effort 0, so nothing pushes a motor that is left out
-// The control word is filled in afterwards by the caller
+// Actuators not taking part get effort 0, and the control word is left to the caller
 void fill_homing_command(canfd::CommandFrames& frames, const ActuatorMask& present,
                          std::int8_t mode_of_operation, std::int16_t target_effort)
 {
@@ -45,7 +42,6 @@ void fill_homing_command(canfd::CommandFrames& frames, const ActuatorMask& prese
     frames.target_effort[actuator_index]     = present[actuator_index] ? target_effort : 0;
     frames.target_position[actuator_index]   = 0;
     frames.max_effort[actuator_index]        = kMaxEffort;
-    frames.homing_method[actuator_index]     = 0;
   }
 }
 
@@ -60,7 +56,6 @@ bool all_present_operation_enabled(const canfd::StateFrames& received_frames, co
   return true;
 }
 
-// Whether every actuator taking part has left Operation Enabled for Switched On
 bool no_present_operation_enabled(const canfd::StateFrames& received_frames, const ActuatorMask& present)
 {
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
@@ -70,7 +65,6 @@ bool no_present_operation_enabled(const canfd::StateFrames& received_frames, con
   return true;
 }
 
-// Whether bit12 has been cleared on every actuator taking part, giving a known 0 baseline
 bool all_present_homing_attained_clear(const canfd::StateFrames& received_frames, const ActuatorMask& present)
 {
   for (std::size_t actuator_index = 0; actuator_index < kActuatorCount; ++actuator_index) {
@@ -97,7 +91,6 @@ void HomingSequence::start(const std::array<bool, kActuatorCount>& disabled)
 
 void HomingSequence::cancel()
 {
-  // outcome_ stays InProgress, so succeeded() reports it as unfinished
   active_ = false;
 }
 
@@ -111,13 +104,11 @@ ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::Comman
 {
   ControlWordMode control_word_mode = ControlWordMode::Enable;
   ++phase_cycle_;
-  // Kept to tell whether this cycle ended the sequence, and in which phase
   const bool was_active = active_;
   const HomingPhase entry_phase = phase_;
   switch (phase_) {
     case HomingPhase::Enable:
-      // Each cycle latches whoever reached Operation Enabled, and every actuator taking part has to
-      // be latched before the window closes
+      // Latches Operation Enabled per actuator until every one taking part has latched
       fill_homing_command(out, present_, canfd::mode_of_operation::kCST, 0);
       {
         bool all_latched = true;
@@ -152,7 +143,6 @@ ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::Comman
 
     case HomingPhase::ReEnable:
       // Re-entering Operation Enabled clears bit12
-      // Only valid in mode 6, since that is where bit12 means homing attained
       fill_homing_command(out, present_, canfd::mode_of_operation::kHoming, 0);
       control_word_mode = ControlWordMode::Enable;
       if (all_present_operation_enabled(rx, present_) && all_present_homing_attained_clear(rx, present_)) {
@@ -174,7 +164,7 @@ ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::Comman
       break;
 
     case HomingPhase::SwitchToHomingMode:
-      // Holds the push so nothing slips off the hard stop, switching to mode 6 for the tail
+      // Holds the push, switching to homing mode for the last kEdgeCycles
       fill_homing_command(
         out, present_,
         (phase_cycle_ > kSwitchCycles - kEdgeCycles) ? canfd::mode_of_operation::kHoming
@@ -196,14 +186,13 @@ ControlWordMode HomingSequence::step(const canfd::StateFrames& rx, canfd::Comman
       }
       break;
   }
-  // The phase this cycle ended in, when it ends in a failure
+  // A failure in this cycle is recorded against the phase the cycle started in
   if (was_active && !active_ && outcome_ != HomingOutcome::Succeeded) {
     failed_phase_ = entry_phase;
   }
   return control_word_mode;
 }
 
-// Only updates state, the command and the mode change belong to the caller
 bool HomingSequence::evaluate_homing_trigger(const canfd::StateFrames& rx)
 {
   bool any_error = false;
@@ -216,7 +205,7 @@ bool HomingSequence::evaluate_homing_trigger(const canfd::StateFrames& rx)
       any_error   = true;
     }
     if (!(status & status_word::kHomingAttained)) {
-      // bit12 is 0, so homing is running
+      // bit12 at 0 means homing is running
       in_progress_seen_[i] = true;
     } else if (in_progress_seen_[i] && !(status & status_word::kHomingError)) {
       // The rising edge completes it

@@ -1,10 +1,4 @@
-// Purpose: the command to frames conversion and the FK joint fill of HandCore, on the host
-//   JointPosition IK and FK round trip: a reachable pose in rad, command_to_frames (IK to encoder
-//   count), fill_joint_state (FK), then the restored rad against the original, which checks the
-//   index mapping and IK/FK agreement at once
-//   Mask: an actuator with an error code or not enabled holds its position in CSP and gets 0 in CST
-//   Effort clamp: +-max_effort, and max_effort 0 gives 0
-// Not device in the loop, HandCore is constructed only and no socket is opened
+// HandCore::command_to_frames(): IK and FK round trip, fault mask and effort clamp
 
 #include <array>
 #include <cmath>
@@ -47,7 +41,7 @@ void check(bool ok, const char* what)
 
 HandConfig make_config()
 {
-  // Constructed only, never opened; Right has the identity CAN index order
+  // Constructed only, never opened
   return HandConfig{"can0", HandSide::Right, HandModel::Gen2};
 }
 
@@ -63,7 +57,7 @@ ActuatorStatus all_enabled_status()
   return status;
 }
 
-// Active joint index (16) to joint index (21): thumb q0..3, then q1..3 of each long finger
+// Active to joint index: thumb_joint0..3, then joint1..3 of each long finger
 std::array<std::size_t, kActiveJointCount> active_to_joint_index()
 {
   std::array<std::size_t, kActiveJointCount> map{};
@@ -76,7 +70,7 @@ std::array<std::size_t, kActiveJointCount> active_to_joint_index()
   return map;
 }
 
-// Test 1: JointPosition IK and FK round trip
+// An FK pose sent through IK and read back through FK matches within kTolRad
 void test_joint_position_roundtrip(HandCore& core)
 {
   const auto map = active_to_joint_index();
@@ -87,7 +81,6 @@ void test_joint_position_roundtrip(HandCore& core)
   int    skipped   = 0;
 
   for (double encoder_scalar : {0.0, 800.0, 1600.0, 2400.0, 3200.0, 4000.0}) {
-    // (a) reference encoder count, FK, active_ref in rad
     HandSnapshot s0 = healthy_state();
     s0.actuators.position_count.fill(encoder_scalar);
     HandCoreTestPeer::fill_joint_state(core, s0);
@@ -100,19 +93,16 @@ void test_joint_position_roundtrip(HandCore& core)
     }
     if (!reachable) { ++skipped; continue; }  // a sample outside the LUT
 
-    // (b) active_ref in rad, command_to_frames (IK), encoder_rt
     HandCommand command{};
     JointPositionTarget joint_position{};
     joint_position.target = active_ref;
     command.controller = joint_position;
     command.max_effort_pct.fill(30000.0);
-    // The same command is repeated until the JointPositionController filter settles
-    // The settled value falls short by up to the 0.05 deg deadband, 5% of the 1 deg tolerance
+    // Repeated until the JointPositionController filter settles
     canfd::CommandFrames frames{};
     for (int settle = 0; settle < 400; ++settle)
       frames = HandCoreTestPeer::command_to_frames(core, command, healthy_state(), all_enabled_status());
 
-    // (c) encoder_rt, FK, active_rt in rad, compared with the original
     HandSnapshot s1 = healthy_state();
     for (std::size_t i = 0; i < kActuatorCount; ++i)
       s1.actuators.position_count[i] = static_cast<double>(frames.target_position[i]);
@@ -133,10 +123,9 @@ void test_joint_position_roundtrip(HandCore& core)
   check(max_error < kTolRad, "roundtrip within tolerance");
 }
 
-// Test 2: mask
 void test_fault_mask(HandCore& core)
 {
-  // CSP (ActuatorPosition): an actuator with an error code holds its position, the rest follow
+  // CSP (ActuatorPosition): an actuator with an error code holds its position
   {
     HandSnapshot state = healthy_state();
     state.actuators.position_count[3] = 1234.0;
@@ -180,7 +169,6 @@ void test_fault_mask(HandCore& core)
   }
 }
 
-// Test 3: effort clamp
 void test_effort_clamp(HandCore& core)
 {
   HandSnapshot state = healthy_state();

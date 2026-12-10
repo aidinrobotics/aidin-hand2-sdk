@@ -13,14 +13,14 @@
 namespace aidin_hand2::controllers
 {
 
-// Active joint target in rad through a deadband and a 3rd-order low-pass, then IK to CSP
-// The deadband is send-on-delta, so it drops small changes without leaving a steady offset
-// The low-pass has coincident real poles, so it does not overshoot
+// Joint position through IK, sent as CSP
+// target -> deadband -> low-pass -> IK -> counts of kMinTargetCount or more
 class JointPositionController
 {
  public:
   JointPositionController(long period_nanoseconds, const kinematics::Solver& solver);
 
+  // Fills mode_of_operation and target_position in frames
   void compute(const JointPositionTarget& command,
                const JointPositionConfig& config, const HandSnapshot& state,
                canfd::CommandFrames& frames);
@@ -36,7 +36,7 @@ class JointPositionController
   double cutoff_freq_{-1.0};
   double alpha_{1.0};
 
-  // rad, and a NaN in held_ means unset, so the next compute seeds both from the measured pose
+  // rad, NaN in held_ = unset: the next compute seeds both from the measured pose
   std::array<double, kActiveJointCount> held_{};
   std::array<std::array<double, 3>, kActiveJointCount> section_{};
 };

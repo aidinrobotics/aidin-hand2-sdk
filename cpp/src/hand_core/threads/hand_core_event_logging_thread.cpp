@@ -11,8 +11,7 @@
 // flush_log
 #include <aidin_hand2/logging/logging.hpp>
 
-// receive_anomaly_suffix, transmit_errno_suffix, frame_list, fault_phrase, actuator_error_text,
-// diagnostics_text
+// Log text builders such as frame_list and diagnostics_text
 #include "hand_core/lifecycle/action_check.hpp"
 #include "hand_core/util/monotonic_clock.hpp"
 #include "logging/log.hpp"
@@ -23,13 +22,13 @@ namespace aidin_hand2
 namespace
 {
 
-// The control period, so an RT event reaches the log at most one cycle late
+// One control period, the longest an RT event waits before it is logged
 constexpr long kEventLoggingPeriodNanoseconds = 2000000L;
 
-// One flush per second, since a warning and above are flushed as they are written
+// One flush per second, a warning and above are flushed as they are written
 constexpr int kLoggingCyclesPerFlush = 500;
 
-// How long a repeat window counts instead of writing
+// Length of a repeat window, whose repeats are counted, not written
 constexpr std::int64_t kRepeatWindowNanoseconds = 1000000000LL;
 
 // Builds "<index>, <index>" from the bitmask, empty when no bit is set
@@ -46,16 +45,16 @@ std::string period_text(std::int32_t period_us);
 // ----------------------------- Event ring drain -----------------------------
 
 // Turns the POD events the RT loop left in the ring into log lines
-// It never touches control or comms, so falling behind only delays the log
+// It never touches control or comms
 void HandCore::run_event_logging_loop()
 {
   int cycles_until_flush = kLoggingCyclesPerFlush;
   bool running = true;
   while (running) {
-    // Read before the pass, so the last pass drains what the RT thread left behind
+    // The pass after running turns false still drains the ring
     running = event_logging_running_.load(std::memory_order_relaxed);
 
-    // A failed pass is reported and the next one goes on, so later RT events still reach the log
+    // A failed pass is logged and the next pass still runs
     try {
       log_pending_events();
       flush_repeats(!running);
@@ -84,7 +83,7 @@ void HandCore::log_pending_events()
     log_at(level, event.time, hand_side_, code, text);
   };
 
-  // A fault's lines wait for the diagnostics the loop ends with, to make one record with them
+  // A fault's lines are held until the loop's final diagnostics join them in one record
   const auto hold_fault = [this, &event](std::uint16_t code, std::string text) {
     fault_code_ = code;
     fault_time_ = event.time;
@@ -102,7 +101,6 @@ void HandCore::log_pending_events()
     if (fold_repeat(event)) continue;
     switch (event.kind) {
       case RealtimeEventKind::ActuatorErrorSet: {
-        // The error mask keeps the other actuators running, so this is a warning
         const std::string error = actuator_error_text(static_cast<ActuatorErrorCode>(event.detail));
         note_counted(error);
         write(LogLevel::Warn, 0, "actuator " + std::to_string(event.actuator_index) + " " + error +
@@ -146,14 +144,11 @@ void HandCore::log_pending_events()
         break;
       case RealtimeEventKind::ReceiveSilence:
         hold_fault(error_code::kReceiveLost, "communication lost (no " +
-                                                 frame_list(static_cast<std::uint16_t>(event.mask)) +
+                                                 frame_list(static_cast<std::uint16_t>(event.mask), hand_side_) +
                                                  receive_anomaly_suffix(event.detail) + ")");
         break;
       case RealtimeEventKind::TransmitFailure:
         hold_fault(error_code::kTransmitFailed, "CAN TX failed" + transmit_errno_suffix(event.detail));
-        break;
-      case RealtimeEventKind::ControlLoopFailure:
-        // The exception text cannot travel as POD, so the dying thread logs it itself
         break;
       case RealtimeEventKind::FaultEntered: {
         const auto code = static_cast<std::uint16_t>(event.detail);
@@ -186,11 +181,20 @@ void HandCore::log_pending_events()
       case RealtimeEventKind::LinkSettled:
         // A status word of 0 is also what a drive still booting reports
         if (event.detail != 0) {
-          write(LogLevel::Warn, 0, "frames not arriving: " + frame_list(static_cast<std::uint16_t>(event.detail)));
+          write(LogLevel::Warn, 0,
+                "frames not arriving: " + frame_list(static_cast<std::uint16_t>(event.detail), hand_side_));
         }
         if (event.mask != 0) {
           write(LogLevel::Warn, 0, "actuators not responding or still booting: " + actuator_mask_text(event.mask));
         }
+        break;
+      case RealtimeEventKind::TactileLost:
+        write(LogLevel::Warn, 0,
+              "tactile frames lost: " + frame_list(static_cast<std::uint16_t>(event.detail), hand_side_));
+        break;
+      case RealtimeEventKind::TactileRestored:
+        write(LogLevel::Info, 0,
+              "tactile frames arriving again: " + frame_list(static_cast<std::uint16_t>(event.detail), hand_side_));
         break;
       case RealtimeEventKind::LoopPeriodSlow:
         write(LogLevel::Warn, 0, "control loop slow: mean period " + period_text(event.detail) +
@@ -211,7 +215,7 @@ void HandCore::log_pending_events()
         // The buffer holds the latest fault, which is this one unless another followed it
         DiagnosticsSnapshot recorded{};
         write_fault(fault_diagnostics_buffer_.read(recorded)
-                        ? "\n" + diagnostics_text(recorded, comms_.disabled_actuators(), counted)
+                        ? "\n" + diagnostics_text(recorded, comms_.disabled_actuators(), counted, hand_side_)
                         : std::string());
         break;
       }
@@ -225,17 +229,20 @@ void HandCore::log_pending_events()
   }
 }
 
-// An error the policy counts is always written, since the limit ends its repeats. One it does not
-// count can come back every few cycles under LooseSafe, as the reset ladder clears it each time
 bool HandCore::fold_repeat(const RealtimeEvent& event)
 {
-  const bool uncounted_error = (event.kind == RealtimeEventKind::ActuatorErrorSet ||
-                                event.kind == RealtimeEventKind::ActuatorEnableLost) &&
-                               event.mask == 0;
-  const bool clear = event.kind == RealtimeEventKind::ActuatorErrorCleared;
-  if ((!uncounted_error && !clear) || event.actuator_index < 0) return false;
+  const bool tactile =
+      event.kind == RealtimeEventKind::TactileLost || event.kind == RealtimeEventKind::TactileRestored;
+  const bool uncounted_error = ((event.kind == RealtimeEventKind::ActuatorErrorSet ||
+                                 event.kind == RealtimeEventKind::ActuatorEnableLost) &&
+                                event.mask == 0) ||
+                               event.kind == RealtimeEventKind::TactileLost;
+  const bool clear = event.kind == RealtimeEventKind::ActuatorErrorCleared ||
+                     event.kind == RealtimeEventKind::TactileRestored;
+  if ((!uncounted_error && !clear) || (!tactile && event.actuator_index < 0)) return false;
 
-  RepeatWindow& window = repeat_windows_[static_cast<std::size_t>(event.actuator_index)];
+  RepeatWindow& window =
+      tactile ? tactile_repeat_window_ : repeat_windows_[static_cast<std::size_t>(event.actuator_index)];
   const bool open = window.start != 0 && event.time - window.start < kRepeatWindowNanoseconds;
   if (uncounted_error) {
     if (open) {
@@ -243,8 +250,7 @@ bool HandCore::fold_repeat(const RealtimeEvent& event)
       window.last_error = event.detail;
       return true;
     }
-    // The line of this event opens the next window, after the count of the last one, which is a
-    // second old by now
+    // This event's line opens the next window, after the old window's count
     flush_repeats(false);
     window = {event.time, 0, 0, event.detail};
     return false;
@@ -258,7 +264,6 @@ bool HandCore::fold_repeat(const RealtimeEvent& event)
   return false;
 }
 
-// At the time of the cycle the hand faulted in
 void HandCore::write_fault(const std::string& diagnostics)
 {
   if (fault_code_ == 0) return;
@@ -283,6 +288,14 @@ void HandCore::flush_repeats(bool all)
     }
     window = {};
   }
+  RepeatWindow& tactile = tactile_repeat_window_;
+  if (tactile.start == 0 || (!all && now - tactile.start < kRepeatWindowNanoseconds)) return;
+  if (tactile.errors > 0) {
+    log_warn(hand_side_, "tactile frames repeated within 1 s: lost " + std::to_string(tactile.errors) +
+                             ", restored " + std::to_string(tactile.clears) + ", last " +
+                             frame_list(static_cast<std::uint16_t>(tactile.last_error), hand_side_));
+  }
+  tactile = {};
 }
 
 // --------------------------------- Helpers ----------------------------------

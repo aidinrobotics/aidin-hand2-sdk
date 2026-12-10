@@ -1,9 +1,7 @@
-// fk_actuator_to_joint_velocity and fk_actuator_to_joint_effort against the public FK
-//   velocity   central difference of fk_actuator_to_joint over the encoder step rpm makes, every joint
-//   effort     virtual work, joint power equals motor power
-//   HandSnapshot  fill_joint_state puts the same velocity on every joint and the same effort on the
-//              active joints, NaN effort on the passive
-// Hand model Gen2; Gen2B differs in the thumb d1·d2 Jacobian only
+// Joint velocity and effort from the actuators, against the public FK on Gen2
+//   velocity      FK central difference over the encoder step rpm makes, every joint
+//   effort        virtual work, joint power equals motor power
+//   HandSnapshot  fill_joint_state gives the same, NaN effort on the passive joints
 
 #include <algorithm>
 #include <array>
@@ -55,11 +53,13 @@ HandSnapshot state_at_pose(const std::array<std::int32_t, kActuatorCount>& rpm)
     pose[5 + 3 * f] = 40 * kDeg;
     pose[6 + 3 * f] = 30 * kDeg;
   }
-  const auto encoder = ik_joint_to_actuator(kModel, std::vector<double>(pose.begin(), pose.end()));
+  std::vector<int> encoder;
+  ik_joint_to_actuator(kModel, std::vector<double>(pose.begin(), pose.end()), encoder);
   HandSnapshot state{};
   for (std::size_t i = 0; i < kActuatorCount; ++i) state.actuators.position_count[i] = encoder[i];
   state.actuators.velocity_rpm = rpm;
-  const auto joints = fk_actuator_to_joint(kModel, encoder);
+  std::vector<double> joints;
+  fk_actuator_to_joint(kModel, encoder, joints);
   std::copy(joints.begin(), joints.end(), state.joints.position_rad.begin());
   return state;
 }
@@ -94,7 +94,7 @@ std::array<double, kActiveJointCount> active_of(const std::array<double, kJointC
 
 void test_velocity()
 {
-  // One rpm moves rpm counts in 60 / 1024 s, so +-rpm counts span twice that
+  // A step of rpm counts takes 60 / 1024 s at that rpm
   const auto rpm = test_rpm();
   const HandSnapshot state = state_at_pose(rpm);
   std::vector<int> plus(kActuatorCount), minus(kActuatorCount);
@@ -102,15 +102,16 @@ void test_velocity()
     plus[i]  = state.actuators.position_count[i] + rpm[i];
     minus[i] = state.actuators.position_count[i] - rpm[i];
   }
-  const auto qp = fk_actuator_to_joint(kModel, plus);
-  const auto qm = fk_actuator_to_joint(kModel, minus);
+  std::vector<double> qp, qm;
+  fk_actuator_to_joint(kModel, plus, qp);
+  fk_actuator_to_joint(kModel, minus, qm);
   // Every joint, the passive j4 of each digit included
   const std::array<double, kJointCount> velocity =
       kinematics::fk_actuator_to_joint_velocity(kGen2.solver, kGen2.actuator, state);
   double worst = 0.0, largest = 0.0;
   for (std::size_t j = 0; j < kJointCount; ++j) {
     const double fd = (qp[j] - qm[j]) / (2.0 * 60.0 / 1024.0);
-    // std::max would drop a NaN, so a missing velocity counts as infinitely wrong
+    // A NaN velocity counts as infinitely wrong
     const double diff = std::abs(velocity[j] - fd);
     worst = std::isfinite(diff) ? std::max(worst, diff) : std::numeric_limits<double>::infinity();
     largest = std::max(largest, std::abs(fd));
@@ -124,7 +125,7 @@ void test_virtual_work()
   const auto rpm = test_rpm();
   HandSnapshot state = state_at_pose(rpm);
   set_test_current(state);
-  // The passive joints take no effort, so the power balance runs over the active ones
+  // The power balance runs over the active joints
   const auto velocity = active_of(kinematics::fk_actuator_to_joint_velocity(kGen2.solver, kGen2.actuator, state));
   const auto effort   = kinematics::fk_actuator_to_joint_effort(kGen2.solver, kGen2.actuator, state);
   double joint_power = 0.0, motor_power = 0.0;
@@ -151,20 +152,20 @@ void test_hand_state()
   for (std::size_t j = 0; j < kActiveJointCount; ++j) same = same && effort[j] == expected_effort[j];
   check(same, "HandSnapshot joint velocity and effort match the Jacobian mapping");
 
-  // The passive j4 against the FK difference over the same encoder step as test_velocity
+  // The passive j4 against the FK difference over test_velocity's encoder step
   const auto rpm = test_rpm();
   std::vector<int> plus(kActuatorCount), minus(kActuatorCount);
   for (std::size_t i = 0; i < kActuatorCount; ++i) {
     plus[i]  = state.actuators.position_count[i] + rpm[i];
     minus[i] = state.actuators.position_count[i] - rpm[i];
   }
-  const auto qp = fk_actuator_to_joint(kModel, plus);
-  const auto qm = fk_actuator_to_joint(kModel, minus);
+  std::vector<double> qp, qm;
+  fk_actuator_to_joint(kModel, plus, qp);
+  fk_actuator_to_joint(kModel, minus, qm);
   double worst = 0.0, largest = 0.0;
   bool effort_nan = true;
   for (std::size_t joint : {4, 8, 12, 16, 20}) {
     const double fd = (qp[joint] - qm[joint]) / (2.0 * 60.0 / 1024.0);
-    // std::max would drop a NaN, so a missing velocity counts as infinitely wrong
     const double diff = std::abs(state.joints.velocity_rad_s[joint] - fd);
     worst = std::isfinite(diff) ? std::max(worst, diff) : std::numeric_limits<double>::infinity();
     largest = std::max(largest, std::abs(fd));

@@ -1,14 +1,5 @@
-// Purpose: the lifecycle action table (check_action_allowed) and the cause phrase helpers
-//   (1) destroyed gate, every action refused with E207
-//   (2) action table, every (HandAction, HandLifecycle) cell allowed or refused with its number
-//   (3) Faulted refusal, with the number of the cause that stopped the hand
-//   (4) SetCommand homed gate, refused before homing and allowed after
-//   (5) cause phrases, fault_phrase, receive_anomaly_suffix and transmit_errno_suffix
-//   (6) requested against observed, the table reads the request and an observed Faulted rules
-//   (7) refusal messages, the cause alone with no remedy, compared word for word
-// Method: (1) to (6) assert the code and meaningful substrings only, the table cell for cell
-// against action_check.cpp, and (7) exactly because the documentation quotes those sentences
-// Four lifecycle values, Connected sending nothing, and stop() ends in Connected once confirmed
+// check_action_allowed: the action table, the destroyed, Faulted and homed gates
+// The cause phrases and the exact refusal messages
 
 #include <cstdio>
 #include <string>
@@ -37,7 +28,7 @@ constexpr std::uint16_t kCause = error_code::kReceiveLost;
 // One cell, want_code 0 = allowed
 void cell(HandAction a, HandLifecycle lc, bool homed, std::uint16_t want_code, const char* tag)
 {
-  // A settled state is requested and observed alike, Faulted is observed while Running was requested
+  // Faulted is observed with Running requested, every other state is both
   const HandLifecycle requested = lc == HandLifecycle::Faulted ? HandLifecycle::Running : lc;
   const std::uint16_t fault_code = lc == HandLifecycle::Faulted ? kCause : 0;
   const Status s = check_action_allowed(a, requested, lc, /*destroyed=*/false, fault_code, homed);
@@ -124,14 +115,13 @@ void test_transition_table()
 
 void test_faulted_rejection_uses_cause()
 {
-  // The refusal carries the number of the cause that stopped the hand
   auto rejection_for = [](std::uint16_t cause) {
     return check_action_allowed(HandAction::Run, HandLifecycle::Running, HandLifecycle::Faulted,
                                 false, cause, true);
   };
   for (const std::uint16_t cause :
-       {error_code::kReceiveLost, error_code::kTransmitFailed, error_code::kQuickStopUnconfirmed,
-        error_code::kQuickStopTimeout, error_code::kErrorLimitReached, error_code::kControlLoopTerminated,
+       {error_code::kReceiveLost, error_code::kTransmitFailed, error_code::kStopUnconfirmed,
+        error_code::kStopTimeout, error_code::kErrorLimitReached, error_code::kControlLoopTerminated,
         error_code::kNoFirstFrame, error_code::kInterfaceDown, error_code::kNoResponse,
         error_code::kErrorClearFailed}) {
     check(rejection_for(cause).code == cause, "Faulted refusal carries the cause number");
@@ -157,10 +147,11 @@ void test_cause_phrases()
   // The detail such as errno or the receive anomaly stays in the log line
   check(fault_phrase(error_code::kReceiveLost) == "communication lost", "phrase: E403");
   check(fault_phrase(error_code::kTransmitFailed) == "CAN TX failed", "phrase: E404");
-  check(fault_phrase(error_code::kQuickStopUnconfirmed) == "quick stop not confirmed", "phrase: E402");
-  check(fault_phrase(error_code::kQuickStopTimeout) == "quick stop timed out", "phrase: E505");
+  check(fault_phrase(error_code::kStopUnconfirmed) == "stop not confirmed", "phrase: E402");
+  check(fault_phrase(error_code::kStopTimeout) == "stop timed out", "phrase: E505");
   check(fault_phrase(error_code::kErrorLimitReached) == "actuator error limit reached", "phrase: E507");
   check(fault_phrase(error_code::kControlLoopTerminated) == "control loop terminated", "phrase: E602");
+  check(fault_phrase(error_code::kOtherMaster) == "another master commanding this hand", "phrase: E307");
   check(fault_phrase(error_code::kNoFirstFrame) == "fault clear failed", "phrase: clear_fault() reopen failed");
   check(fault_phrase(error_code::kInterfaceDown) == "fault clear failed", "phrase: clear_fault() interface failed");
   check(fault_phrase(error_code::kNoResponse) == "fault clear failed", "phrase: clear_fault() no response");
@@ -172,7 +163,6 @@ void test_cause_phrases()
   check(contains(transmit_errno_suffix(6), "errno 6"), "errno suffix: 6 is named");
 
   // receive_anomaly_suffix, only another master's command is named
-  // The other receive anomalies do not tell why the frames stopped
   using canfd::DecodeResult;
   check(receive_anomaly_suffix(static_cast<int>(DecodeResult::Decoded)).empty(),
         "anomaly: Decoded is empty");
@@ -229,7 +219,7 @@ void test_rejection_messages()
          "cannot run hand: hand faulted", "Run@Faulted, cause not recorded");
 }
 
-// Requested and observed apart: stop() asked for Connected and the actuators have not confirmed yet
+// The table reads the request, and an observed Faulted rules over it
 void test_requested_versus_observed()
 {
   auto allowed = [](HandAction a, HandLifecycle requested, HandLifecycle observed) {
@@ -237,25 +227,63 @@ void test_requested_versus_observed()
     return check_action_allowed(a, requested, observed, /*destroyed=*/false, fault_code, /*homed=*/true).ok();
   };
 
-  // Before the stop is confirmed the request rules, a command is refused and stop() again is allowed
+  // Stop requested, not yet confirmed: the request rules
   check(!allowed(HandAction::SetCommand, HandLifecycle::Connected, HandLifecycle::Running),
         "requested Connected, observed Running: SetCommand refused");
   check(allowed(HandAction::Stop, HandLifecycle::Connected, HandLifecycle::Running),
         "requested Connected, observed Running: stop() again allowed");
 
-  // Before the enable is confirmed a command is refused even with Running requested
+  // Run requested, not yet confirmed: a command is still refused
   check(!allowed(HandAction::SetCommand, HandLifecycle::Running, HandLifecycle::Connected),
         "requested Running, observed Connected: SetCommand refused");
   check(allowed(HandAction::SetCommand, HandLifecycle::Running, HandLifecycle::Running),
         "requested and observed Running: SetCommand allowed");
 
-  // An observed Faulted rules over the request, and only the actions that list Faulted pass
+  // An observed Faulted rules, only the actions that list Faulted pass
   check(allowed(HandAction::ClearFault, HandLifecycle::Running, HandLifecycle::Faulted),
         "observed Faulted: clear_fault() allowed");
   check(allowed(HandAction::Disconnect, HandLifecycle::Running, HandLifecycle::Faulted),
         "observed Faulted: disconnect() allowed");
   check(!allowed(HandAction::Run, HandLifecycle::Running, HandLifecycle::Faulted),
         "observed Faulted: run() refused");
+}
+
+// A reported model other than HandConfig::hand_model is refused, no report passes
+void test_hand_model_check()
+{
+  check(check_hand_model("connect hand", HandModel::Gen2, std::nullopt).ok(), "no reported model passes");
+  check(check_hand_model("connect hand", HandModel::Gen2, HandModel::Gen2).ok(), "the same model passes");
+
+  const Status refused = check_hand_model("connect hand", HandModel::Gen2, HandModel::Gen2B);
+  check(refused.code == error_code::kHandModelMismatch, "another model is refused with E111");
+  check(refused.message == "cannot connect hand: hand_model is gen2, the hand reports gen2b",
+        "the refusal names both models");
+}
+
+// Frame names in messages and in the Diagnostics block carry the CAN id of the hand's side
+void test_frame_ids_in_text()
+{
+  const auto mask = static_cast<std::uint16_t>((1U << static_cast<unsigned>(canfd::StateFrame::Position)) |
+                                               (1U << static_cast<unsigned>(canfd::StateFrame::Palm2)));
+  check(frame_list(mask, HandSide::Left) == "position (0x221), palm2 (0x238)", "frame list on the left");
+  check(frame_list(mask, HandSide::Right) == "position (0x121), palm2 (0x138)", "frame list on the right");
+
+  const auto status = static_cast<std::uint16_t>(1U << static_cast<unsigned>(canfd::StateFrame::StatusWord));
+  check(frame_list(status, HandSide::Right) == "status (0x124)", "the status frame is named status");
+
+  DiagnosticsSnapshot diagnostics{};
+  diagnostics.comms_health.receive_status.fill(CommsStatus::Ok);
+  diagnostics.comms_health.receive_interval_ms.fill(2.0F);
+  diagnostics.comms_health.transmit_status[0] = CommsStatus::Failed;
+  const std::string text = diagnostics_text(diagnostics, {}, {}, HandSide::Right);
+  check(text.find("frame       id     status    ms        frame       id     status    ms\n") != std::string::npos,
+        "frame table heading");
+  check(text.find("position    0x121  Ok        2.0       thumb       0x131  Ok        2.0\n") != std::string::npos,
+        "frame table row with ids");
+  check(text.find("status      0x124  Ok        2.0       ring        0x134  Ok        2.0\n") != std::string::npos,
+        "frame table names the status frame");
+  check(text.find("command     -      Failed    -         palm1_upper 0x136  Ok        2.0\n") != std::string::npos,
+        "frame table shows a failed transmit without an interval");
 }
 
 }  // namespace
@@ -269,6 +297,8 @@ int main()
   test_cause_phrases();
   test_requested_versus_observed();
   test_rejection_messages();
+  test_hand_model_check();
+  test_frame_ids_in_text();
   if (g_failures == 0) {
     std::printf("action_check_test: PASS\n");
   }

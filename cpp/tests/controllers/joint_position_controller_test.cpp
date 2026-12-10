@@ -1,14 +1,5 @@
-// Purpose: the filter contract of JointPositionController, on the host with no hardware
-// The output is an actuator count from IK, and "this joint angle was sent" is an integer match
-// against a reference frame from the same IK, independent of FK error
-//   1) Low-pass: a far target is not passed in one cycle but converges over several
-//   2) Send-on-delta deadband: a change within the threshold of the last taken value leaves the
-//      output alone, a change past it passes the target as is, and the settled value is the
-//      target with no steady offset
-//   3) Re-entry after reset(): starts from the measured pose, not a stale target
-//   4) filter_enabled false: both stages are bypassed and the target passes as is
-//   5) Floor: a count below kMinTargetCount is sent at kMinTargetCount, off the hard stop at 0
-// IK/FK agreement itself is command_to_frames_test, this file covers the filter state and the floor
+// JointPositionController: the target filter, reset() and the kMinTargetCount floor
+// A sent angle is an integer count match against a frame from the same IK
 
 #include <array>
 #include <cmath>
@@ -16,14 +7,14 @@
 #include <cstdint>
 
 #include <aidin_hand2/types/config.hpp>        // JointPositionConfig
-#include <aidin_hand2/types/description.hpp>   // kActuatorCount, kActiveJointCount
 
 #include "hand_core/comms/canfd/protocol.hpp"  // CommandFrames, mode_of_operation::kCSP
 #include "hand_core/controllers/joint_position_controller.hpp"
 #include "types/hand_command.hpp"              // JointPositionTarget
 #include "types/hand_snapshot.hpp"             // HandSnapshot
+#include "types/capacity.hpp"                  // kActuatorCount, kActiveJointCount
 #include "hand_core/kinematics/gen2/kinematics.hpp"
-#include "types/actuator_constants.hpp"            // kMinTargetCount
+#include "types/actuator_constants.hpp"        // kMinTargetCount
 
 using namespace aidin_hand2;
 
@@ -36,16 +27,16 @@ void check(bool ok, const char* what)
   if (!ok) { std::printf("  FAIL: %s\n", what); ++g_failures; }
 }
 
-// The real control period, the filter coefficients depend on dt
-constexpr long kPeriodNs = 2'000'000;  // 2 ms
+// The real control period, which the filter coefficients depend on
+constexpr long kPeriodNs = 2'000'000;  // 500 Hz
 
 const kinematics::Solver& kGen2 = kinematics::gen2::kSolver;
 
-// The default config, with the deadband read from it to stay in step with the default
+// The default config and its deadband
 const JointPositionConfig kConfig{};
 const double kDeadbandRad = kConfig.deadband;
 
-// Active joint index (16) to joint index (21): thumb q0..3, then q1..3 of each long finger
+// Active joint index (16) to joint index (21), skipping each finger's passive q4
 std::array<std::size_t, kActiveJointCount> active_to_joint_index()
 {
   std::array<std::size_t, kActiveJointCount> map{};
@@ -72,7 +63,7 @@ std::array<double, kActiveJointCount> active_from_uniform_encoder(double encoder
   return active;
 }
 
-// The uniform encoder pose as the measured state, which compute seeds from on re-entry
+// The uniform encoder pose as the measured state, the seed on re-entry
 HandSnapshot state_from_uniform_encoder(double encoder_scalar)
 {
   std::array<int, kinematics::ACTUATOR_NUM> encoder{};
@@ -112,8 +103,7 @@ canfd::CommandFrames frames_of(const std::array<double, kActiveJointCount>& join
   return frames;
 }
 
-// Where the send-on-delta deadband settles going from one pose to another: past the threshold it
-// takes the new pose as is, within it the old pose stays
+// Deadband result per joint: the new pose past the threshold, the old one within it
 std::array<double, kActiveJointCount> settled(
     const std::array<double, kActiveJointCount>& from,
     const std::array<double, kActiveJointCount>& to)
@@ -138,7 +128,6 @@ canfd::CommandFrames drive(controllers::JointPositionController& c,
   return frames;
 }
 
-// Test 1: a far target is not passed in one cycle but converges over several
 void test_lowpass_converges()
 {
   const auto A = active_from_uniform_encoder(0.0);
@@ -156,13 +145,13 @@ void test_lowpass_converges()
   check(!same_positions(f1, frames_of(A)), "cycle 1 does not stay at the start either");
   check(all_csp(f1), "sent in CSP");
 
-  // Enough cycles settle on the target, the move is past the threshold and the target is taken
+  // Enough cycles settle on the target, the move being past the threshold
   const canfd::CommandFrames fn = drive(controller, B, at_a, 400);
   check(same_positions(fn, frames_of(settled(A, B))), "settles after enough cycles");
   check(same_positions(fn, jump), "the settled value is the target, no steady offset");
 }
 
-// Test 2: send-on-delta deadband, ignored within the threshold, the target as is past it
+// Send-on-delta: ignored within the threshold, the target as is past it
 void test_deadband()
 {
   const auto B = active_from_uniform_encoder(4000.0);
@@ -185,7 +174,6 @@ void test_deadband()
   check(same_positions(moved, frames_of(forward)), "past the threshold it settles on the target as is");
 }
 
-// Test 3: re-entry after reset() starts from the measured pose, not a stale target
 void test_reset_seeds_from_measured()
 {
   const auto A = active_from_uniform_encoder(0.0);     // target that leaves the stale state
@@ -200,14 +188,14 @@ void test_reset_seeds_from_measured()
   const canfd::CommandFrames f = drive(controller, B, at_c, 1);
   check(!same_positions(f, frames_of(B)), "the first cycle after reset does not jump to the target either");
 
-  // Control: the same steps without reset start from the stale A whatever the measured pose C
+  // Control: without reset the first cycle starts from the stale A
   controllers::JointPositionController control(kPeriodNs, kGen2);
   drive(control, A, at_a, 400);
   const canfd::CommandFrames g = drive(control, B, at_c, 1);
   check(!same_positions(f, g), "reset changes where the first cycle starts (measured pose, not stale)");
 }
 
-// Test 4: filter_enabled false bypasses both stages and sends the target as is
+// Both stages bypassed, the target sent as is
 void test_filter_disabled()
 {
   const auto B = active_from_uniform_encoder(4000.0);
@@ -226,7 +214,7 @@ void test_filter_disabled()
   check(same_positions(f2, frames_of(B)), "with the filter back on it stays on the target it reached");
 }
 
-// Test 5: the hard stop pose, IK count about 0, is sent at kMinTargetCount on every actuator
+// The hard stop pose is sent at kMinTargetCount on every actuator
 void test_floor_off_hard_stop()
 {
   const auto A = active_from_uniform_encoder(0.0);

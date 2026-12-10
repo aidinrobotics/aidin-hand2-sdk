@@ -1,4 +1,4 @@
-// An Exception thrown inside libaidin_hand2.so is caught by its type outside the library
+// An Exception from libaidin_hand2.so is caught by its type outside the library
 #include <cstdio>
 
 #include <aidin_hand2/aidin_hand2.hpp>

@@ -18,7 +18,7 @@ struct HandCoreTestPeer {
   }
   static void set_homing_state(HandCore& core, HomingState state) { core.homing_state_.store(state); }
   static HomingState homing_state(const HandCore& core) { return core.homing_state_.load(); }
-  // Back to Disconnected, so the destructor has nothing to stop
+  // Ends in Disconnected, where the destructor has nothing to stop
   static void disconnected(HandCore& core)
   {
     core.requested_lifecycle_.store(HandLifecycle::Disconnected);

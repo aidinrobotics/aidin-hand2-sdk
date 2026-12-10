@@ -1,8 +1,4 @@
-// Purpose: every value of the pure enum helpers, compared against the expected text or mode
-//   to_string of ActuatorErrorCode, ActuatorIssue, Alert, HandLifecycle, HomingState, HandModel,
-//   ConnectionMode, SafetyPolicy, CommandMode, SetpointMode and CommandSource, parse_hand_model,
-//   and to_command_mode(ControllerCommand) inside the SDK
-// Method: plain value checks of constexpr noexcept functions, one line per enum value
+// to_string of every enum value, parse_hand_model and to_command_mode
 
 #include <cstdio>
 #include <cstring>
@@ -156,7 +152,7 @@ void test_hand_model()
 {
   using aidin_hand2::HandModel;
   using aidin_hand2::parse_hand_model;
-  // constexpr like the other to_string, usable at compile time
+  // Usable at compile time
   static_assert(parse_hand_model("GEN2B") == HandModel::Gen2B);
   static_assert(to_string(HandModel::Gen2)[0] == 'g');
   check(str_eq(to_string(HandModel::Gen2), "gen2"), "HandModel::Gen2 is \"gen2\"");
@@ -167,7 +163,7 @@ void test_hand_model()
   for (const char* text : {"gen2b", "GEN2B", "Gen2B", "Gen2b"}) {
     check(parse_hand_model(text) == HandModel::Gen2B, text);
   }
-  // The only name is the enum in lowercase
+  // Only the enum name parses, in any case
   for (const char* text : {"", "gen", "gen2-b", "gen2_b", "gen2c", "gen3", " gen2", "gen2 "}) {
     check(!parse_hand_model(text).has_value(), text);
   }
@@ -179,15 +175,19 @@ void test_config_enums()
 {
   using aidin_hand2::ConnectionMode;
   using aidin_hand2::SafetyPolicy;
-  check(str_eq(to_string(ConnectionMode::HandAndTactile), "hand_and_tactile"), "ConnectionMode::HandAndTactile");
-  check(str_eq(to_string(ConnectionMode::HandOnly), "hand_only"), "ConnectionMode::HandOnly");
+  check(str_eq(to_string(ConnectionMode::TactileIncluded), "tactile_included"), "ConnectionMode::TactileIncluded");
+  check(str_eq(to_string(ConnectionMode::TactileExcluded), "tactile_excluded"), "ConnectionMode::TactileExcluded");
   check(str_eq(to_string(ConnectionMode::TactileOnly), "tactile_only"), "ConnectionMode::TactileOnly");
   check(str_eq(to_string(SafetyPolicy::LooseSafe), "loose_safe"), "SafetyPolicy::LooseSafe");
   check(str_eq(to_string(SafetyPolicy::Safe), "safe"), "SafetyPolicy::Safe");
   check(str_eq(to_string(SafetyPolicy::StrictSafe), "strict_safe"), "SafetyPolicy::StrictSafe");
+  using aidin_hand2::WorkspaceClamp;
+  check(str_eq(to_string(WorkspaceClamp::PreserveFlexion), "preserve_flexion"), "WorkspaceClamp::PreserveFlexion");
+  check(str_eq(to_string(WorkspaceClamp::Nearest), "nearest"), "WorkspaceClamp::Nearest");
+  check(str_eq(to_string(static_cast<WorkspaceClamp>(9)), "unknown"), "unknown WorkspaceClamp");
 }
 
-// The three enums of CommandedState, the same values as the ROS 2 CommandState.msg constants
+// CommandedState's enums, matching the ROS 2 CommandState.msg constants
 void test_command_echo_enums()
 {
   using aidin_hand2::CommandMode;

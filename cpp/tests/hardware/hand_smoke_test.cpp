@@ -1,14 +1,5 @@
-// Hardware smoke, run only with a real hand attached (ctest label "hardware")
-//
-// Gate: without HAND_TEST_CAN it skips and passes, safe on CI and development machines
-// On a real hand:
-//   HAND_TEST_CAN=can0 [HAND_TEST_SIDE=left|right] [HAND_TEST_MODEL=gen2|gen2b] ctest -L hardware
-//
-// Listen-only: connect (observation only, no torque), read the state, disconnect, destroy
-// No run(), home() or set_command(), which move the hand
-//
-// Checks the RX on a real hand and a clean shutdown: a watchdog fails the test when connect,
-// disconnect or destroy does not return in time
+// Hardware smoke: connect, read the state and disconnect with no torque
+// HAND_TEST_CAN=can0 ctest -L hardware, HAND_TEST_SIDE and HAND_TEST_MODEL optional
 
 #include <atomic>
 #include <chrono>
@@ -44,11 +35,12 @@ void listen_only_smoke(const char* iface, aidin_hand2::HandSide side)
 
   ah2::Hand hand = manager.create(config);
   try {
-    hand.connect();  // blocks until the first frame, about 300 ms, no torque
-    // Read the state a few times and expect no exception
+    hand.connect();  // blocking, 10 s timeout, no torque
+    ah2::HandState state;
+    ah2::Diagnostics diagnostics;
     for (int i = 0; i < 5; ++i) {
-      (void)hand.get_state();
-      (void)hand.get_diagnostics();
+      hand.get_state(state);
+      hand.get_diagnostics(diagnostics);
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     hand.disconnect();  // not running, closes straight to Disconnected

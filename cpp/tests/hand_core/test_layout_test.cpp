@@ -1,7 +1,5 @@
 // The public boundary follows the description, not the Gen2 sizes
-// Gen2 and Gen2B share every count, so a 16 left at the boundary passes every other test. This one
-// builds a HandCore from a layout with other counts (actuator 15, joint 18, active joint 14, four
-// fingers, taxel 100) and reads every public array through it, without connecting
+// Every public array read through a HandCore built on a layout with other counts
 
 #include <cstdio>
 #include <memory>
@@ -62,8 +60,6 @@ const HandDescription& test_layout()
     out.joint_finger.insert(out.joint_finger.end(), 4, Finger::Ring);
     out.active_joints  = {0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16};
     out.passive_joints = {4, 9, 13, 17};
-    out.joint_lower_rad.resize(18);
-    out.joint_upper_rad.resize(18);
     out.tactile_areas = {TactileArea::Thumb, TactileArea::Index, TactileArea::Middle, TactileArea::Ring,
                          TactileArea::Palm};
     out.tactile_area_sizes = {17, 17, 17, 17, 32};
@@ -76,7 +72,9 @@ std::unique_ptr<HandCore> make_core()
 {
   static const ModelComposition composition{kGen2Composition.solver, kGen2Composition.hard_stiffness,
                                             kGen2Composition.actuator, kGen2Composition.default_stiffness,
-                                            &test_layout};
+                                            kGen2Composition.task_length, kGen2Composition.oriented_task_length,
+                                            kGen2Composition.joint_lower_deg, kGen2Composition.joint_upper_deg,
+                                            kGen2Composition.control_period_ms, &test_layout};
   return HandCoreTestPeer::make(HandConfig{"ah2_no_such_iface", HandSide::Right, HandModel::Gen2}, composition);
 }
 
@@ -99,16 +97,15 @@ void test_state(HandCore& core)
   core.state(fresh);
   check_sizes(fresh, "a default HandState");
 
-  // Review Focus 2: an out built for another model takes this hand's sizes
+  // An out built for another model takes this hand's sizes
   HandState other(get_description(HandModel::Gen2));
   core.state(other);
   check_sizes(other, "a Gen2 HandState");
 
-  check_sizes(core.state(), "the value read");
   check_sizes(HandState(test_layout()), "HandState(description)");
 }
 
-// Review Focus 5: every Finger reads without throwing, the missing one empty
+// Every Finger reads without throwing, the missing one empty
 void test_missing_finger(HandCore& core)
 {
   HandState state;
@@ -134,25 +131,38 @@ void test_diagnostics(HandCore& core)
   Diagnostics diagnostics;
   core.diagnostics(diagnostics);
   check(diagnostics.actuator_health.size() == 15, "actuator_health is 15");
-  check(diagnostics.link_health.size() == 12, "link_health follows frame_names");
+  check(diagnostics.comms_health.receive_status.size() == 12, "receive_status follows receive_names");
+  check(diagnostics.comms_health.receive_interval_ms.size() == 12, "receive_interval_ms follows receive_names");
+  check(diagnostics.comms_health.transmit_status.size() == 1, "transmit_status follows transmit_names");
+  check(diagnostics.comms_health.transmit_interval_ms.size() == 1, "transmit_interval_ms follows transmit_names");
 }
 
+// The hand is not connected, so a right length is refused with E202 and each E109 after it is logged
 void test_command_lengths(HandCore& core)
 {
+  std::vector<std::string> length_lines;
+  set_log_callback([&length_lines](const LogRecord& record) {
+    if (record.code == error_code::kArrayLengthInvalid) length_lines.push_back(record.message);
+  });
+
   JointPositionCommand right(test_layout());
   check(right.target.size() == 14, "JointPositionCommand(description) is 14");
   check(core.set_command(right).code != error_code::kArrayLengthInvalid, "14 joint targets pass the length check");
 
   JointPositionCommand gen2(get_description(HandModel::Gen2));
-  const Status joint = core.set_command(gen2);
-  check(joint.code == error_code::kArrayLengthInvalid, "16 joint targets are E109");
-  check(joint.message == "cannot set command: target has 16 values, expected 14", "joint length message");
+  check(core.set_command(gen2).code == error_code::kArrayLengthInvalid, "16 joint targets are E109");
 
   ActuatorEffortCommand effort(test_layout());
   check(effort.target.size() == 15, "ActuatorEffortCommand(description) is 15");
   check(core.set_command(effort).code != error_code::kArrayLengthInvalid, "15 actuator targets pass the length check");
-  const Status actuator = core.set_command(ActuatorEffortCommand(get_description(HandModel::Gen2)));
-  check(actuator.message == "cannot set command: target has 16 values, expected 15", "actuator length message");
+  check(core.set_command(ActuatorEffortCommand(get_description(HandModel::Gen2))).code ==
+            error_code::kArrayLengthInvalid,
+        "16 actuator targets are E109");
+  set_log_callback(nullptr);
+
+  check(length_lines == std::vector<std::string>{"cannot set command: target has 16 values, expected 14",
+                                                 "cannot set command: target has 16 values, expected 15"},
+        "each E109 line names the lengths");
 }
 
 void test_settings(HandCore& core)

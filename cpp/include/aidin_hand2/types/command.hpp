@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <aidin_hand2/export.hpp>
+#include <aidin_hand2/types/config.hpp>
 #include <aidin_hand2/types/description.hpp>
 
 namespace aidin_hand2
@@ -39,8 +40,7 @@ enum class CommandMode {
 
 struct Idle {};
 
-// Target in rad per active joint, clamp() pulls it into the reachable workspace
-// A target that is not active_joint_count long is refused with E109
+// Target in rad per active joint, clamp() pulls it into the workspace
 struct JointPositionCommand {
   // Sized by the hand: JointPositionCommand command(hand.get_description())
   JointPositionCommand() = delete;
@@ -50,10 +50,12 @@ struct JointPositionCommand {
 
   std::vector<double> target{};
 
-  AIDIN_HAND2_EXPORT void clamp(const HandDescription& description);
+  // The same result set_command() gives after set_workspace_clamp(mode)
+  AIDIN_HAND2_EXPORT void clamp(const HandDescription& description,
+                                WorkspaceClamp mode = WorkspaceClamp::Nearest);
 };
 
-// Target in rad, clamp() pulls it into the reachable workspace
+// Target in rad per active joint, clamp() pulls it into the workspace
 // Gains live in JointImpedanceConfig
 struct JointImpedanceCommand {
   // Sized by the hand: JointImpedanceCommand command(hand.get_description())
@@ -64,7 +66,9 @@ struct JointImpedanceCommand {
 
   std::vector<double> target{};
 
-  AIDIN_HAND2_EXPORT void clamp(const HandDescription& description);
+  // The same result set_command() gives after set_workspace_clamp(mode)
+  AIDIN_HAND2_EXPORT void clamp(const HandDescription& description,
+                                WorkspaceClamp mode = WorkspaceClamp::Nearest);
 };
 
 // Target in encoder count per actuator

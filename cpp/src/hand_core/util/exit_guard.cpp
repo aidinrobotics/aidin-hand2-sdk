@@ -30,10 +30,10 @@ constexpr std::size_t kSlotCount = 16;
 constexpr long kStopWaitNanoseconds = 100000000L;
 
 // Each is left to its default action once the hands are stopped
-// Ending the program, held back in the SDK threads so an app thread takes them
+// Ending the program, blocked in the SDK threads
 constexpr int kEndSignals[] = {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGTERM};
 
-// Stopping it until SIGCONT, Ctrl+Z among them, held back in the same way
+// Stopping it until SIGCONT, blocked in the SDK threads too
 constexpr int kStopSignals[] = {SIGTSTP, SIGTTIN, SIGTTOU};
 
 // A crash, raised in the thread that caused it whatever its mask
@@ -47,8 +47,8 @@ std::mutex g_slots_mutex;
 
 // ------------------------------- Stop and wait ------------------------------
 
-// Only clock_gettime, nanosleep and lock-free atomics, so a signal handler can call it
-// Returns a bit per slot asked for a stop
+// Async-signal-safe: only clock_gettime, nanosleep and lock-free atomics
+// One bit per slot asked for a stop
 std::uint32_t stop_moving_hands() noexcept
 {
   std::uint32_t asked = 0;
@@ -75,13 +75,13 @@ std::uint32_t stop_moving_hands() noexcept
   return asked;
 }
 
-// Outside a signal handler, where the logger may run
+// Never called from a signal handler
 void log_stops(std::uint32_t asked, const char* event) noexcept
 {
   try {
     for (std::size_t i = 0; i < kSlotCount; ++i) {
       if (!(asked & (1U << i))) continue;
-      log_critical(g_slots[i].side, std::string(event) + " while running, quick stop sent");
+      log_critical(g_slots[i].side, std::string(event) + " while running, stop sent");
     }
   } catch (...) {
     // Nothing may leave a handler of the program's end
@@ -97,8 +97,7 @@ void on_terminate()
   std::abort();
 }
 
-// exit() destroys the static objects the hand threads use right after its handlers, so every
-// open hand is closed here as its destructor would, the stop confirmed and the threads joined
+// Closes every open hand as its destructor does, the stop confirmed and the threads joined
 void on_program_exit()
 {
   try {
@@ -113,7 +112,7 @@ void on_program_exit()
   }
 }
 
-// quick_exit() leaves the static objects alone, so a quick stop is all it needs
+// quick_exit() gets a quick stop only
 void on_quick_exit()
 {
   log_stops(stop_moving_hands(), "quick_exit called");
@@ -136,14 +135,14 @@ void set_action(int signal_number, void (*handler)(int)) noexcept
   sigaction(signal_number, &action, nullptr);
 }
 
-// Back to the default action first, so the same signal again acts at once
-// The process then ends or stops as it would have without the SDK
+// The default action is restored first, a repeat of the signal acting at once
+// Then the process ends or stops by the default action
 void on_signal(int signal_number)
 {
   const int saved_errno = errno;
   set_action(signal_number, SIG_DFL);
   if (stop_moving_hands() != 0) {
-    static const char kMessage[] = "[aidin_hand2] quick stop sent before the signal acts\n";
+    static const char kMessage[] = "[aidin_hand2] stop sent before the signal acts\n";
     const ssize_t written = write(STDERR_FILENO, kMessage, sizeof(kMessage) - 1);
     (void)written;
   }
@@ -163,7 +162,7 @@ void on_signal(int signal_number)
   errno = saved_errno;
 }
 
-// Swapped in one call, so a handler another thread installs meanwhile is put back
+// A handler another thread installed meanwhile is put back
 void guard(int signal_number, const sigset_t& blocked) noexcept
 {
   struct sigaction current{};
@@ -186,7 +185,7 @@ void guard(int signal_number, const sigset_t& blocked) noexcept
 
 void install_exit_handlers()
 {
-  // Built first, so the logger outlives the exit handler registered after it
+  // Builds the logger before the exit handler is registered
   flush_log();
   g_previous_terminate = std::set_terminate(on_terminate);
   std::atexit(on_program_exit);
@@ -214,7 +213,7 @@ ExitSlot* acquire_exit_slot(HandSide side, void* owner, void (*close)(void* owne
       return &slot;
     }
   } catch (...) {
-    // Unguarded rather than failing the hand
+    // Leaves the hand unguarded
   }
   return nullptr;
 }
@@ -230,7 +229,7 @@ void release_exit_slot(ExitSlot* slot) noexcept
     slot->owner = nullptr;
     slot->close = nullptr;
   } catch (...) {
-    // A lock that cannot be taken leaves the slot taken, which only costs one slot
+    // A lock that cannot be taken leaves the slot taken
   }
 }
 

@@ -1,5 +1,5 @@
-// HandDescription: the counts, names, finger membership, tactile areas and limits of each hand model
-// Gen2 and Gen2B differ only in the model, since their kinematics differ and their layout does not
+// HandDescription: counts, names, fingers and tactile areas of each model, and its internal constants
+// Gen2 and Gen2B share every value but the model
 
 #include <algorithm>
 #include <cmath>
@@ -39,10 +39,6 @@ void check(bool ok, const std::string& what)
   }
 }
 
-constexpr double kPi = 3.14159265358979323846;
-
-double rad(double deg) { return deg * kPi / 180.0; }
-
 bool near(const std::vector<double>& actual, const std::vector<double>& expected)
 {
   if (actual.size() != expected.size()) return false;
@@ -66,11 +62,6 @@ void check_counts(const HandDescription& description, const std::string& model)
   check(description.active_joint_count == 16, model + " active_joint_count");
   check(description.finger_count == 5, model + " finger_count");
   check(description.taxel_count == 143, model + " taxel_count");
-  check(description.task_count == 15, model + " task_count");
-  check(description.oriented_task_count == 18, model + " oriented_task_count");
-  check(description.control_period_ms == 2.0, model + " control_period_ms");
-  check(description.count_per_revolution == 1024.0, model + " count_per_revolution");
-  check(description.rated_current_A == 0.4, model + " rated_current_A");
 }
 
 void check_names(const HandDescription& description, const std::string& model)
@@ -82,9 +73,10 @@ void check_names(const HandDescription& description, const std::string& model)
             description.joint_names[4] == "thumb_joint4" && description.joint_names[5] == "index_joint1" &&
             description.joint_names.back() == "baby_joint4",
         model + " joint_names");
-  const std::vector<std::string> frames{"position", "velocity", "current", "status_word", "thumb", "index",
+  const std::vector<std::string> frames{"position", "velocity", "current", "status", "thumb", "index",
                                         "middle", "ring", "baby", "palm1_upper", "palm1_lower", "palm2"};
-  check(description.frame_names == frames, model + " frame_names");
+  check(description.receive_names == frames, model + " receive_names");
+  check(description.transmit_names == std::vector<std::string>{"command"}, model + " transmit_names");
 }
 
 void check_membership(const HandDescription& description, const std::string& model)
@@ -109,16 +101,26 @@ void check_membership(const HandDescription& description, const std::string& mod
         model + " tactile_area_sizes");
 }
 
-void check_limits(const HandDescription& description, const std::string& model)
+// The model constants kept beside the description
+void check_model_constants(HandModel hand_model, const std::string& model)
 {
-  std::vector<double> lower{rad(0), rad(0), rad(-44.5), rad(0), rad(0)};
-  std::vector<double> upper{rad(108.8), rad(59), rad(44.5), rad(75), rad(84.8)};
+  const ModelComposition& composition = composition_of(hand_model);
+  check(composition.actuator.count_per_revolution == 1024.0, model + " count_per_revolution");
+  check(composition.actuator.rated_current_mA == 400.0, model + " rated_current_mA");
+  check(composition.control_period_ms == 2.0, model + " control_period_ms");
+  check(composition.control_period_ms * 1e6 == static_cast<double>(test::HandCoreTestPeer::period_nanoseconds()),
+        model + " control_period_ms is the loop period");
+
+  std::vector<double> lower{0, 0, -44.5, 0, 0};
+  std::vector<double> upper{108.8, 59, 44.5, 75, 84.8};
   for (int finger = 0; finger < 4; ++finger) {
-    lower.insert(lower.end(), {rad(-30), rad(0), rad(0), rad(0)});
-    upper.insert(upper.end(), {rad(30), rad(96.2), rad(80), rad(90.6)});
+    lower.insert(lower.end(), {-30, 0, 0, 0});
+    upper.insert(upper.end(), {30, 96.2, 80, 90.6});
   }
-  check(near(description.joint_lower_rad, lower), model + " joint_lower_rad");
-  check(near(description.joint_upper_rad, upper), model + " joint_upper_rad");
+  check(near({composition.joint_lower_deg.begin(), composition.joint_lower_deg.end()}, lower),
+        model + " joint_lower_deg");
+  check(near({composition.joint_upper_deg.begin(), composition.joint_upper_deg.end()}, upper),
+        model + " joint_upper_deg");
 }
 
 void check_consistency(const HandDescription& description, const std::string& model)
@@ -127,9 +129,7 @@ void check_consistency(const HandDescription& description, const std::string& mo
             description.actuator_finger.size() == description.actuator_count,
         model + " actuator vectors follow actuator_count");
   check(description.joint_names.size() == description.joint_count &&
-            description.joint_finger.size() == description.joint_count &&
-            description.joint_lower_rad.size() == description.joint_count &&
-            description.joint_upper_rad.size() == description.joint_count,
+            description.joint_finger.size() == description.joint_count,
         model + " joint vectors follow joint_count");
   check(description.active_joints.size() == description.active_joint_count,
         model + " active_joints follows active_joint_count");
@@ -154,7 +154,7 @@ void check_consistency(const HandDescription& description, const std::string& mo
   check(description.tactile_area_sizes.size() == description.tactile_areas.size() && taxels == description.taxel_count,
         model + " tactile areas cover taxel_count");
 
-  // TactileState holds one slot per TactileArea value, so an area past them would read empty
+  // TactileState holds one slot per TactileArea value
   const TactileState tactile(description);
   bool areas = description.tactile_area_sizes.size() == description.tactile_areas.size();
   for (std::size_t i = 0; areas && i < description.tactile_areas.size(); ++i) {
@@ -165,21 +165,17 @@ void check_consistency(const HandDescription& description, const std::string& mo
   check(areas, model + " each tactile area is listed once and reads its own size");
 }
 
-// The table is written apart from the internal constants, so the two are compared here
+// The table is written apart from the internal constants
 void check_against_internal(const HandDescription& description, const std::string& model)
 {
   const ModelComposition& composition = composition_of(description.model);
   check(&composition.description() == &description, model + " composition gives the description");
-  check(description.count_per_revolution == composition.actuator.count_per_revolution,
-        model + " count_per_revolution as inside");
-  check(description.rated_current_A == composition.actuator.rated_current_A, model + " rated_current_A as inside");
-  check(description.control_period_ms * 1e6 == static_cast<double>(test::HandCoreTestPeer::period_nanoseconds()),
-        model + " control_period_ms is the loop period");
-  bool frames = description.frame_names.size() == canfd::kStateFrameCount;
+  check(composition.task_length == 15 && composition.oriented_task_length == 18, model + " task lengths");
+  bool frames = description.receive_names.size() == canfd::kStateFrameCount;
   for (std::size_t i = 0; frames && i < canfd::kStateFrameCount; ++i) {
-    frames = description.frame_names[i] == canfd::to_string(static_cast<canfd::StateFrame>(i));
+    frames = description.receive_names[i] == canfd::to_string(static_cast<canfd::StateFrame>(i));
   }
-  check(frames, model + " frame_names as the protocol names them");
+  check(frames, model + " receive_names as the protocol names them");
 }
 
 void test_model(HandModel model, const std::string& name)
@@ -190,13 +186,12 @@ void test_model(HandModel model, const std::string& name)
   check_counts(description, name);
   check_names(description, name);
   check_membership(description, name);
-  check_limits(description, name);
+  check_model_constants(model, name);
   check_consistency(description, name);
   check_against_internal(description, name);
 }
 
-// The realtime path holds every model in fixed arrays, so no description may count past them
-// Walks every HandModel value up to the first one get_description() refuses, so a new model is in
+// Every model up to the first one get_description() refuses fits the fixed arrays
 void test_within_capacity()
 {
   int models = 0;
@@ -214,9 +209,11 @@ void test_within_capacity()
     check(description->active_joint_count <= kActiveJointCount, name + " active joints fit");
     check(description->finger_count <= kFingerCount, name + " fingers fit");
     check(description->taxel_count <= kTaxelCapacity, name + " taxels fit");
-    check(description->frame_names.size() <= kFrameCapacity, name + " frames fit");
-    check(description->task_count <= static_cast<std::size_t>(kinematics::TASK_NUM), name + " tasks fit");
-    check(description->oriented_task_count <= static_cast<std::size_t>(kinematics::ORIENTED_TASK_NUM),
+    check(description->receive_names.size() <= kFrameCapacity, name + " frames fit");
+    check(description->transmit_names.size() <= kTransmitCapacity, name + " transmits fit");
+    const ModelComposition& composition = composition_of(static_cast<HandModel>(value));
+    check(composition.task_length <= static_cast<std::size_t>(kinematics::TASK_NUM), name + " tasks fit");
+    check(composition.oriented_task_length <= static_cast<std::size_t>(kinematics::ORIENTED_TASK_NUM),
           name + " oriented tasks fit");
   }
   check(models == 2, "two models are described, got " + std::to_string(models));

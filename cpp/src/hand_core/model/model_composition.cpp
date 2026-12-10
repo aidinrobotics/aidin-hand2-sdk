@@ -1,4 +1,4 @@
-// The one place a HandModel value picks its model: each model's file holds all of it
+// The one place a HandModel value picks its model
 #include "hand_core/model/model_composition.hpp"
 
 #include <string>
@@ -10,9 +10,9 @@
 namespace aidin_hand2
 {
 
-// No default, so a HandModel without a composition is a -Wswitch warning here
 const ModelComposition* find_composition(HandModel model) noexcept
 {
+  // No default: a HandModel without a composition warns under -Wswitch
   switch (model) {
     case HandModel::Gen2: return &kGen2Composition;
     case HandModel::Gen2B: return &kGen2BComposition;

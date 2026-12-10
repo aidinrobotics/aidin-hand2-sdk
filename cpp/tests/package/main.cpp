@@ -1,4 +1,4 @@
-// A kinematics call into the packaged library, and an Exception out of it caught by its code
+// The packaged library: a kinematics call and an Exception caught by its code
 #include <cstdio>
 #include <vector>
 
@@ -9,8 +9,8 @@ using namespace aidin_hand2;
 int main()
 {
   const HandDescription& description = get_description(HandModel::Gen2);
-  const std::vector<double> joint =
-      fk_actuator_to_joint(HandModel::Gen2, std::vector<int>(description.actuator_count, 0));
+  std::vector<double> joint;
+  fk_actuator_to_joint(HandModel::Gen2, std::vector<int>(description.actuator_count, 0), joint);
 
   HandManager manager;
   Hand hand = manager.create(HandConfig{"can0", HandSide::Right, HandModel::Gen2});

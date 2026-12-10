@@ -11,6 +11,12 @@
 namespace aidin_hand2
 {
 
+namespace error_code
+{
+// A call ended by stop(), disconnect() or destroy() from another thread, which returns without throwing
+constexpr std::uint16_t kInterrupted = 203;
+}  // namespace error_code
+
 // Failure result returned by internal calls
 struct Status {
   // A number from error_codes.hpp, 0 on success
@@ -49,9 +55,8 @@ inline std::string unexpected_failure(const char* action, const char* detail)
   return std::string("cannot ") + action + ": unexpected failure (" + detail + ")";
 }
 
-// Rethrows an Exception as is and wraps anything else as E901, written at Debug as HandCore never
-// saw it
-// action is the "<action>" of a "cannot <action>: " message, as in "connect hand"
+// Rethrows an Exception as is, wraps anything else as E901 and writes it at Debug
+// action is the "<action>" of a "cannot <action>: " message
 template <class Callable>
 auto guard_boundary(HandSide side, const char* action, Callable&& callable) -> decltype(callable())
 {
@@ -70,7 +75,7 @@ auto guard_boundary(HandSide side, const char* action, Callable&& callable) -> d
   }
 }
 
-// The same for a call that spans both hands, as destroy_all() does
+// The same without the Debug record, for a call that spans both hands as destroy_all() does
 template <class Callable>
 auto guard_boundary(const char* action, Callable&& callable) -> decltype(callable())
 {

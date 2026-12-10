@@ -16,15 +16,14 @@ namespace aidin_hand2
 
 // ------------------------------ Connection mode -----------------------------
 
-// The frames the SDK uses, hand being the actuator side
-// They decide when connect() succeeds, when the link is lost and what alert reads
+// The frames the SDK uses
 enum class ConnectionMode {
-  HandAndTactile = 0,
+  TactileIncluded = 0,
 
-  // Tactile frames are ignored, for a hand without tactile sensors or with them off
-  HandOnly = 1,
+  // Tactile frames are ignored, for a hand without tactile sensors
+  TactileExcluded = 1,
 
-  // No actuator is controlled, run() and home() are refused with E104
+  // Tactile frames only, run() and home() refused (E104)
   TactileOnly = 2,
 };
 
@@ -32,8 +31,8 @@ enum class ConnectionMode {
 [[nodiscard]] constexpr const char* to_string(ConnectionMode mode) noexcept
 {
   switch (mode) {
-    case ConnectionMode::HandAndTactile: return "hand_and_tactile";
-    case ConnectionMode::HandOnly: return "hand_only";
+    case ConnectionMode::TactileIncluded: return "tactile_included";
+    case ConnectionMode::TactileExcluded: return "tactile_excluded";
     case ConnectionMode::TactileOnly: return "tactile_only";
   }
   return "unknown";
@@ -42,18 +41,14 @@ enum class ConnectionMode {
 // ------------------------------- Safety policy ------------------------------
 
 // How strictly the SDK treats actuator errors and lost tactile frames
-//   LooseSafe   clears every actuator error and never stops, for development and hardware checks
-//   Safe        clears only UnderVoltage at run() and home(), stops at the 3rd error of a run
-//   StrictSafe  clears none at run() and home(), stops at the 3rd error, UnderVoltage counted
-// An enable lost while running counts as an error
-// For the tactile frames
-//   LooseSafe   connect() does not wait for them, and a missing one is a warning
-//   Safe        connect() waits for every one, and one lost later is a warning
-//   StrictSafe  as Safe, but one lost while running stops the hand
-// TactileOnly reads whatever tactile frames arrive, whatever the policy
 enum class SafetyPolicy {
-  LooseSafe  = 0,
-  Safe       = 1,
+  // Never stops on either, for development and hardware checks
+  LooseSafe = 0,
+
+  // Stops at the 3rd actuator error of a run, UnderVoltage not counted
+  Safe = 1,
+
+  // As Safe with UnderVoltage counted, and a tactile frame lost in Running stops
   StrictSafe = 2,
 };
 
@@ -68,10 +63,31 @@ enum class SafetyPolicy {
   return "unknown";
 }
 
+// ------------------------------ Workspace clamp -----------------------------
+
+// How a joint target outside a finger's workspace is pulled in
+enum class WorkspaceClamp {
+  // Keeps the commanded flexion and lowers the abduction to the boundary
+  PreserveFlexion = 0,
+
+  // Moves the pair to the nearest boundary point
+  Nearest = 1,
+};
+
+// WorkspaceClamp name for launch arguments and settings
+[[nodiscard]] constexpr const char* to_string(WorkspaceClamp mode) noexcept
+{
+  switch (mode) {
+    case WorkspaceClamp::PreserveFlexion: return "preserve_flexion";
+    case WorkspaceClamp::Nearest: return "nearest";
+  }
+  return "unknown";
+}
+
 // ------------------------------- Hand config --------------------------------
 
 struct HandConfig {
-  // Throws E101, E102 or E103 of the error message table
+  // Throws E101, E102 or E103
   HandConfig(std::string interface_name, HandSide hand_side, HandModel hand_model)
   : interface_name(std::move(interface_name)), hand_side(hand_side), hand_model(hand_model)
   {
@@ -101,14 +117,14 @@ struct HandConfig {
 
   std::vector<int> disabled_actuators{};
 
-  ConnectionMode connection_mode{ConnectionMode::HandAndTactile};
-  SafetyPolicy   hand_safety_policy{SafetyPolicy::Safe};
+  ConnectionMode connection_mode{ConnectionMode::TactileIncluded};
+  SafetyPolicy   actuator_safety_policy{SafetyPolicy::Safe};
   SafetyPolicy   tactile_safety_policy{SafetyPolicy::Safe};
 };
 
 // ---------------------------- Controller config -----------------------------
 
-// Runtime settable with set_controller_config(), each in effect from the next cycle on
+// Set with set_controller_config(), in effect from the next cycle on
 
 struct JointPositionConfig {
   bool filter_enabled{true};
@@ -121,7 +137,7 @@ struct JointPositionConfig {
 };
 
 struct JointImpedanceConfig {
-  // Sized by the hand: JointImpedanceConfig config(hand.get_description()), or get_joint_impedance_config()
+  // Sized by the hand: JointImpedanceConfig config(hand.get_description())
   JointImpedanceConfig() = delete;
 
   // The model default, the same stiffness on every active joint

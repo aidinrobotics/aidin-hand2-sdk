@@ -9,7 +9,7 @@
 #include "types/actuator_constants.hpp"
 #include "types/capacity.hpp"
 
-// Every value of the Gen2B hand model, the counts being the lengths of these arrays
+// Every value of the Gen2B hand model
 namespace aidin_hand2::gen2b
 {
 
@@ -49,28 +49,31 @@ inline constexpr std::array<Finger, 21> kJointFingers{
 // The joint index of each active joint, in the order of joint commands
 inline constexpr std::array<std::size_t, 16> kActiveJoints{0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19};
 
-// The joint4 of each finger, which follows the joint before it
+// The passive joint of each finger
 inline constexpr std::array<std::size_t, 5> kPassiveJoints{4, 8, 12, 16, 20};
 
-// Per joint, in deg
+// Per joint, one finger per row
 inline constexpr std::array<double, 21> kJointLowerDeg{
-    0.0,   0.0, -44.5, 0.0,  0.0,
-    -30.0, 0.0, 0.0,   0.0,
-    -30.0, 0.0, 0.0,   0.0,
-    -30.0, 0.0, 0.0,   0.0,
-    -30.0, 0.0, 0.0,   0.0};
+    0.0,   0.0, -44.5, 0.0,  0.0,  // thumb
+    -30.0, 0.0, 0.0,   0.0,        // index
+    -30.0, 0.0, 0.0,   0.0,        // middle
+    -30.0, 0.0, 0.0,   0.0,        // ring
+    -30.0, 0.0, 0.0,   0.0};       // baby
 
 inline constexpr std::array<double, 21> kJointUpperDeg{
-    108.8, 59.0, 44.5, 75.0, 84.8,
-    30.0,  96.2, 80.0, 90.6,
-    30.0,  96.2, 80.0, 90.6,
-    30.0,  96.2, 80.0, 90.6,
-    30.0,  96.2, 80.0, 90.6};
+    108.8, 59.0, 44.5, 75.0, 84.8,  // thumb
+    30.0,  96.2, 80.0, 90.6,        // index
+    30.0,  96.2, 80.0, 90.6,        // middle
+    30.0,  96.2, 80.0, 90.6,        // ring
+    30.0,  96.2, 80.0, 90.6};       // baby
 
-// The CAN frames in the order the link health reports them
+// The CAN frames in the order the comms health reports them
 inline constexpr std::array<std::string_view, 12> kFrameNames{
-    "position", "velocity", "current", "status_word", "thumb", "index",
+    "position", "velocity", "current", "status", "thumb", "index",
     "middle",   "ring",     "baby",    "palm1_upper", "palm1_lower", "palm2"};
+
+// What the SDK sends each cycle, in the order the comms health reports it
+inline constexpr std::array<std::string_view, 1> kTransmitNames{"command"};
 
 inline constexpr std::array<TactileArea, 6> kTactileAreas{TactileArea::Thumb, TactileArea::Index,
                                                           TactileArea::Middle, TactileArea::Ring,
@@ -87,18 +90,18 @@ inline constexpr double kControlPeriodMs = 2.0;
 // --------------------------------- Control ----------------------------------
 
 // Nm/rad per active joint at stiffness 1, thumb j0..j3 then j1..j3 of each long finger
-// Thumb j1 and j2 are a quarter of Gen2's, the long finger j3 is computed from the pose
+// The long finger j3 is computed from the pose
 inline constexpr std::array<double, kActiveJointCount> kHardStiffness{
     27.4, 15.0, 2.9, 14.5, 5.33, 20.1, 0.0, 5.33, 20.1, 0.0, 5.33, 20.1, 0.0, 5.33, 20.1, 0.0};
 
-// The stiffness JointImpedanceConfig(description) puts on every active joint, 0..1 of kHardStiffness
+// The stiffness JointImpedanceConfig(description) gives every active joint, 0..1
 inline constexpr double kDefaultStiffness = 0.8;
 
 inline constexpr ActuatorConstants kActuator{
-    1024.0,   // 256 CPT x 4 on the motor shaft
-    3.62e-3,  // Nm/A
-    0.4,      // A
-    3.3e-9,   // kg m^2
+    1024.0,   // count_per_revolution, 256 CPT x 4
+    3.62e-3,  // torque_constant_Nm_per_A
+    400.0,    // rated_current_mA
+    3.3e-9,   // motor_inertia_kg_m2
 };
 
 }  // namespace aidin_hand2::gen2b

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <aidin_hand2/types/description.hpp>
@@ -15,11 +16,13 @@ namespace aidin_hand2
 // ---------------------------------- Alert -----------------------------------
 
 // One value to show, computed by the SDK from the rest of Diagnostics
-//   Error  Faulted, an actuator issue, a lost hand frame or an actuator off while running
-//   Warn   an actuator error code alone, a lost tactile frame or a mean loop period of 3 ms or more
 enum class Alert : std::uint8_t {
-  None  = 0,
-  Warn  = 1,
+  None = 0,
+
+  // An actuator error code alone, a lost tactile frame or a slow loop
+  Warn = 1,
+
+  // Faulted, an actuator issue, a lost hand frame or transmit, or an actuator off in Running
   Error = 2,
 };
 
@@ -36,7 +39,7 @@ enum class Alert : std::uint8_t {
 
 // ---------------------------- Actuator error code ---------------------------
 
-// What the actuator itself reports, object 0x603F
+// What the actuator itself reports
 enum class ActuatorErrorCode : std::uint16_t {
   None = 0x0000,
   OverCurrentError = 0x2310,
@@ -90,23 +93,23 @@ enum class ActuatorErrorCode : std::uint16_t {
 
 // ------------------------------ Actuator issue ------------------------------
 
-// What the SDK holds against one actuator, until clear_fault(), run() or home()
+// What the SDK holds against one actuator
 enum class ActuatorIssue : std::uint8_t {
   None = 0,
 
   // No data from it after connect
   NoResponse = 1,
 
-  // run(): not operation enabled within 4 s (E503)
+  // run() did not enable it in time (E503)
   EnableTimeout = 2,
 
   // Its error or enable loss reached the safety policy limit (E507)
   ErrorLimitReached = 3,
 
-  // Did not confirm the quick stop (E402, E505)
+  // Did not confirm the stop (E402, E505)
   StopUnconfirmed = 4,
 
-  // Homing steps 1 Enable, 2 Disable and 3 ReEnable did not finish in time
+  // Homing step 1, 2 or 3 did not finish in time
   HomingEnableTimeout = 5,
   HomingDisableTimeout = 6,
   HomingReEnableTimeout = 7,
@@ -117,8 +120,7 @@ enum class ActuatorIssue : std::uint8_t {
   // Homing step 6 SetHome did not finish in time
   HomingSetHomeTimeout = 9,
 
-  // Its error or enable loss was not cleared, in its recovery time while running or by
-  // clear_fault() (E506)
+  // Its error or enable loss did not clear in time (E506)
   ErrorClearFailed = 10,
 };
 
@@ -143,7 +145,7 @@ enum class ActuatorIssue : std::uint8_t {
 
 // ---------------------------------- Health ----------------------------------
 
-// One actuator, all cleared for an actuator in HandConfig::disabled_actuators
+// One actuator, all empty when it is in disabled_actuators
 struct ActuatorHealth {
   // Operation enabled, normal to be false while not running
   bool enabled{};
@@ -158,24 +160,67 @@ struct ActuatorHealth {
 struct LoopHealth {
   std::uint64_t cycles{};
 
-  // Cycles that overran the control period, HandDescription::control_period_ms
+  // Cycles that overran the control period
   std::uint64_t deadline_misses{};
 
-  // Mean cycle-to-cycle gap over the last second, and the last cycle's processing time
+  // Mean period over the last second, and the last cycle's compute time
   double period_ms{};
   double compute_ms{};
 };
 
+// Whether one frame still arrives, or the command still goes out
+enum class CommsStatus : std::uint8_t {
+  // Not arrived since connect(), or not sending outside Running
+  Inactive = 0,
+
+  Ok = 1,
+
+  // Received frames only: nothing for more than 100 ms after they had started
+  Lost = 2,
+
+  // The command only: a send failed and faulted the hand with E404
+  Failed = 3,
+};
+
+// CommsStatus name for logs
+[[nodiscard]] constexpr const char* to_string(CommsStatus status) noexcept
+{
+  switch (status) {
+    case CommsStatus::Inactive: return "Inactive";
+    case CommsStatus::Ok: return "Ok";
+    case CommsStatus::Lost: return "Lost";
+    case CommsStatus::Failed: return "Failed";
+  }
+  return "Unknown";
+}
+
+struct CommsHealth {
+  // In receive_names order
+  std::vector<CommsStatus> receive_status{};
+
+  // ms between the last two arrivals, by the kernel's receive time, NaN unless receive_status is Ok
+  std::vector<float> receive_interval_ms{};
+
+  // In transmit_names order
+  std::vector<CommsStatus> transmit_status{};
+
+  // ms between the last two accepted sends, NaN unless transmit_status is Ok
+  std::vector<float> transmit_interval_ms{};
+};
+
 // --------------------------------- Diagnostics ------------------------------
 
-// Health of the link, the loop and each actuator, sensor readings are in HandState
-// Fixed at the event in Faulted, the last values in Disconnected
+// Comms, loop and actuator health, frozen in Faulted and Disconnected
 struct Diagnostics {
   Diagnostics() = default;
 
-  // Every array at this model's size, so that Hand::get_diagnostics(Diagnostics&) does not allocate
+  // Every array at this model's size
   explicit Diagnostics(const HandDescription& description)
-  : actuator_health(description.actuator_count), link_health(description.frame_names.size())
+  : actuator_health(description.actuator_count),
+    comms_health{std::vector<CommsStatus>(description.receive_names.size()),
+                 std::vector<float>(description.receive_names.size(), std::numeric_limits<float>::quiet_NaN()),
+                 std::vector<CommsStatus>(description.transmit_names.size()),
+                 std::vector<float>(description.transmit_names.size(), std::numeric_limits<float>::quiet_NaN())}
   {
   }
 
@@ -187,19 +232,16 @@ struct Diagnostics {
   HomingState homing_state{HomingState::NotRun};
 
   // The cause that put the hand in Faulted, 0 while not Faulted
-  // For an actuator cause each actuator_health entry shows which one
   std::uint16_t error_code{};
 
   // Sized actuator_count
   std::vector<ActuatorHealth> actuator_health{};
 
-  // ms between frames of each CAN frame in frame_names order, mean over the last second
-  // 0 = never arrived, -1 = none for 100 ms
-  std::vector<float> link_health{};
+  CommsHealth comms_health{};
 
   LoopHealth loop_health{};
 
-  // set_command calls rejected by validation: a NaN or Inf target, or one past the int32 range
+  // set_command() calls dropped for a NaN, Inf or out-of-range target
   std::uint64_t rejected_command_count{};
 };
 
