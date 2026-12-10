@@ -127,7 +127,7 @@ config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
 | `hand_model` | [`HandModel`](07_cpp_api_reference/types_description.md#handmodel-열거형) | 필수 | 로봇 핸드 모델 (`Gen2`/`Gen2B`) |
 | `auto_home` | `bool` | `true` | [`run()`](07_cpp_api_reference/hand.md#handrun)의 자동 호밍 여부. `homing_state` 값이 `Succeeded`가 아닐 때만 수행 |
 | `rt_cpu_affinity` | `int` | `-1` | 제어·통신 루프 스레드를 고정할 CPU 번호(`-1`: 고정 없음) |
-| `disabled_actuators` | `std::vector<int>` | `{}` | 사용하지 않을 [액추에이터 인덱스](07_cpp_api_reference/types_description.md#액추에이터-인덱스) |
+| `disabled_actuators` | `std::vector<int>` | `{}` | 사용하지 않을 [액추에이터 인덱스](01_specification.md#23-액추에이터) |
 | `connection_mode` | [`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-열거형) | `TactileIncluded` | 로봇 핸드 연결 모드 |
 | `actuator_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `Safe` | 액추에이터 오류에 적용하는 안전 정책 |
 | `tactile_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `Safe` | 촉각 데이터 수신 끊김에 적용하는 안전 정책 |
@@ -153,7 +153,7 @@ config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
 - `LooseSafe`: 개발·하드웨어 점검에서 액추에이터 오류와 촉각 데이터 수신 끊김이 있어도 동작해야 하는 경우
 
 > [!WARNING]
-> `actuator_safety_policy`가 `LooseSafe`이면 액추에이터 오류가 반복되어도 로봇 핸드가 멈추지 않습니다. 개발과 하드웨어
+> `actuator_safety_policy` 필드가 `LooseSafe`이면 액추에이터 오류가 반복되어도 로봇 핸드가 멈추지 않습니다. 개발과 하드웨어
 > 점검에만 사용하십시오. 연결할 때 SDK가 warning log를 남깁니다.
 
 ### 1.3 생성과 소멸
@@ -173,7 +173,7 @@ ah2::Hand hand = manager.create(config);
   [`destroy_all()`](07_cpp_api_reference/hand_manager.md#handmanagerdestroy_all) 함수 호출과 `HandManager` 객체의 소멸은
   `HandCore` 객체를 파기합니다. `Running` 상태에서는 stop 확인 → 통신 연결 끊음 → 파기 순서이고, `Connected`·`Faulted`
   상태에서는 통신 연결 끊음 → 파기 순서입니다.
-- 파기된 `HandCore` 객체를 가리키는 `Hand` 객체에서는 상태 전이 함수와 `get_description()`을 제외한 `get_*()` 함수가
+- 파기된 `HandCore` 객체를 가리키는 `Hand` 객체에서는 상태 전이 함수와 `get_description()` 함수를 제외한 `get_*()` 함수가
   E207 예외를 던지고, `set_*()`·`reset_tactile_bias()` 함수가 `false`를 반환합니다. `get_description()` 함수는 파기
   전과 같은 값을 반환합니다.
 - 파기하지 않고 프로그램이 끝날 때의 동작은 [6.10 프로그램 종료](#10-프로그램-종료)를 참고하십시오.
@@ -220,7 +220,7 @@ ah2::HandState state(description);                // 모든 배열의 길이는 
 | `active_joint_count` | `std::size_t` | 관절 명령의 길이<br>`stiffness`의 길이 | `16` |
 | `actuator_names` | `std::vector<std::string>` | 액추에이터 인덱스마다 이름 | `thumb_actuator0`부터 16개 |
 | `joint_names` | `std::vector<std::string>` | 관절 인덱스마다 이름 | `thumb_joint0`부터 21개 |
-| `active_joints` | `std::vector<std::size_t>` | 능동 관절(active joint)마다 관절 인덱스 | `0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19` |
+| `active_joints` | `std::vector<std::size_t>` | `active_joints[i]`: 관절 명령의 `i`번째 원소에 대응하는 관절 인덱스 | `0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, 17, 18, 19` |
 | `tactile_areas` | `std::vector<TactileArea>` | 로봇 핸드가 가진 촉각 영역과 순서 | `Thumb`, `Index`, `Middle`, `Ring`, `Baby`, `Palm` |
 | `tactile_area_sizes` | `std::vector<std::size_t>` | 촉각 영역별 taxel 개수 | `17, 17, 17, 17, 17, 58` |
 | `receive_names` | `std::vector<std::string>` | `comms_health` 수신 필드의 순서와 데이터 종류 이름 | 12개 |
@@ -439,7 +439,7 @@ hand.set_max_effort(max_effort);
 다음 경우에 `set_max_effort()` 함수는 요청을 거부하고 `false`를 반환합니다.
 
 - 값에 NaN 또는 Inf가 있는 경우
-- vector의 길이가 `actuator_count`와 다른 경우
+- vector의 길이가 `actuator_count` 필드 값과 다른 경우
 
 적용 중인 값은 [`get_max_effort()`](07_cpp_api_reference/hand.md#handget_max_effort) 함수로 확인합니다.
 
@@ -506,7 +506,7 @@ hand.set_controller_config(impedance);
 
 다음 경우에 `set_controller_config()` 함수는 요청을 거부하고 `false`를 반환합니다.
 
-- `stiffness` 필드의 길이가 `active_joint_count`와 다른 경우
+- `stiffness` 필드의 길이가 `active_joint_count` 필드 값과 다른 경우
 - `stiffness` 필드에 NaN 또는 Inf, 0~1 밖의 값이 있는 경우
 - `cutoff_freq` 필드 값이 NaN 또는 Inf이거나 음수인 경우
 
@@ -515,7 +515,7 @@ hand.set_controller_config(impedance);
 
 ### 4.3 동작 범위 clamp 설정
 
-동작 범위 clamp 방식은 [`set_command()`](07_cpp_api_reference/hand.md#handset_command) 함수가 관절 명령의 `target`을
+동작 범위 clamp 방식은 [`set_command()`](07_cpp_api_reference/hand.md#handset_command) 함수가 관절 명령의 `target` 필드를
 손가락별 동작 범위 안으로 투영하는 방식입니다.
 [`set_workspace_clamp()`](07_cpp_api_reference/hand.md#handset_workspace_clamp) 함수에
 [`WorkspaceClamp`](07_cpp_api_reference/types_config.md#workspaceclamp-열거형) 값을 전달해 설정합니다.
@@ -531,7 +531,7 @@ hand.set_controller_config(impedance);
 hand.set_workspace_clamp(ah2::WorkspaceClamp::PreserveFlexion);
 ```
 
-변경한 방식은 다음 `set_command()` 호출부터 적용됩니다. 이미 전달한 명령의 `target`은 다시 투영하지 않습니다.
+변경한 방식은 다음 `set_command()` 호출부터 적용됩니다. 이미 전달한 명령의 `target` 필드는 다시 투영하지 않습니다.
 
 `WorkspaceClamp` 열거형에 정의되지 않은 값을 전달하면 `set_workspace_clamp()` 함수는 요청을 거부하고 `false`를 반환합니다.
 
@@ -694,14 +694,14 @@ error code별 원인과 조치는 [13.3 E2xx 호출 순서](13_error_messages.md
 
 #### 5.2.2 값에 따른 거부
 
-`target`에 NaN이나 Inf가 있거나 `ActuatorPositionCommand` 구조체의 `target`에 `int32` 범위 밖의 값이 있으면
+`target` 필드에 NaN이나 Inf가 있거나 `ActuatorPositionCommand` 구조체의 `target` 필드에 `int32` 범위 밖의 값이 있으면
 `set_command()` 함수는 명령을 거부합니다.
 [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics-구조체) 구조체의 `rejected_command_count` 필드가 1 증가하고
 SDK가 warning log를 남깁니다.
 
 #### 5.2.3 동작 범위 clamp
 
-값 검사를 통과한 관절 명령은 `target`이 손가락별 동작 범위로 투영됩니다. 투영 방식은
+값 검사를 통과한 관절 명령은 `target` 필드가 손가락별 동작 범위로 투영됩니다. 투영 방식은
 [6.4.3 동작 범위 clamp 설정](#43-동작-범위-clamp-설정)에서 설정한 방식입니다.
 
 범위 모델은 [12. 관절 동작 범위](12_workspace_limits.md)에 있습니다. 전달하기 전에 투영 결과를 확인하려면
@@ -803,7 +803,7 @@ for (std::size_t j = 0; j < description.active_joint_count; ++j) {
 
 > [!WARNING]
 > forward kinematics 결과를 명령의 `target` 필드에 대입할 때는 `active_joints` 필드의 관절 인덱스로 값을 읽으십시오.
-> 처음부터 길이 `active_joint_count`만큼 복사하면 엄지 뒤 손가락부터 다른 관절에 값이 대입되어 로봇 핸드가 의도와 다른
+> 처음부터 `active_joint_count` 필드 값만큼 복사하면 엄지 뒤 손가락부터 다른 관절에 값이 대입되어 로봇 핸드가 의도와 다른
 > 자세로 움직입니다.
 
 > [!TIP]
@@ -992,7 +992,7 @@ const ah2::TactileState bias = hand.get_tactile_bias();   // 설정된 촉각 bi
 | `commanded.target` | `std::vector<double>` | 명령의 `target` 필드 값<br>관절 명령: 길이 `active_joint_count`, 능동 관절(active joint) 순서<br>액추에이터 명령: 길이 `actuator_count`, 액추에이터 순서<br>`Idle`: 길이 0 |
 | `commanded.setpoint_mode` | [`SetpointMode`](07_cpp_api_reference/types_state.md#setpointmode-열거형) | `setpoint` 필드 값의 종류<br>`None`: 송신 값 없음<br>`ActuatorPosition`: 액추에이터 위치 [엔코더 카운트]<br>`ActuatorEffort`: 액추에이터 effort [정격 전류의 0.1%] |
 | `commanded.setpoint` | `std::vector<double>` | SDK가 명령으로 계산해 액추에이터에 송신한 목표 값<br>길이: `actuator_count`<br>순서: 액추에이터 순서 |
-| `commanded.source` | [`CommandSource`](07_cpp_api_reference/types_state.md#commandsource-열거형) | 이번 주기에 로봇 핸드를 제어하는 주체<br>`None`: 송신 값 없음(`Connected`·`Faulted` 상태)<br>`Command`: `set_command()` 함수에 전달한 명령<br>`Internal`: SDK 자체 동작 |
+| `commanded.source` | [`CommandSource`](07_cpp_api_reference/types_state.md#commandsource-열거형) | 이번 주기에 로봇 핸드를 제어하는 주체<br>`None`: 송신 값 없음(`Connected` 상태, stop을 송신하지 않는 `Faulted` 상태)<br>`Command`: `set_command()` 함수에 전달한 명령<br>`Internal`: SDK 자체 동작 |
 
 `source` 필드 값이 `Command`가 아니면 `target`·`setpoint` 필드는 NaN입니다.
 
@@ -1081,7 +1081,7 @@ code별 원인과 조치는 [13. 오류 메시지와 조치](13_error_messages.m
 ### 8.5 액추에이터 상태
 
 `actuator_health` 필드는 `ActuatorHealth` 구조체의
-vector이고, 원소는 액추에이터 순서이며 길이는 `actuator_count`입니다.
+vector이고, 원소는 액추에이터 순서이며 길이는 `actuator_count` 필드 값입니다.
 
 #### 8.5.1 상태 값
 
@@ -1301,7 +1301,7 @@ try {
 | `true` | E3xx, E401, E403, E404 | 케이블, 전원, CAN interface를 확인해 원인을 해결한 뒤 다시 연결<br>`Disconnected` 상태: `connect()` 함수<br>`Connected` 상태: `run()` 함수<br>`Faulted` 상태: `clear_fault()` 함수 |
 | `false` | E1xx, E2xx | 애플리케이션 코드의 인자 값, `HandConfig` 필드 값, 호출 순서 수정 |
 | `false` | E402, E5xx | [13. 오류 메시지와 조치](13_error_messages.md)의 조치를 수행한 뒤 `clear_fault()` 함수로 복구 |
-| `false` | E6xx, E9xx | SDK 내부 오류. SDK log와 `what()` 함수의 문자열을 첨부해 문의 |
+| `false` | E6xx, E9xx | SDK 내부 오류이므로 문의 |
 
 `can_reconnect()` 함수는 error code만으로 판단합니다. 다시 연결에 성공했는지는 `connect()` 함수나 `clear_fault()`
 함수가 예외를 던지는지로 확인합니다. `connect()` 함수가 예외를 던지면 lifecycle은 `Disconnected`이고,

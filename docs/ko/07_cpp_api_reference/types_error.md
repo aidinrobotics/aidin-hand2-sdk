@@ -4,16 +4,17 @@
 
 | 심볼 | 종류 | 설명 |
 |---|---|---|
-| [`Exception`](#exception-클래스) | 클래스 | 실패한 public 호출이 던지는 예외. `set_*()`·`reset_tactile_bias()`는 제외 |
-| [`can_reconnect()`](#can_reconnect-함수) | 함수 | 같은 호출을 다시 시도해 복구할 수 있는 실패인지 |
+| [`Exception`](#exception-클래스) | 클래스 | SDK 함수와 생성자가 호출에 실패하면 던지는 예외<br>`set_*()`·`reset_tactile_bias()` 함수 제외 |
+| [`can_reconnect()`](#can_reconnect-함수) | 함수 | 같은 호출을 다시 시도해 복구할 수 있는 실패인지 판단 |
 | [`error_code`](#error_code-네임스페이스) | 네임스페이스 | error code 상수 (`types/error_codes.hpp`) |
 
 ---
 
 ## `Exception` 클래스
 
-실패한 public 호출이 던지는 예외이며, `std::runtime_error` 클래스를 상속합니다. [`Hand`](hand.md#hand-클래스)의 `set_*()` 함수와 `reset_tactile_bias()` 함수는
-거부하면 `false`를 반환하고 사유를 SDK log에 남깁니다.
+SDK 함수와 생성자가 호출에 실패하면 던지는 예외이며, `std::runtime_error` 클래스를 상속합니다.
+[`Hand`](hand.md#hand-클래스) 클래스의 `set_*()` 함수와 `reset_tactile_bias()` 함수는 요청을 거부하면 `false`를 반환하고,
+SDK가 거부 사유를 log에 남깁니다.
 
 ### `Exception::Exception()`
 
@@ -22,10 +23,12 @@ Exception(HandSide side, std::uint16_t code, std::string message);
 Exception(std::uint16_t code, std::string message);
 ```
 
-SDK가 예외를 만들 때 사용하는 생성자입니다.
+SDK가 예외 객체를 생성할 때 사용하는 생성자입니다.
 
-- `side`가 있는 생성자: 한 로봇 핸드에 관한 실패. `what()` 함수는 `[left] [E<code>] <message>`
-- `side`가 없는 생성자: 로봇 핸드가 없거나 두 손에 걸친 실패. `what()` 함수는 `[E<code>] <message>`
+- `side` 인자가 있는 생성자: 로봇 핸드 1대에 관한 실패. `what()` 함수가 `[left] [E<code>] <message>` 형식의 문자열을
+  반환합니다
+- `side` 인자가 없는 생성자: 로봇 핸드를 특정할 수 없거나 로봇 핸드 2대에 걸친 실패. `what()` 함수가
+  `[E<code>] <message>` 형식의 문자열을 반환합니다
 
 **Parameters**     ｜ `side`: 실패한 로봇 핸드 · `code`: error code · `message`: 실패 사유
 
@@ -38,8 +41,8 @@ SDK가 예외를 만들 때 사용하는 생성자입니다.
 ```
 
 **Returns**        ｜ error code (`E401`이면 `401`)<br>
-**Notes**          ｜ 백의 자리가 원인을 확인할 곳입니다([13.1.2 Error code 범위](../13_error_messages.md#12-error-code-범위)).
-비교할 때는 [`error_code`](#error_code-네임스페이스)의 상수를 사용하십시오
+**Notes**          ｜ error code의 백의 자리는 원인의 분류를 나타냅니다([13.1.2 Error code 범위](../13_error_messages.md#12-error-code-범위)).
+비교할 때는 [`error_code`](#error_code-네임스페이스) 네임스페이스의 상수를 사용하십시오
 
 ---
 
@@ -51,12 +54,13 @@ bool can_reconnect(const Exception& error) noexcept;
 ```
 
 같은 호출을 다시 시도해 복구할 수 있는 실패인지 판단합니다. error code만으로 판단하고 상태를 변경하지
-않습니다. 예외를 인자로 전달하면 그 예외의 [`code()`](#exceptioncode) 함수로 판단합니다.
+않습니다. 예외 객체를 인자로 전달하면 예외 객체의 [`code()`](#exceptioncode) 함수가 반환하는 error code로 판단합니다.
 
 - `true`: 케이블, 전원, CAN interface 같은 통신 경로의 실패(E3xx·E401·E403·E404)
-- `false`: 다시 시도해도 같은 이유로 실패하는 그 밖의 error code
-- `set_command()` 함수가 `false`를 반환했을 때: `Faulted` 상태이면 [`Diagnostics`](types_diagnostics.md#diagnostics-구조체) 구조체의
-  `error_code` 필드에 원인의 error code가 있으므로 `can_reconnect(diagnostics.error_code)`로 판단합니다
+- `false`: 그 밖의 error code. 다시 시도해도 같은 원인으로 실패합니다
+- `set_command()` 함수가 `false`를 반환하고 lifecycle이 `Faulted`인 경우:
+  [`Diagnostics`](types_diagnostics.md#diagnostics-구조체) 구조체의 `error_code` 필드를 전달해
+  `can_reconnect(diagnostics.error_code)`로 판단합니다
 
 **Parameters**     ｜ `code`: error code · `error`: SDK가 던진 예외<br>
 **Returns**        ｜ 다시 시도해 복구할 수 있는 실패이면 `true`
@@ -65,9 +69,12 @@ bool can_reconnect(const Exception& error) noexcept;
 
 ## `error_code` 네임스페이스
 
-`types/error_codes.hpp`에 있는 error code 상수입니다. [`code()`](#exceptioncode)나
-[`Diagnostics`](types_diagnostics.md#diagnostics-구조체)의 `error_code` 필드와 비교할 때 숫자 대신 사용합니다. error code는 바뀌지
-않으며 다른 원인에 다시 쓰지 않습니다. error code별 message와 조치는 [오류 메시지](../13_error_messages.md)에 있습니다.
+`types/error_codes.hpp` 파일에 있는 error code 상수입니다. [`code()`](#exceptioncode) 함수의 반환값이나
+[`Diagnostics`](types_diagnostics.md#diagnostics-구조체) 구조체의 `error_code` 필드와 비교할 때 숫자 대신 사용합니다. 상수의
+값은 바뀌지 않으며, 한 값을 다른 원인에 다시 사용하지 않습니다. error code별 오류 메시지와 조치는
+[13. 오류 메시지와 조치](../13_error_messages.md)에 있습니다.
+
+상수는 다음과 같습니다.
 
 ```cpp
 namespace aidin_hand2::error_code {
@@ -109,7 +116,7 @@ constexpr std::uint16_t kStopUnconfirmed             = 402;
 constexpr std::uint16_t kReceiveLost                 = 403;
 constexpr std::uint16_t kTransmitFailed              = 404;
 
-// E5xx Actuator
+// E5xx 액추에이터
 constexpr std::uint16_t kNoResponse                  = 501;
 constexpr std::uint16_t kErrorReported               = 502;
 constexpr std::uint16_t kEnableTimeout               = 503;

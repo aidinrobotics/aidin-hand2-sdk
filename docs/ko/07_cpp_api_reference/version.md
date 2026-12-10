@@ -7,7 +7,6 @@
 | `kVersionMajor` | `inline constexpr int` | 빌드한 SDK 버전의 major 번호 |
 | `kVersionMinor` | `inline constexpr int` | 빌드한 SDK 버전의 minor 번호 |
 | `kVersionPatch` | `inline constexpr int` | 빌드한 SDK 버전의 patch 번호 |
-| `kVersionString` | `inline constexpr const char*` | 빌드한 SDK 버전의 문자열. major, minor, patch를 `.`으로 이은 형태 |
+| `kVersionString` | `inline constexpr const char*` | 빌드한 SDK 버전의 문자열<br>major, minor, patch 번호를 `.`으로 연결한 형태 |
 
-연결 방법은 [빌드와 설치](../05_sdk_build_and_install.md#3-설치와-링크), 전체 흐름을
-보여 주는 예제는 [`20_exit_on_failure.cpp`](../../../cpp/examples/20_exit_on_failure.cpp)에 있습니다.
+SDK를 애플리케이션에 링크하는 방법은 [5.3 설치와 링크](../05_sdk_build_and_install.md#3-설치와-링크)에 있습니다.
