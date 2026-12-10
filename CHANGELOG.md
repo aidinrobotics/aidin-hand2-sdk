@@ -88,19 +88,23 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   returns to `Connected`, after which homing is needed again. In `Connected` it only clears the
   actuator errors, and the homing stays.
 - **`Hand::get_lifecycle()` returns the observed lifecycle, and `Hand::get_hand_info()` returns a
-  `HandInfo`.** The `serial_number`, `firmware_version` and `hand_model` of `HandInfo` stay empty in
-  this release, as the hand does not report them yet. A hand that reports a model other than
-  `HandConfig::hand_model` is refused by `connect()` with E111.
+  `HandInfo`.** The `serial_number`, `firmware_version` and `hand_model` of `HandInfo` stay empty
+  until the hand reports them. `connect()` refuses a hand that reports a model other than
+  `HandConfig::hand_model` with E111.
 - **`can_reconnect()` tells whether reconnecting may fix a failure.** It is true for E3xx, E401,
   E403 and E404, takes an `Exception` or a number such as `Diagnostics::error_code`, and changes
   nothing itself.
 - **`Diagnostics` shows the link, the loop and what the SDK holds against each actuator.**
   `comms_health` gives a `CommsStatus` of `Inactive`, `Ok` or `Lost` for each received frame in
   `HandDescription::receive_names` order and of `Inactive`, `Ok` or `Failed` for the sent command in
-  `transmit_names` order, with
-  the ms between the last two of them, NaN unless `Ok`,
+  `transmit_names` order, with the ms between the last two of them, NaN unless `Ok`.
   `actuator_health[i].issue` names an `ActuatorIssue` such as `NoResponse` or `EnableTimeout`, and
   `alert` sums everything up as `None`, `Warn` or `Error`.
+- **`scripts/setup_realtime.sh` sets up the real-time permission.** Run
+  `sudo scripts/setup_realtime.sh` once, log in again, and check with
+  `scripts/setup_realtime.sh --check`. Without the permission the control and communication loop
+  runs at normal priority, and the frames queue in the adapter when another program uses the CPU.
+
 - **A fault and a failed call leave their diagnostics in the log.** The Critical line of a fault
   ends with a Diagnostics block, and a call that fails from E3xx up writes its message with the
   same block at Debug, which reaches the file and the callback.
@@ -116,14 +120,13 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   > still leave the actuators following the last command they received.
 
 - **`to_string()` takes a `CommandMode`, `SetpointMode`, `CommandSource`, `ConnectionMode`,
-  `SafetyPolicy`, `WorkspaceClamp`, `Alert`, `ActuatorErrorCode`, `ActuatorIssue`, `Finger` or
-  `TactileArea` value.** It returns the enumerator name for logs, and for `ConnectionMode`,
+  `SafetyPolicy`, `WorkspaceClamp`, `Alert`, `ActuatorIssue`, `Finger` or `TactileArea` value.** It returns the enumerator name for logs, and for `ConnectionMode`,
   `SafetyPolicy` and `WorkspaceClamp` a lowercase name such as `"tactile_excluded"`, for launch
   arguments and settings.
 
 ### Changed
 
-- **Breaking: Every public array is a `std::vector` sized by the hand model.** This covers
+- **Breaking: every public array is a `std::vector` sized by the hand model.** This covers
   `ActuatorState`, `JointState`, the command targets, `JointImpedanceConfig::stiffness`,
   `set_max_effort()`, `get_max_effort()` and the kinematics functions. An array of the wrong length
   throws E109 before the lifecycle check, and the previous value stays.
@@ -132,11 +135,11 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   `fk_actuator_to_joint(hand_model, encoder, joint)` replaces the call that returned `joint`. Build
   the object once, as in `HandState state(hand.get_description())`, and pass it on every read, after
   which these calls allocate nothing.
-- **Breaking: Commands and `JointImpedanceConfig` are built from the description.**
+- **Breaking: commands and `JointImpedanceConfig` are built from the description.**
   `JointPositionCommand command(hand.get_description())` holds zeros of the right length, and a
   command or config made without the description no longer compiles. `clamp()` takes the
   description too, and `get_joint_impedance_config()` returns the current config to change.
-- **Breaking: Tactile is read by area.** `state.tactile[TactileArea::Index][7]` or
+- **Breaking: tactile is read by area.** `state.tactile[TactileArea::Index][7]` or
   `state.tactile[Finger::Index][7]` replaces `tactile.fingers[1][7]`, and `TactileArea::Palm` holds
   the 58 palm taxels in place of `tactile.palm`. An area the hand lacks reads empty, and an index
   past an area throws E110.
@@ -164,17 +167,17 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   The homing method frame (0x115, 0x215) is no longer sent. A program reading the bus sees the control
   word only around `run()`, `home()`, `stop()` and `clear_fault()`, and the three frames 300 us apart,
   timed to the frames the hand sends.
-- **Breaking: An actuator error while running stops the hand under the default `Safe` policy.**
+- **Breaking: an actuator error while running stops the hand under the default `Safe` policy.**
   Each new error, and each enable lost without one, counts, and the third in a run faults the hand
   with E507. An error not cleared within 100 ms faults it with E506 whatever the count. `Safe` does
   not count an UnderVoltage and gives it 1 s, `StrictSafe` treats it as any other, and `LooseSafe`
   clears every error and carries on as 0.9 did.
-- **`run()` and `home()` check the hand before they enable it.** They refuse with E403 when a
+- **Breaking: `run()` and `home()` check the hand before they enable it.** They refuse with E403 when a
   tactile frame is lost under a `Safe` or `StrictSafe` tactile policy, E501 when an actuator never
   reported, and E502 when an actuator reports an error the hand policy does not clear, leaving the
   hand `Connected`. `LooseSafe` clears every error on the way, `Safe` only UnderVoltage, and
   `StrictSafe` none.
-- **Breaking: Homing needs every actuator outside `HandConfig::disabled_actuators` to enable.**
+- **Breaking: homing needs every actuator outside `HandConfig::disabled_actuators` to enable.**
   Homing used to leave out an actuator that did not respond, so list a dead actuator in
   `disabled_actuators`. A failed homing names its step, such as `(1/6) Enable`, in the E504 message
   and marks the actuators that failed in `issue`.
@@ -209,7 +212,7 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   `actuator_health` holds one `ActuatorHealth` per actuator, each with `enabled`, `issue` and
   `actuator_error_code`, in place of two arrays, and `ActuatorFault` is renamed `ActuatorErrorCode`
   and moves to `diagnostics.hpp`.
-- **Breaking: Error numbers are renumbered by where to look for the cause.** 1 is the arguments, 2
+- **Breaking: error numbers are renumbered by where to look for the cause.** 1 is the arguments, 2
   the call order, 3 the PC's CAN setup, 4 the link, 5 the actuators, 6 the SDK control loop and 9
   unexpected. Update the code that compares numbers with the table below.
 
@@ -231,11 +234,11 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   > | 702 | 602 | `kControlLoopTerminated` |
   > | 902 | 902 | `kInternalError`, was `kInternalState` |
   >
-  > New are 104 `kTactileOnly`, 109 `kArrayLengthInvalid`, 110 `kTaxelIndexInvalid`, 112
-  > `kCommandValueInvalid`, 501
-  > `kNoResponse`, 502 `kErrorReported`, 506 `kErrorClearFailed` and 507 `kErrorLimitReached`.
-  > Removed are 203 `kHomingInterrupted`, 402 `kLinkFailed`, 406 `kAutoReconnectTimeout`, 504 `kActuatorFault`, 601
-  > `kHandFaulted` and 703 `kEventLoggingTerminated`.
+  > New are 104 `kTactileOnly`, 109 `kArrayLengthInvalid`, 110 `kTaxelIndexInvalid`, 111
+  > `kHandModelMismatch`, 112 `kCommandValueInvalid`, 113 `kWorkspaceClampInvalid`, 501 `kNoResponse`,
+  > 502 `kErrorReported`, 506 `kErrorClearFailed` and 507 `kErrorLimitReached`.
+  > Removed are 203 `kHomingInterrupted`, 402 `kLinkFailed`, 406 `kAutoReconnectTimeout`, 504
+  > `kActuatorFault`, 601 `kHandFaulted` and 703 `kEventLoggingTerminated`.
 
 - **A lifecycle call refused in `Faulted` throws the number of the fault's cause.** The message
   names it, as in `hand faulted (communication lost)`, so catch that number where the code caught
@@ -246,7 +249,7 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
   around them and check the result where a refusal matters. The SDK logs the reason, once for each
   reason and then at most every 10 s with the count left out. A command with a NaN or Inf target,
   or an actuator position target outside int32, also returns `false`, with E112 in the log.
-- **Breaking: The log callback takes a `LogRecord`.** `LogCallback` is
+- **Breaking: the log callback takes a `LogRecord`.** `LogCallback` is
   `std::function<void(const LogRecord&)>`, with `level`, `time`, `logger`, `code` and the `message`
   without the `[left] [E404] ` prefix, and `time` is when the line happened, the cycle for a control
   loop event.
@@ -265,7 +268,7 @@ versioning is the public C++ API — the headers under `include/aidin_hand2/` an
 
 ### Removed
 
-- **Breaking: The count constants `kActuatorCount`, `kJointCount`, `kActiveJointCount`,
+- **Breaking: the count constants `kActuatorCount`, `kJointCount`, `kActiveJointCount`,
   `kPassiveJointCount`, `kTaskCount`, `kOrientedTaskCount`, `kFingerCount`,
   `kTactileTaxelsPerFinger`, `kPalmTactileCount`, `kPalm1UpperCount`, `kPalm1LowerCount` and
   `kPalm2Count` are removed.** Read the counts from `HandDescription`, such as
