@@ -41,10 +41,7 @@ enum class Finger {
 constexpr const char* to_string(Finger finger) noexcept;
 ```
 
-The kind of finger. The `fingers` field of [`HandDescription`](#handdescription) lists the fingers that a model has,
-in order. In [`TactileState`](types_state.md#tactilestate), a `Finger` value picks the same area as the
-[`TactileArea`](#enum-tactilearea) value of the same name. The `to_string()` function returns the enum name, such as
-`"Thumb"`.
+The kind of finger. The `to_string()` function returns the enum name, such as `"Thumb"`.
 
 ---
 
@@ -63,11 +60,9 @@ enum class TactileArea {
 constexpr const char* to_string(TactileArea area) noexcept;
 ```
 
-The kind of tactile sensor area. The `Thumb` to `Baby` values are the area of each finger and the `Palm` value is the
-palm area. The first 5 values have the same numbers as the [`Finger`](#enum-finger) values of the same name. The
-`tactile_areas` field of [`HandDescription`](#handdescription) lists the areas that a model has, and you pick an
-area's values in [`TactileState`](types_state.md#tactilestate) by a `TactileArea` value. The `to_string()` function
-returns the enum name, such as `"Palm"`.
+The kind of tactile sensor area. The `Thumb` to `Baby` values have the same numbers as the [`Finger`](#enum-finger)
+values of the same name. You pick an area's values in [`TactileState`](types_state.md#tactilestate) by this value.
+The `to_string()` function returns the enum name, such as `"Palm"`.
 
 ---
 
@@ -103,45 +98,9 @@ Reads `"gen2"` and `"gen2b"` in any letter case, and returns `std::nullopt` for 
 
 ## `HandDescription`
 
-```cpp
-struct HandDescription {
-  HandModel model{};
-
-  std::size_t actuator_count{};
-  std::size_t joint_count{};
-  std::size_t active_joint_count{};
-  std::size_t finger_count{};
-  std::size_t taxel_count{};
-  std::size_t task_count{};
-  std::size_t oriented_task_count{};
-
-  std::vector<std::string> actuator_names{};
-  std::vector<std::string> joint_names{};
-  std::vector<std::string> frame_names{};
-
-  std::vector<Finger> fingers{};
-  std::vector<Finger> actuator_finger{};
-  std::vector<Finger> joint_finger{};
-
-  std::vector<std::size_t> active_joints{};
-  std::vector<std::size_t> passive_joints{};
-
-  std::vector<TactileArea> tactile_areas{};
-  std::vector<std::size_t> tactile_area_sizes{};
-
-  double count_per_revolution{};
-  double rated_current_A{};
-
-  std::vector<double> joint_lower_rad{};
-  std::vector<double> joint_upper_rad{};
-
-  double control_period_ms{};
-};
-```
-
-The layout of one robot hand model. It holds the length, the order and the names of each public array. You usually
-get it with [`Hand::get_description()`](hand.md#handget_description). To get it from the model alone, without a
-[`Hand`](hand.md#hand), use [`get_description()`](#get_description). Both functions return the same object.
+The array lengths, orders and names of a robot hand model. You get it with
+[`Hand::get_description()`](hand.md#handget_description). To get it from the model alone, without the robot hand, use
+[`get_description()`](#get_description).
 
 | Field | Type | Description | Gen2, Gen2B |
 |---|---|---|---|
@@ -151,8 +110,6 @@ get it with [`Hand::get_description()`](hand.md#handget_description). To get it 
 | `active_joint_count` | `std::size_t` | The number of active joints | `16` |
 | `finger_count` | `std::size_t` | The number of fingers | `5` |
 | `taxel_count` | `std::size_t` | The number of taxels in all tactile areas | `143` |
-| `task_count` | `std::size_t` | The number of values that hold the fingertip position x, y, z of each finger | `15` |
-| `oriented_task_count` | `std::size_t` | The number of values that hold 6 for the thumb position and orientation and 3 for the fingertip position of each other finger | `18` |
 | `actuator_names` | `std::vector<std::string>` | Actuator names in actuator index order | `thumb_actuator0` to `baby_actuator3` |
 | `joint_names` | `std::vector<std::string>` | Joint names in joint index order | `thumb_joint0` to `baby_joint4` |
 | `frame_names` | `std::vector<std::string>` | CAN frame names. The order of the `link_health` field of [`Diagnostics`](types_diagnostics.md#diagnostics) | `position`, `velocity`, `current`, `status_word`, `thumb`, `index`, `middle`, `ring`, `baby`, `palm1_upper`, `palm1_lower`, `palm2` |
@@ -164,22 +121,10 @@ get it with [`Hand::get_description()`](hand.md#handget_description). To get it 
 | `tactile_areas` | `std::vector<TactileArea>` | The tactile areas that the model has. The order of the values in [`TactileState`](types_state.md#tactilestate) | `Thumb`, `Index`, `Middle`, `Ring`, `Baby`, `Palm` |
 | `tactile_area_sizes` | `std::vector<std::size_t>` | The number of taxels in each area, in the order of the `tactile_areas` field | `17`, `17`, `17`, `17`, `17`, `58` |
 | `count_per_revolution` | `double` | Encoder count per motor revolution | `1024` |
-| `rated_current_A` | `double` | Rated current [A]. The current at effort `1000` | `0.4` |
+| `rated_current_mA` | `double` | Rated current [mA]. The current at effort `1000` | `400` |
 | `joint_lower_rad` | `std::vector<double>` | The lower limit of each joint [rad] | The lower limits in [12.1 Joint limits](../12_workspace_limits.md#1-joint-limits) |
 | `joint_upper_rad` | `std::vector<double>` | The upper limit of each joint [rad] | The upper limits in [12.1 Joint limits](../12_workspace_limits.md#1-joint-limits) |
 | `control_period_ms` | `double` | The period of the control and communication loop [ms] | `2.0` |
-
-Gen2 and Gen2B have the same layout, so the last column holds the values of both models. Set array lengths from the
-count fields instead of numbers. The following example prints the name and the angle of each joint.
-
-```cpp
-const ah2::HandDescription& description = hand.get_description();
-const ah2::HandState state = hand.get_state();
-
-for (std::size_t i = 0; i < description.joint_count; ++i) {
-  std::printf("%s %.3f\n", description.joint_names[i].c_str(), state.joints.position_rad[i]);
-}
-```
 
 ---
 
@@ -201,14 +146,6 @@ Returns the [`HandDescription`](#handdescription) of the given model. Use it to 
 
 ## `HandInfo`
 
-```cpp
-struct HandInfo {
-  std::string serial_number{};
-  std::string firmware_version{};
-  std::optional<HandModel> hand_model{};
-};
-```
-
 The information that the robot hand itself reported, which [`get_hand_info()`](hand.md#handget_hand_info) returns.
 The SDK reads it at [`connect()`](hand.md#handconnect) and keeps it after [`disconnect()`](hand.md#handdisconnect).
 A field that the robot hand did not report is an empty string or `std::nullopt`.
@@ -217,17 +154,13 @@ A field that the robot hand did not report is an empty string or `std::nullopt`.
 |---|---|---|
 | `serial_number` | `std::string` | The serial number of the robot hand |
 | `firmware_version` | `std::string` | The version of the firmware code on the master board |
-| `hand_model` | `std::optional<HandModel>` | The model that the robot hand reported |
-
-This version of the robot hand reports no information, so every field is empty for now.
+| `hand_model` | `std::optional<HandModel>` | The model that the robot hand reported. If it differs from the `hand_model` field of [`HandConfig`](types_config.md#handconfig), [`connect()`](hand.md#handconnect) refuses |
 
 ---
 
 ## Array conventions
 
-The length of an array follows the count fields of [`HandDescription`](#handdescription). Check that the length and
-the unit match before using an array. When a command, configuration or kinematics function gets an array of another
-length, the SDK throws E109.
+The length of an array follows the count fields of [`HandDescription`](#handdescription).
 
 | Data | Length | Gen2, Gen2B | Unit |
 |---|---|---:|---|
@@ -243,16 +176,14 @@ length, the SDK throws E109.
 There are 3 index spaces.
 
 - **actuator index**: length `actuator_count`. The position, velocity and current of an actuator, the effort command
-  and limit. The order is the `actuator_names` field
-- **active joint index**: length `active_joint_count`. Joint commands and the joint impedance stiffness. The
-  `active_joints` field holds the joint index of each active joint. In Gen2 and Gen2B the active joint index groups by
-  finger the same way as the actuator index, but the joint and the actuator at the same index do not mean the same
-  rotation axis
+  and limit
+- **active joint index**: length `active_joint_count`. Joint commands and the joint impedance stiffness. In Gen2 and
+  Gen2B the active joint index groups by finger the same way as the actuator index, but the joint and the actuator at
+  the same index do not mean the same rotation axis
 - **joint index**: length `joint_count`. The position, velocity and effort of [`JointState`](types_state.md#jointstate). It
-  includes the passive joints. The order is the `joint_names` field
+  includes the passive joints
 
-The following tables show the layout of Gen2 and Gen2B. A program reads the same layout from the `actuator_finger`,
-`joint_finger` and `active_joints` fields.
+The following tables show the layout of Gen2 and Gen2B.
 
 ### actuator index
 

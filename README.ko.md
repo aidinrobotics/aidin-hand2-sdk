@@ -48,7 +48,7 @@
 lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_guide.md)를 참고하십시오.
 
 
-문서에서 쓰는 관절 이름과 회전 방향은 아래 뷰어에서 직접 움직여 확인할 수 있습니다.
+문서에서 사용하는 joint 이름과 회전 방향은 아래 뷰어에서 직접 움직여 확인할 수 있습니다.
 
 <div align="center">
 
@@ -67,8 +67,8 @@ lifecycle과 명령·상태 API는 [C++ 사용 가이드](docs/ko/06_cpp_usage_g
 | arm64 · Ubuntu 22.04 | ✅ |
 | arm64 · Ubuntu 24.04 | ✅ |
 
-표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz는 커널 쪽이므로 실제 핸드에서
-검증합니다.
+표가 담는 것은 빌드와 unit test뿐입니다. CAN FD, PREEMPT_RT, 500 Hz 제어·통신 루프는 kernel에 의존하므로
+실제 로봇 핸드에서 검증합니다.
 
 ## 소스에서 빌드
 

@@ -77,7 +77,7 @@ sudo ip link set can0 type can \
   dbitrate 5000000 dsample-point 0.875 dsjw 2 \
   fd on
 sudo ip link set can0 up
-sudo ip link set can0 txqueuelen 1000
+sudo ip link set can0 txqueuelen 10
 ```
 
 `can1`:
@@ -89,7 +89,7 @@ sudo ip link set can1 type can \
   dbitrate 5000000 dsample-point 0.875 dsjw 2 \
   fd on
 sudo ip link set can1 up
-sudo ip link set can1 txqueuelen 1000
+sudo ip link set can1 txqueuelen 10
 ```
 
 ### 1.4 Verify the link
@@ -165,8 +165,8 @@ It is normal when the four state frames (left `0x221`â€“`0x224`, right `0x121`â€
 
 ## 2. Use the interface in the SDK
 
-Put the interface name you confirmed in section 1 and the side into
-[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig).
+Set the interface name you confirmed in section 1 and the side in the `interface_name` and `hand_side`
+fields of [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig).
 
 ```cpp
 ah2::HandConfig config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};   // interface name, side, hand model

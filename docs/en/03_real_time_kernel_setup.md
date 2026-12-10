@@ -29,7 +29,7 @@ This setting is **required** on a computer that controls the robot hand. The SDK
 communication loop at `SCHED_FIFO` priority 90 and locks the loop's memory, and a non-root user needs
 the `rtprio` and `memlock` limits for both.
 
-Without the setting the SDK runs at normal priority, with no error. When other programs use the CPU,
+Without the `rtprio` and `memlock` limits the SDK runs at normal priority, with no error. When other programs use the CPU,
 the loop then wakes up late and sends the cycles it missed in a row, so transmit frames pile up in the
 queue of the CAN adapter. The compute time and the deadline misses do not show this delay.
 
@@ -54,9 +54,7 @@ EOF
 ```
 
 - `rtprio`: the SDK sets the loop to priority 90, so it must be 90 or more.
-- `memlock`: the SDK locks the loop's stack and state and the SDK code, about 1.1 MB for one robot hand
-  and about 1.7 MB for two. Memory the application locks on its own counts toward the same limit, so
-  the file uses `unlimited`.
+- `memlock`: set it to `unlimited`.
 
 > [!NOTE]
 > The limits file applies at login. It does not apply to a program run as a systemd service, so add
@@ -91,7 +89,7 @@ memory      locked
 
 ## 2. Build the RT kernel
 
-With the setting in section 1 the loop already runs ahead of normal programs. Follow this section to
+With the real-time permission in section 1 the control loop already runs ahead of normal programs. Follow this section to
 also cut the delay from the kernel's own work and make the control period more even.
 
 ### 2.1 Install build dependencies

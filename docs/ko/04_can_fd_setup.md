@@ -21,7 +21,7 @@ SDK가 찾은 interface를 사용하도록 설정하는 것까지 다룹니다.
 adapter의 kernel driver를 확인하고, AIDIN Hand Gen2가 연결된 interface를 찾아 CAN FD를 활성화하고 `up` 상태로 전환한 뒤,
 들어오는 프레임으로 각 interface가 어느 side인지 확인합니다.
 
-이 절에서 쓰는 도구를 설치합니다.
+이 절에서 사용하는 도구를 설치합니다.
 
 ```bash
 sudo apt install -y can-utils ethtool gawk
@@ -36,7 +36,7 @@ modinfo peak_usb | head -2       # PEAK PCAN-USB FD
 modinfo gs_usb   | head -2       # CANable 2.0 Pro
 ```
 
-사용하는 adapter의 driver에서 `filename`이 출력되면 됩니다. Ubuntu 22.04·24.04 kernel은 두 driver를 모듈로
+사용하는 adapter의 driver에서 `filename`이 출력되면 driver 모듈이 있는 것입니다. Ubuntu 22.04·24.04 kernel은 두 driver를 모듈로
 포함하며 adapter 연결 시 자동으로 load하므로 별도 설치가 필요하지 않습니다. 다만 `gs_usb` driver는 kernel 5.18
 이상에서 CAN FD를 지원하므로, CANable 2.0 Pro는 Ubuntu 22.04의 기본 kernel(5.15)에서는 쓸 수 없습니다.
 `Module ... not found`는 실행 중인 kernel에 driver가 없다는 뜻입니다. Ubuntu 기본 kernel이라면
@@ -75,7 +75,7 @@ sudo ip link set can0 type can \
   dbitrate 5000000 dsample-point 0.875 dsjw 2 \
   fd on
 sudo ip link set can0 up
-sudo ip link set can0 txqueuelen 1000
+sudo ip link set can0 txqueuelen 10
 ```
 
 `can1`:
@@ -87,7 +87,7 @@ sudo ip link set can1 type can \
   dbitrate 5000000 dsample-point 0.875 dsjw 2 \
   fd on
 sudo ip link set can1 up
-sudo ip link set can1 txqueuelen 1000
+sudo ip link set can1 txqueuelen 10
 ```
 
 ### 1.4 연결 확인
@@ -120,7 +120,7 @@ can <FD> state ERROR-ACTIVE (berr-counter tx 0 rx 0)
 점검합니다.
 
 AIDIN Hand Gen2가 연결·전원 On이면 state 프레임이 주기적으로 들어옵니다. `candump`로 실제 프레임을
-봅니다.
+확인합니다.
 
 ```bash
 candump "$CAN"
@@ -132,7 +132,7 @@ candump "$CAN"
 AIDIN Hand Gen2가 연결되지 않았거나 전원이 꺼져 있으면 프레임이 들어오지 않고 RX packet 수는 0으로
 유지됩니다. 연결하고 전원을 켠 뒤 다시 확인하십시오.
 
-각 state 프레임은 500 Hz로 들어옵니다. ID별 수신 rate를 실시간으로 보려면 아래를 실행합니다
+각 state 프레임은 500 Hz로 들어옵니다. ID별 수신 rate를 실시간으로 보려면 아래 명령어를 실행합니다
 (Ctrl-C로 종료).
 ```bash
 candump -t a "$CAN" | gawk '
@@ -157,14 +157,14 @@ state 프레임 4개(왼손 `0x221`~`0x224`, 오른손 `0x121`~`0x124`)가 각�
 동안 받은 프레임 수를 세므로 표시값이 1~2 Hz 오르내릴 수 있습니다.
 
 > [!NOTE]
-> CAN interface 이름(`can0`·`can1`)은 Linux가 adapter를 감지한 순서대로 붙습니다. 그래서 adapter를 다시
+> CAN interface 이름(`can0`·`can1`)은 Linux가 adapter를 감지한 순서대로 붙으므로, adapter를 다시
 > 꽂거나 재부팅하면 왼손·오른손과 interface 이름의 대응이 바뀔 수 있습니다. 대응이 바뀐 뒤에는 `candump`로
 > 다시 확인하십시오.
 
 ## 2. SDK에서 interface 사용
 
-[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)에 1절에서 확인한 interface 이름과
-side를 씁니다.
+1절에서 확인한 interface 이름과 side를
+[`HandConfig`](07_cpp_api_reference/types_config.md#handconfig)의 `interface_name`·`hand_side` 필드에 설정합니다.
 
 ```cpp
 ah2::HandConfig config{"can0", ah2::HandSide::Left, ah2::HandModel::Gen2};   // interface 이름, side, hand model

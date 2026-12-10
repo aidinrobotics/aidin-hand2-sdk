@@ -9,10 +9,10 @@
 | [`ActuatorIssue`](#enum-actuatorissue) | enum | SDK가 actuator에 대해 기록한 문제 |
 | [`ActuatorHealth`](#actuatorhealth) | struct | actuator 하나의 enable·issue·오류 코드 |
 | [`LoopHealth`](#loophealth) | struct | 제어·통신 루프의 주기와 계산 시간 |
-| [`Diagnostics`](#diagnostics) | struct | [`get_diagnostics()`](hand.md#handget_diagnostics)가 반환하는 값 |
+| [`Diagnostics`](#diagnostics) | struct | [`get_diagnostics()`](hand.md#handget_diagnostics)가 채우는 값 |
 
-이 문서의 enum 값은 바뀌지 않으며, 값이 추가되면 다음 번호를 씁니다. 각 enum의 `to_string()`은 log에
-쓰는 이름을 반환하고, 범위 밖의 값이면 `"Unknown"`을 반환합니다.
+이 문서의 enum 값은 바뀌지 않으며, 추가되는 값은 다음 번호를 사용합니다. 각 enum의 `to_string()`은 SDK가
+log에 쓰는 이름을 반환하고, 범위 밖의 값이면 `"Unknown"`을 반환합니다.
 
 ---
 
@@ -28,8 +28,7 @@ enum class Alert : std::uint8_t {
 constexpr const char* to_string(Alert alert) noexcept;
 ```
 
-SDK가 `Diagnostics`의 나머지 필드로 계산한 요약입니다. 화면 표시나 감시는 이 값 하나로 시작하고, 원인은
-다른 필드에서 찾습니다. `Disconnected` 상태에서는 언제나 `None`입니다.
+SDK가 `Diagnostics`의 `alert` 필드를 뺀 나머지 필드로 계산한 요약입니다. `Disconnected` 상태에서는 언제나 `None`입니다.
 
 | 값 | 조건 |
 |---|---|
@@ -37,8 +36,8 @@ SDK가 `Diagnostics`의 나머지 필드로 계산한 요약입니다. 화면 �
 | `Warn` | `issue` 없이 오류 코드만 보고한 actuator가 있음, tactile 프레임이 끊김, `loop_health.period_ms`가 3 ms 이상 |
 | `None` | 위 조건이 하나도 없음 |
 
-[`ConnectionMode`](types_config.md#enum-connectionmode)가 읽지 않는 쪽의 프레임과 actuator는 보지 않습니다.
-연결 뒤 1초가 지나도 한 번도 오지 않은 프레임은 끊긴 것으로 봅니다.
+SDK는 [`ConnectionMode`](types_config.md#enum-connectionmode)가 사용하지 않는 프레임과 actuator를 `alert` 계산에서
+제외합니다. SDK는 연결 뒤 1초가 지나도 한 번도 오지 않은 프레임을 끊긴 것으로 판정합니다.
 
 ---
 
@@ -71,9 +70,8 @@ enum class ActuatorErrorCode : std::uint16_t {
 constexpr const char* to_string(ActuatorErrorCode code) noexcept;
 ```
 
-actuator가 스스로 보고하는 `0x603F` 오류 코드입니다. 오류를 보고한 actuator는 명령 적용 대상에서 제외되고,
-제어·통신 루프가 그 actuator에 오류 해제를 반복 시도합니다. 운전 중 오류를 어떻게 세고 언제 멈추는지는
-[`SafetyPolicy`](types_config.md#enum-safetypolicy)가 정합니다. 값별 조치는
+actuator가 스스로 보고하는 오류 코드입니다. 오류를 보고한 actuator에 대한 SDK의 동작은
+[6.8.1 Actuator 오류](../06_cpp_usage_guide.md#81-actuator-오류)에, 값과 코드는
 [13.9.1 Actuator 오류 코드](../13_error_messages.md#91-actuator-오류-코드)에 있습니다.
 
 ---
@@ -83,24 +81,22 @@ actuator가 스스로 보고하는 `0x603F` 오류 코드입니다. 오류를 �
 ```cpp
 enum class ActuatorIssue : std::uint8_t {
   None                  = 0,
-  NoResponse            = 1,   // 연결 뒤 데이터를 한 번도 보내지 않음 (E501)
-  EnableTimeout         = 2,   // run()이 4 s 안에 enable시키지 못함 (E503)
-  ErrorLimitReached     = 3,   // 운전 중 오류 횟수가 safety policy 한도에 닿음 (E507)
-  StopUnconfirmed       = 4,   // quick stop을 확인해 주지 않음 (E402, E505)
-  HomingEnableTimeout   = 5,   // homing 1~3단계가 제한 시간 안에 끝나지 않음 (E504)
+  NoResponse            = 1,
+  EnableTimeout         = 2,
+  ErrorLimitReached     = 3,
+  StopUnconfirmed       = 4,
+  HomingEnableTimeout   = 5,
   HomingDisableTimeout  = 6,
   HomingReEnableTimeout = 7,
-  HomingSetHomeError    = 8,   // homing 6단계에서 homing 오류를 보고함 (E504)
-  HomingSetHomeTimeout  = 9,   // homing 6단계가 제한 시간 안에 끝나지 않음 (E504)
-  ErrorClearFailed      = 10,  // 운전 중 제한 시간 안에, 또는 clear_fault()가 오류를 해제하지 못함 (E506)
+  HomingSetHomeError    = 8,
+  HomingSetHomeTimeout  = 9,
+  ErrorClearFailed      = 10,
 };
 
 constexpr const char* to_string(ActuatorIssue issue) noexcept;
 ```
 
-SDK가 그 actuator에 대해 기록한 문제입니다. [`connect()`](hand.md#handconnect)·[`run()`](hand.md#handrun)·
-[`home()`](hand.md#handhome)·[`clear_fault()`](hand.md#handclear_fault)를 시작할 때 `None`으로 지워지고,
-`NoResponse`는 그 상태가 계속되는 동안 남습니다. 기록되는 때는
+SDK가 그 actuator에 대해 기록한 문제입니다. 값마다 기록되는 때와 지워지는 때는
 [13.9.2 Actuator issue](../13_error_messages.md#92-actuator-issue)에 있습니다.
 
 ---
@@ -114,8 +110,7 @@ SDK가 그 actuator에 대해 기록한 문제입니다. [`connect()`](hand.md#h
 | `actuator_error_code` | [`ActuatorErrorCode`](#enum-actuatorerrorcode) | actuator가 지금 보고하는 오류 |
 
 [`HandConfig`](types_config.md#handconfig)의 `disabled_actuators` 필드에 넣은 actuator는 모든 필드가 기본값
-(`false`, `None`, `None`)입니다. `issue`가 `None`이고 `actuator_error_code`만 있으면 SDK가 아직 문제로 기록하지
-않은, 지켜볼 상태입니다.
+(`false`, `None`, `None`)입니다.
 
 ---
 
@@ -126,9 +121,7 @@ SDK가 그 actuator에 대해 기록한 문제입니다. [`connect()`](hand.md#h
 | `cycles` | `std::uint64_t` | 계속 증가 | 제어·통신 루프의 누적 cycle |
 | `deadline_misses` | `std::uint64_t` | 늘지 않음 | 계산 시간이 주기(2 ms)를 넘긴 cycle 누적 |
 | `period_ms` | `double` | `2.0` 근처 | 최근 1초 동안 cycle 시작 사이의 평균 간격(ms) |
-| `compute_ms` | `double` | `period_ms` 값보다 작음 | 마지막 cycle의 계산 시간(ms) |
-
-`period_ms`가 3 ms 이상이면 `alert`가 `Warn`이 되고, 그렇게 바뀔 때 warning log가 한 번 남습니다.
+| `compute_ms` | `double` | `2.0`보다 작음 | 마지막 cycle의 계산 시간(ms) |
 
 ---
 
@@ -140,18 +133,15 @@ SDK가 그 actuator에 대해 기록한 문제입니다. [`connect()`](hand.md#h
 | `lifecycle` | [`HandLifecycle`](types_state.md#enum-handlifecycle) | `Running` | [`Hand`](hand.md#hand)가 도달한 것으로 관측된 상태 |
 | `homing_state` | [`HomingState`](types_state.md#enum-homingstate) | `Succeeded` | 원점 상태 |
 | `error_code` | `std::uint16_t` | `0` | `lifecycle` 값을 `Faulted`로 만든 사건의 [오류 번호](../13_error_messages.md#13-faulted에서-거부된-호출). `Faulted`가 아니면 `0` |
-| `actuator_health` | `std::vector<ActuatorHealth>` | `issue`·오류 없음 | actuator별 상태, [`actuator_count`](types_description.md#handdescription)개. [`ActuatorHealth`](#actuatorhealth) |
+| `actuator_health` | `std::vector<ActuatorHealth>` | `issue`·오류 없음 | actuator별 상태, 길이 [`actuator_count`](types_description.md#handdescription). [`ActuatorHealth`](#actuatorhealth) |
 | `link_health` | `std::vector<float>` | actuator 프레임 2 ms, tactile 프레임 10 ms 근처 | CAN 프레임별 수신 간격(ms), `frame_names` 순서 |
 | `loop_health` | [`LoopHealth`](#loophealth) | `period_ms` 2 ms 근처 | 제어·통신 루프의 주기와 계산 시간 |
 | `rejected_command_count` | `std::uint64_t` | 늘지 않음 | [검사](types_command.md#검사)에서 거부된 명령 수 |
 
-`lifecycle` 필드는 요청이 아니라 관측 결과입니다. `Faulted`에서는 제어·통신 루프가 멈춘 때의 값으로 고정되고,
-`error_code` 필드가 그 원인을 담습니다. [`clear_fault()`](hand.md#handclear_fault)가 성공하면 `error_code`는
+`Faulted` 상태에서는 필드가 제어·통신 루프가 멈춘 때의 값으로 고정되고, `error_code` 필드가 그 원인을 담습니다. [`clear_fault()`](hand.md#handclear_fault)가 성공하면 `error_code`는
 `0`이 되고, 실패하면 실패한 호출의 번호로 바뀝니다. `Disconnected`에서는 마지막으로 연결했을 때의 값이 남습니다.
 
-`link_health` 필드는 [`HandDescription`](types_description.md#handdescription)의 `frame_names` 필드와 같은 순서로,
-CAN 프레임마다 최근 1초 동안 들어온 평균 간격(ms)을 담습니다. 정상이면 actuator 프레임은 2 ms, tactile 프레임은
-10 ms 근처입니다.
+`link_health` 필드의 값은 다음과 같습니다.
 
 | 값 | 뜻 |
 |---|---|
@@ -159,26 +149,11 @@ CAN 프레임마다 최근 1초 동안 들어온 평균 간격(ms)을 담습니�
 | `-1` | 100 ms 동안 오지 않아 끊긴 것으로 봄 |
 | 양수 | 최근 1초 평균 간격(ms) |
 
-Gen2·Gen2B의 `frame_names` 필드는 다음 순서입니다.
+프레임이 끊겼을 때 SDK의 동작은 [6.8.2 통신 끊김](../06_cpp_usage_guide.md#82-통신-끊김)에 있습니다.
 
-| 인덱스 | `frame_names` | 프레임 |
-|---|---|---|
-| 0~3 | `position` · `velocity` · `current` · `status_word` | actuator 프레임 4개 |
-| 4~8 | `thumb` · `index` · `middle` · `ring` · `baby` | finger tactile 프레임 5개 |
-| 9~11 | `palm1_upper` · `palm1_lower` · `palm2` | palm tactile 프레임 3개 |
-
-다음은 프레임 이름과 수신 간격을 함께 출력하는 예입니다.
-
-```cpp
-const ah2::HandDescription& description = hand.get_description();
-const ah2::Diagnostics diagnostics = hand.get_diagnostics();
-for (std::size_t i = 0; i < description.frame_names.size(); ++i) {
-  std::printf("%s %.2f ms\n", description.frame_names[i].c_str(), diagnostics.link_health[i]);
-}
-```
-
-오류 message와 예외 이력은 들어 있지 않습니다. 원인을 볼 때는 log와 애플리케이션 쪽 예외 기록을 함께 보십시오.
-`Faulted` 상태가 된 순간의 `Diagnostics`는 log에도 표로 남습니다([8.5 Log 기록](../08_cpp_logging.md#5-log-기록)).
+Gen2·Gen2B의 `frame_names` 필드에서 `position`·`velocity`·`current`·`status_word`는 actuator 프레임이고
+나머지 8개는 tactile 프레임입니다. log와 오류 메시지는 프레임 이름 뒤에 메시지를 남긴 로봇 핸드의 CAN ID를
+붙입니다(예: `palm2 (0x238)`).
 
 ---
 
@@ -189,9 +164,7 @@ Diagnostics() = default;
 explicit Diagnostics(const HandDescription& description);
 ```
 
-`description`을 받는 생성자는 `actuator_health` 필드를 `actuator_count`개, `link_health` 필드를 `frame_names`
-필드의 길이만큼 만듭니다. 이렇게 만든 값을 [`get_diagnostics()`](hand.md#handget_diagnostics)의 `out` 인자로
-넘기면 첫 호출부터 메모리를 할당하지 않습니다.
+`description` 인자를 받는 생성자는 `actuator_health` 필드를 길이 `actuator_count`로, `link_health` 필드를
+`frame_names` 필드의 길이로 만듭니다.
 
-**Parameters**     ｜ `description`: 진단을 읽을 로봇 핸드의 [`HandDescription`](types_description.md#handdescription)<br>
-**Notes**          ｜ 기본 생성자로 만든 값도 `get_diagnostics()`에 넘길 수 있고, 첫 호출이 배열 길이를 맞춥니다
+**Parameters**     ｜ `description`: 진단을 읽을 로봇 핸드의 [`HandDescription`](types_description.md#handdescription)

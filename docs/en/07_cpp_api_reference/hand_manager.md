@@ -12,11 +12,9 @@
 
 The manager itself does not connect to CAN. Connection and control go through the [`Hand`](hand.md#hand) that
 [`create()`](#handmanagercreate) returns. When the manager goes away or you call [`destroy()`](#handmanagerdestroy),
-every `Hand` that pointed at the destroyed `HandCore` becomes invalid, and the methods of an invalid `Hand` throw
-E207.
+every `Hand` that pointed at the destroyed `HandCore` becomes invalid, and the methods of an invalid `Hand` throw.
 
-When the manager shuts down a hand that is `Running` or confirming a stop, it confirms a quick stop and then
-disconnects. It sends nothing to a hand that is `Faulted`.
+When the manager shuts down a hand that is `Running`, it confirms the actuators' stop and then disconnects. It sends nothing to a hand that is `Faulted`.
 
 | Member | Description |
 |---|---|
@@ -50,6 +48,13 @@ hands that `other` held, and `other` remains as an empty manager. Copying is dis
 
 Shuts down every hand it owns and releases the resources.
 
+When the program ends without destroying a hand, the SDK behaves as follows.
+
+| How the program ends | What the SDK does |
+|---|---|
+| `exit()` with a hand not yet destroyed (for example, a static `HandManager`) | Closes the hand as destruction does: stop confirmation → disconnect |
+| An uncaught exception (`std::terminate`), `quick_exit()` | Sends a stop to the hands in `Running` → waits up to 100 ms → ends |
+
 ---
 
 ### `HandManager::operator=`
@@ -71,14 +76,11 @@ Shuts down every hand it holds and takes over the ownership from `other`. `other
 [[nodiscard]] Hand create(const HandConfig& config);
 ```
 
-Creates one hand. It does not connect to CAN at this point. Connect with [`connect()`](hand.md#handconnect) of the
-returned handle.
+Creates one hand. Connect to CAN with [`connect()`](hand.md#handconnect) of the returned `Hand`.
 
 **Parameters**     ｜ `config`: the settings of the hand to create<br>
 **Returns**        ｜ A [`Hand`](hand.md#hand) pointing at the newly created `HandCore`<br>
-**Throws**         ｜ E103 (the `hand_model` field holds a value outside `HandModel`). No hand is created then<br>
-**Notes**          ｜ The [`HandConfig`](types_config.md#handconfighandconfig) constructor checks the required
-fields of `config` (E101 to E103). `create()` checks the `hand_model` field again, in case it changed after that
+**Throws**         ｜ E103 (the `hand_model` field holds a value outside `HandModel`)
 
 ---
 
@@ -88,7 +90,7 @@ fields of `config` (E101 to E103). `create()` checks the `hand_model` field agai
 void destroy(Hand& hand);
 ```
 
-Shuts down the target that `hand` points at and releases its resources. Even if it cannot confirm the quick stop,
+Shuts down the target that `hand` points at and releases its resources. Even if it cannot confirm the stop,
 it releases them without throwing and leaves a critical log at the moment the confirmation fails. If the handle is
 already invalid, it does nothing.
 

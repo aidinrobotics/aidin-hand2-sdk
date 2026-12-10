@@ -12,9 +12,6 @@ and struct entries carry a field table. The order of use and the background are 
 namespace ah2 = aidin_hand2;             // the alias used in the examples of this document
 ```
 
-Function entries follow the order **Parameters → Returns → Throws → Preconditions → Postconditions → Notes**
-and leave out the lines that do not apply.
-
 ## Contents
 
 &nbsp;&nbsp;[**1. Function index**](#1-function-index)<br>
@@ -25,22 +22,20 @@ The documents for each header file are below.
 &nbsp;&nbsp;[**`hand/hand_manager.hpp`**](07_cpp_api_reference/hand_manager.md): `HandManager`<br>
 &nbsp;&nbsp;[**`hand/hand.hpp`**](07_cpp_api_reference/hand.md): `Hand`<br>
 &nbsp;&nbsp;[**`hand/hand_kinematics.hpp`**](07_cpp_api_reference/hand_kinematics.md): FK / IK<br>
-&nbsp;&nbsp;[**`types/description.hpp`**](07_cpp_api_reference/types_description.md): `HandSide`, `Finger`, `TactileArea`, `HandModel`, `HandDescription`, `get_description()`, `HandInfo`, array conventions<br>
-&nbsp;&nbsp;[**`types/config.hpp`**](07_cpp_api_reference/types_config.md): `ConnectionMode`, `SafetyPolicy`, `HandConfig`, controller settings<br>
+&nbsp;&nbsp;[**`types/description.hpp`**](07_cpp_api_reference/types_description.md): `HandModel`, `HandDescription`, `HandInfo`, array conventions<br>
+&nbsp;&nbsp;[**`types/config.hpp`**](07_cpp_api_reference/types_config.md): `HandConfig`, controller settings<br>
 &nbsp;&nbsp;[**`types/command.hpp`**](07_cpp_api_reference/types_command.md): `CommandMode` and the 5 commands<br>
-&nbsp;&nbsp;[**`types/state.hpp`**](07_cpp_api_reference/types_state.md): `HandLifecycle`, `HomingState`, `HandState`, `TactileState`, `Taxels`<br>
-&nbsp;&nbsp;[**`types/diagnostics.hpp`**](07_cpp_api_reference/types_diagnostics.md): `Alert`, actuator error codes, `Diagnostics`<br>
-&nbsp;&nbsp;[**`types/error.hpp`**](07_cpp_api_reference/types_error.md): `Exception`, `can_reconnect()`, error code constants (`types/error_codes.hpp`)<br>
-&nbsp;&nbsp;[**`logging/logging.hpp`**](07_cpp_api_reference/logging.md): `LogLevel`, `LogRecord`, the logging functions<br>
-&nbsp;&nbsp;[**`version.hpp`**](07_cpp_api_reference/version.md): version constants and `find_package`
+&nbsp;&nbsp;[**`types/state.hpp`**](07_cpp_api_reference/types_state.md): `HandLifecycle`, `HandState`<br>
+&nbsp;&nbsp;[**`types/diagnostics.hpp`**](07_cpp_api_reference/types_diagnostics.md): `Diagnostics`<br>
+&nbsp;&nbsp;[**`types/error.hpp`**](07_cpp_api_reference/types_error.md): `Exception`, error code constants<br>
+&nbsp;&nbsp;[**`logging/logging.hpp`**](07_cpp_api_reference/logging.md): the logging functions<br>
+&nbsp;&nbsp;[**`version.hpp`**](07_cpp_api_reference/version.md): version constants
 
 ---
 
 ## 1. Function index
 
-Every public function, grouped by the file that declares it. The names are in qualified form: a name
-with `::` is a member of that class or struct, and a name without `::` is a free function at the
-`aidin_hand2` namespace level.
+Every public function, grouped by the file that declares it.
 
 **[`hand/hand_manager.hpp`](07_cpp_api_reference/hand_manager.md)**
 
@@ -58,31 +53,24 @@ with `::` is a member of that class or struct, and a name without `::` is a free
 | Function | Role |
 |---|---|
 | [`Hand::connect()`](07_cpp_api_reference/hand.md#handconnect) | Connect to CAN and start receiving |
-| [`Hand::disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) | Quick stop if needed, then disconnect |
+| [`Hand::disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) | Stop the actuators when `Running`, then disconnect |
 | [`Hand::clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) | Clear the actuator errors and return to `Connected` |
 | [`Hand::run()`](07_cpp_api_reference/hand.md#handrun) | Confirm the actuator enable and start control |
-| [`Hand::stop()`](07_cpp_api_reference/hand.md#handstop) | Confirm the actuator quick stop and return to `Connected` |
+| [`Hand::stop()`](07_cpp_api_reference/hand.md#handstop) | Confirm the actuators' stop and return to `Connected` |
 | [`Hand::home()`](07_cpp_api_reference/hand.md#handhome) | Wait until homing completes (blocking) |
-| [`Hand::set_command(Idle)`](07_cpp_api_reference/hand.md#handset_command) | Zero output |
-| [`Hand::set_command(JointPositionCommand)`](07_cpp_api_reference/hand.md#handset_command) | Joint position target |
-| [`Hand::set_command(JointImpedanceCommand)`](07_cpp_api_reference/hand.md#handset_command) | Joint impedance target |
-| [`Hand::set_command(ActuatorPositionCommand)`](07_cpp_api_reference/hand.md#handset_command) | Actuator position target |
-| [`Hand::set_command(ActuatorEffortCommand)`](07_cpp_api_reference/hand.md#handset_command) | Actuator effort target |
-| [`Hand::get_command_mode()`](07_cpp_api_reference/hand.md#handget_command_mode) | The [`CommandMode`](07_cpp_api_reference/types_command.md#enum-commandmode) of the last latched command |
-| [`Hand::set_max_effort(double)`](07_cpp_api_reference/hand.md#handset_max_effort) | One effort ceiling for every actuator |
-| [`Hand::set_max_effort(vector<double>)`](07_cpp_api_reference/hand.md#handset_max_effort) | Per-actuator effort ceiling |
+| [`Hand::set_command()`](07_cpp_api_reference/hand.md#handset_command) | Pass one of the 5 commands and select the controller |
+| [`Hand::get_command_mode()`](07_cpp_api_reference/hand.md#handget_command_mode) | The [`CommandMode`](07_cpp_api_reference/types_command.md#enum-commandmode) of the last command received |
+| [`Hand::set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort) | One effort ceiling for every actuator or one per actuator |
 | [`Hand::get_max_effort()`](07_cpp_api_reference/hand.md#handget_max_effort) | The per-actuator effort ceiling in effect |
 | [`Hand::set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config) | Joint position filter or joint impedance gains |
-| [`Hand::get_joint_position_config()`](07_cpp_api_reference/hand.md#handget_joint_position_config) | The joint position settings in effect |
-| [`Hand::get_joint_impedance_config()`](07_cpp_api_reference/hand.md#handget_joint_impedance_config) | The joint impedance settings in effect |
-| [`Hand::set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) | Take the current tactile values as the bias |
+| [`Hand::get_joint_position_config()`](07_cpp_api_reference/hand.md#handget_joint_position_config) | The joint position controller settings in effect |
+| [`Hand::get_joint_impedance_config()`](07_cpp_api_reference/hand.md#handget_joint_impedance_config) | The joint impedance controller settings in effect |
+| [`Hand::set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) | Set the tactile raw values of the next cycle as the bias |
 | [`Hand::reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) | Return the tactile bias to `0` |
-| [`Hand::get_tactile_bias()`](07_cpp_api_reference/hand.md#handget_tactile_bias) | The [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) being subtracted |
+| [`Hand::get_tactile_bias()`](07_cpp_api_reference/hand.md#handget_tactile_bias) | The tactile bias that is set, as a [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) |
 | [`Hand::get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle) | The observed [`HandLifecycle`](07_cpp_api_reference/types_state.md#enum-handlifecycle) |
-| [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state) | The latest [`HandState`](07_cpp_api_reference/types_state.md#handstate) |
-| [`Hand::get_state(HandState&)`](07_cpp_api_reference/hand.md#handget_state) | Copy the latest `HandState` into the value passed in |
-| [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) | The latest [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) |
-| [`Hand::get_diagnostics(Diagnostics&)`](07_cpp_api_reference/hand.md#handget_diagnostics) | Copy the latest `Diagnostics` into the value passed in |
+| [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state) | Write the latest [`HandState`](07_cpp_api_reference/types_state.md#handstate) into the value passed in |
+| [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) | Write the latest [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) into the value passed in |
 | [`Hand::get_hand_info()`](07_cpp_api_reference/hand.md#handget_hand_info) | The [`HandInfo`](07_cpp_api_reference/types_description.md#handinfo) that the robot hand reported |
 | [`Hand::get_description()`](07_cpp_api_reference/hand.md#handget_description) | The [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) of this hand's model |
 
@@ -90,10 +78,8 @@ with `::` is a member of that class or struct, and a name without `::` is a free
 
 | Function | Role |
 |---|---|
-| [`fk_actuator_to_joint(HandModel, vector<int>)`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | Actuator encoders → joint angles |
-| [`fk_actuator_to_joint(HandModel, vector<int>, vector<double>&)`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | Actuator encoders → joint angles, written into the vector passed in |
-| [`ik_joint_to_actuator(HandModel, vector<double>)`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | Active joint angles → actuator encoders |
-| [`ik_joint_to_actuator(HandModel, vector<double>, vector<int>&)`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | Active joint angles → actuator encoders, written into the vector passed in |
+| [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | Actuator encoders → joint angles |
+| [`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | Active joint angles → actuator encoders |
 
 **[`types/description.hpp`](07_cpp_api_reference/types_description.md)**
 
@@ -111,7 +97,7 @@ with `::` is a member of that class or struct, and a name without `::` is a free
 |---|---|
 | [`to_string(ConnectionMode)`](07_cpp_api_reference/types_config.md#enum-connectionmode) | The connection mode name |
 | [`to_string(SafetyPolicy)`](07_cpp_api_reference/types_config.md#enum-safetypolicy) | The safety policy name |
-| [`HandConfig::HandConfig()`](07_cpp_api_reference/types_config.md#handconfighandconfig) | A config that takes the required fields and fills the rest with the defaults |
+| [`HandConfig::HandConfig()`](07_cpp_api_reference/types_config.md#handconfighandconfig) | A config that takes the required fields and fills the other fields with the defaults |
 | [`JointImpedanceConfig::JointImpedanceConfig(HandDescription)`](07_cpp_api_reference/types_config.md#jointimpedanceconfigjointimpedanceconfig) | Joint impedance settings with the model defaults |
 
 **[`types/command.hpp`](07_cpp_api_reference/types_command.md)**
@@ -153,7 +139,7 @@ with `::` is a member of that class or struct, and a name without `::` is a free
 |---|---|
 | [`Exception::Exception()`](07_cpp_api_reference/types_error.md#exceptionexception) | Build an exception from a robot hand, an error code and a message |
 | [`Exception::code()`](07_cpp_api_reference/types_error.md#exceptioncode) | Return the error code |
-| [`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect) | Whether reconnecting might fix the failure |
+| [`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect) | Whether reconnecting might fix the failure of this error code or exception |
 
 **[`logging/logging.hpp`](07_cpp_api_reference/logging.md)**
 
@@ -198,7 +184,7 @@ Every enum, struct, class and alias, grouped by the file that declares it.
 | Type | Kind | Role |
 |---|---|---|
 | [`ConnectionMode`](07_cpp_api_reference/types_config.md#enum-connectionmode) | enum | The CAN frames that the SDK uses |
-| [`SafetyPolicy`](07_cpp_api_reference/types_config.md#enum-safetypolicy) | enum | How strictly the SDK handles actuator errors and lost tactile frames |
+| [`SafetyPolicy`](07_cpp_api_reference/types_config.md#enum-safetypolicy) | enum | The safety policy that the SDK applies to actuator errors and lost tactile frames |
 | [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig) | struct | The settings that you pass to [`HandManager::create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate) |
 | [`JointPositionConfig`](07_cpp_api_reference/types_config.md#jointpositionconfig) | struct | The filter settings of the joint position controller |
 | [`JointImpedanceConfig`](07_cpp_api_reference/types_config.md#jointimpedanceconfig) | struct | The gain settings of the joint impedance controller |
@@ -222,7 +208,7 @@ Every enum, struct, class and alias, grouped by the file that declares it.
 | [`HomingState`](07_cpp_api_reference/types_state.md#enum-homingstate) | enum | The origin state |
 | [`SetpointMode`](07_cpp_api_reference/types_state.md#enum-setpointmode) | enum | The kind of value sent to the actuators |
 | [`CommandSource`](07_cpp_api_reference/types_state.md#enum-commandsource) | enum | What controlled the robot hand this cycle |
-| [`HandState`](07_cpp_api_reference/types_state.md#handstate) | struct | What [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state) returns |
+| [`HandState`](07_cpp_api_reference/types_state.md#handstate) | struct | What [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state) fills in |
 | [`ActuatorState`](07_cpp_api_reference/types_state.md#actuatorstate) | struct | Position, velocity and current of each actuator |
 | [`JointState`](07_cpp_api_reference/types_state.md#jointstate) | struct | Angle, velocity and estimated torque of each joint |
 | [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) | class | Raw values of the tactile sensors |
@@ -238,13 +224,13 @@ Every enum, struct, class and alias, grouped by the file that declares it.
 | [`ActuatorIssue`](07_cpp_api_reference/types_diagnostics.md#enum-actuatorissue) | enum | A problem that the SDK recorded about an actuator |
 | [`ActuatorHealth`](07_cpp_api_reference/types_diagnostics.md#actuatorhealth) | struct | The enable, issue and error code of one actuator |
 | [`LoopHealth`](07_cpp_api_reference/types_diagnostics.md#loophealth) | struct | The period and compute time of the control and communication loop |
-| [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) | struct | What [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) returns |
+| [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) | struct | What [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) fills in |
 
 **[`types/error.hpp`](07_cpp_api_reference/types_error.md)**
 
 | Type | Kind | Role |
 |---|---|---|
-| [`Exception`](07_cpp_api_reference/types_error.md#exception--stdruntime_error) | class | The exception that a public call throws |
+| [`Exception`](07_cpp_api_reference/types_error.md#exception--stdruntime_error) | class | The exception that a failed public call throws |
 | [`error_code`](07_cpp_api_reference/types_error.md#namespace-error_code) | namespace | Error code constants |
 
 **[`logging/logging.hpp`](07_cpp_api_reference/logging.md)**

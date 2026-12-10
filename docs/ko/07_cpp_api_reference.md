@@ -3,16 +3,13 @@
 # C++ API 레퍼런스
 
 Public 심볼을 header 파일 단위로 정리했습니다. 함수는 선언과 계약을, struct는 필드 표를
-싣습니다. 쓰는 순서와 배경은 [C++ 사용 가이드](06_cpp_usage_guide.md), 오류 번호별 조치는
+싣습니다. 사용 순서와 배경은 [C++ 사용 가이드](06_cpp_usage_guide.md), 오류 번호별 조치는
 [오류 메시지](13_error_messages.md)에 있습니다.
 
 ```cpp
 #include <aidin_hand2/aidin_hand2.hpp>   // public 심볼 전부, namespace aidin_hand2
 namespace ah2 = aidin_hand2;             // 이 문서의 예제 alias
 ```
-
-함수 항목은 **Parameters → Returns → Throws → Preconditions → Postconditions → Notes** 순서로
-쓰고, 해당 없는 줄은 비웁니다.
 
 ## 목차
 
@@ -24,21 +21,20 @@ header 파일별 문서는 다음과 같습니다.
 &nbsp;&nbsp;[**`hand/hand_manager.hpp`**](07_cpp_api_reference/hand_manager.md): `HandManager`<br>
 &nbsp;&nbsp;[**`hand/hand.hpp`**](07_cpp_api_reference/hand.md): `Hand`<br>
 &nbsp;&nbsp;[**`hand/hand_kinematics.hpp`**](07_cpp_api_reference/hand_kinematics.md): FK / IK<br>
-&nbsp;&nbsp;[**`types/description.hpp`**](07_cpp_api_reference/types_description.md): `HandSide`, `Finger`, `TactileArea`, `HandModel`, `HandDescription`, `get_description()`, `HandInfo`, 배열 규약<br>
-&nbsp;&nbsp;[**`types/config.hpp`**](07_cpp_api_reference/types_config.md): `ConnectionMode`, `SafetyPolicy`, `HandConfig`, controller 설정<br>
+&nbsp;&nbsp;[**`types/description.hpp`**](07_cpp_api_reference/types_description.md): `HandModel`, `HandDescription`, `HandInfo`, 배열 규약<br>
+&nbsp;&nbsp;[**`types/config.hpp`**](07_cpp_api_reference/types_config.md): `HandConfig`, controller 설정<br>
 &nbsp;&nbsp;[**`types/command.hpp`**](07_cpp_api_reference/types_command.md): `CommandMode`, 명령 5종<br>
-&nbsp;&nbsp;[**`types/state.hpp`**](07_cpp_api_reference/types_state.md): `HandLifecycle`, `HomingState`, `HandState`, `TactileState`, `Taxels`<br>
-&nbsp;&nbsp;[**`types/diagnostics.hpp`**](07_cpp_api_reference/types_diagnostics.md): `Alert`, actuator 오류 코드, `Diagnostics`<br>
-&nbsp;&nbsp;[**`types/error.hpp`**](07_cpp_api_reference/types_error.md): `Exception`, `can_reconnect()`, 오류 번호 상수(`types/error_codes.hpp`)<br>
-&nbsp;&nbsp;[**`logging/logging.hpp`**](07_cpp_api_reference/logging.md): `LogLevel`, `LogRecord`, logging 함수<br>
-&nbsp;&nbsp;[**`version.hpp`**](07_cpp_api_reference/version.md): 버전 상수와 `find_package`
+&nbsp;&nbsp;[**`types/state.hpp`**](07_cpp_api_reference/types_state.md): `HandLifecycle`, `HandState`<br>
+&nbsp;&nbsp;[**`types/diagnostics.hpp`**](07_cpp_api_reference/types_diagnostics.md): `Diagnostics`<br>
+&nbsp;&nbsp;[**`types/error.hpp`**](07_cpp_api_reference/types_error.md): `Exception`, 오류 번호 상수<br>
+&nbsp;&nbsp;[**`logging/logging.hpp`**](07_cpp_api_reference/logging.md): logging 함수<br>
+&nbsp;&nbsp;[**`version.hpp`**](07_cpp_api_reference/version.md): 버전 상수
 
 ---
 
 ## 1. 함수 목록
 
-public 함수 전부입니다. 선언된 파일별로 묶었습니다. 이름은 정규화 표기이며,
-`::`가 붙은 것은 그 클래스·struct의 멤버, `::`가 없는 것은 `aidin_hand2` namespace 수준의 자유 함수입니다.
+public 함수 전부입니다. 선언된 파일별로 묶었습니다.
 
 **[`hand/hand_manager.hpp`](07_cpp_api_reference/hand_manager.md)**
 
@@ -56,31 +52,24 @@ public 함수 전부입니다. 선언된 파일별로 묶었습니다. 이름은
 | 함수 | 역할 |
 |---|---|
 | [`Hand::connect()`](07_cpp_api_reference/hand.md#handconnect) | CAN에 연결하고 수신 시작 |
-| [`Hand::disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) | 필요하면 quick stop한 뒤 연결 끊음 |
+| [`Hand::disconnect()`](07_cpp_api_reference/hand.md#handdisconnect) | `Running` 상태이면 stop한 뒤 연결 끊음 |
 | [`Hand::clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) | actuator 오류를 해제하고 `Connected`로 |
 | [`Hand::run()`](07_cpp_api_reference/hand.md#handrun) | actuator enable을 확인하고 제어 시작 |
-| [`Hand::stop()`](07_cpp_api_reference/hand.md#handstop) | actuator quick stop을 확인하고 `Connected`로 |
+| [`Hand::stop()`](07_cpp_api_reference/hand.md#handstop) | actuator의 stop을 확인하고 `Connected`로 |
 | [`Hand::home()`](07_cpp_api_reference/hand.md#handhome) | homing 완료까지 대기 (blocking) |
-| [`Hand::set_command(Idle)`](07_cpp_api_reference/hand.md#handset_command) | 출력 0 |
-| [`Hand::set_command(JointPositionCommand)`](07_cpp_api_reference/hand.md#handset_command) | joint 위치 목표 |
-| [`Hand::set_command(JointImpedanceCommand)`](07_cpp_api_reference/hand.md#handset_command) | joint impedance 목표 |
-| [`Hand::set_command(ActuatorPositionCommand)`](07_cpp_api_reference/hand.md#handset_command) | actuator 위치 목표 |
-| [`Hand::set_command(ActuatorEffortCommand)`](07_cpp_api_reference/hand.md#handset_command) | actuator effort 목표 |
-| [`Hand::get_command_mode()`](07_cpp_api_reference/hand.md#handget_command_mode) | 마지막으로 latch한 명령의 [`CommandMode`](07_cpp_api_reference/types_command.md#enum-commandmode) |
-| [`Hand::set_max_effort(double)`](07_cpp_api_reference/hand.md#handset_max_effort) | 공통 effort 상한 |
-| [`Hand::set_max_effort(vector<double>)`](07_cpp_api_reference/hand.md#handset_max_effort) | actuator별 effort 상한 |
+| [`Hand::set_command()`](07_cpp_api_reference/hand.md#handset_command) | 명령 5종 중 하나를 넘기고 controller 선택 |
+| [`Hand::get_command_mode()`](07_cpp_api_reference/hand.md#handget_command_mode) | 마지막으로 받은 명령의 [`CommandMode`](07_cpp_api_reference/types_command.md#enum-commandmode) |
+| [`Hand::set_max_effort()`](07_cpp_api_reference/hand.md#handset_max_effort) | 공통 또는 actuator별 effort 상한 |
 | [`Hand::get_max_effort()`](07_cpp_api_reference/hand.md#handget_max_effort) | 적용 중인 actuator별 effort 상한 |
 | [`Hand::set_controller_config()`](07_cpp_api_reference/hand.md#handset_controller_config) | joint position filter나 joint impedance gain |
-| [`Hand::get_joint_position_config()`](07_cpp_api_reference/hand.md#handget_joint_position_config) | 적용 중인 joint position 설정 |
-| [`Hand::get_joint_impedance_config()`](07_cpp_api_reference/hand.md#handget_joint_impedance_config) | 적용 중인 joint impedance 설정 |
-| [`Hand::set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) | 지금 tactile 값을 bias로 잡음 |
+| [`Hand::get_joint_position_config()`](07_cpp_api_reference/hand.md#handget_joint_position_config) | 적용 중인 joint position controller 설정 |
+| [`Hand::get_joint_impedance_config()`](07_cpp_api_reference/hand.md#handget_joint_impedance_config) | 적용 중인 joint impedance controller 설정 |
+| [`Hand::set_tactile_bias()`](07_cpp_api_reference/hand.md#handset_tactile_bias) | 다음 cycle의 tactile raw 값을 bias로 설정 |
 | [`Hand::reset_tactile_bias()`](07_cpp_api_reference/hand.md#handreset_tactile_bias) | tactile bias를 `0`으로 되돌림 |
-| [`Hand::get_tactile_bias()`](07_cpp_api_reference/hand.md#handget_tactile_bias) | 지금 빼고 있는 [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) |
+| [`Hand::get_tactile_bias()`](07_cpp_api_reference/hand.md#handget_tactile_bias) | 설정된 tactile bias, [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) |
 | [`Hand::get_lifecycle()`](07_cpp_api_reference/hand.md#handget_lifecycle) | 관측된 [`HandLifecycle`](07_cpp_api_reference/types_state.md#enum-handlifecycle) |
-| [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state) | 최신 [`HandState`](07_cpp_api_reference/types_state.md#handstate) |
-| [`Hand::get_state(HandState&)`](07_cpp_api_reference/hand.md#handget_state) | 최신 `HandState`를 넘긴 값에 복사 |
-| [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) | 최신 [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) |
-| [`Hand::get_diagnostics(Diagnostics&)`](07_cpp_api_reference/hand.md#handget_diagnostics) | 최신 `Diagnostics`를 넘긴 값에 복사 |
+| [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state) | 최신 [`HandState`](07_cpp_api_reference/types_state.md#handstate)를 넘긴 값에 씀 |
+| [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics) | 최신 [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics)를 넘긴 값에 씀 |
 | [`Hand::get_hand_info()`](07_cpp_api_reference/hand.md#handget_hand_info) | 로봇 핸드가 알려 준 [`HandInfo`](07_cpp_api_reference/types_description.md#handinfo) |
 | [`Hand::get_description()`](07_cpp_api_reference/hand.md#handget_description) | 이 hand 모델의 [`HandDescription`](07_cpp_api_reference/types_description.md#handdescription) |
 
@@ -88,10 +77,8 @@ public 함수 전부입니다. 선언된 파일별로 묶었습니다. 이름은
 
 | 함수 | 역할 |
 |---|---|
-| [`fk_actuator_to_joint(HandModel, vector<int>)`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | actuator encoder → joint 각도 |
-| [`fk_actuator_to_joint(HandModel, vector<int>, vector<double>&)`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | actuator encoder → joint 각도, 결과를 넘긴 vector에 씀 |
-| [`ik_joint_to_actuator(HandModel, vector<double>)`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | active joint 각도 → actuator encoder |
-| [`ik_joint_to_actuator(HandModel, vector<double>, vector<int>&)`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | active joint 각도 → actuator encoder, 결과를 넘긴 vector에 씀 |
+| [`fk_actuator_to_joint()`](07_cpp_api_reference/hand_kinematics.md#fk_actuator_to_joint) | actuator encoder → joint 각도 |
+| [`ik_joint_to_actuator()`](07_cpp_api_reference/hand_kinematics.md#ik_joint_to_actuator) | active joint 각도 → actuator encoder |
 
 **[`types/description.hpp`](07_cpp_api_reference/types_description.md)**
 
@@ -109,7 +96,7 @@ public 함수 전부입니다. 선언된 파일별로 묶었습니다. 이름은
 |---|---|
 | [`to_string(ConnectionMode)`](07_cpp_api_reference/types_config.md#enum-connectionmode) | 연결 방식 이름 |
 | [`to_string(SafetyPolicy)`](07_cpp_api_reference/types_config.md#enum-safetypolicy) | 안전 정책 이름 |
-| [`HandConfig::HandConfig()`](07_cpp_api_reference/types_config.md#handconfighandconfig) | 필수 필드를 받고 나머지를 기본값으로 채운 config |
+| [`HandConfig::HandConfig()`](07_cpp_api_reference/types_config.md#handconfighandconfig) | 필수 필드를 받고 나머지 필드를 기본값으로 채운 config |
 | [`JointImpedanceConfig::JointImpedanceConfig(HandDescription)`](07_cpp_api_reference/types_config.md#jointimpedanceconfigjointimpedanceconfig) | 모델 기본값으로 채운 joint impedance 설정 |
 
 **[`types/command.hpp`](07_cpp_api_reference/types_command.md)**
@@ -151,7 +138,7 @@ public 함수 전부입니다. 선언된 파일별로 묶었습니다. 이름은
 |---|---|
 | [`Exception::Exception()`](07_cpp_api_reference/types_error.md#exceptionexception) | 로봇 핸드·오류 번호와 message로 예외 생성 |
 | [`Exception::code()`](07_cpp_api_reference/types_error.md#exceptioncode) | 오류 번호 반환 |
-| [`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect) | 다시 연결하면 나아질 수 있는 실패인지 |
+| [`can_reconnect()`](07_cpp_api_reference/types_error.md#can_reconnect) | 오류 번호나 예외가 다시 연결하면 나아질 수 있는 실패인지 |
 
 **[`logging/logging.hpp`](07_cpp_api_reference/logging.md)**
 
@@ -195,8 +182,8 @@ enum·struct·class·alias 전부입니다. 선언된 파일별로 묶었습니�
 
 | 타입 | 종류 | 역할 |
 |---|---|---|
-| [`ConnectionMode`](07_cpp_api_reference/types_config.md#enum-connectionmode) | enum | SDK가 쓰는 CAN 프레임 |
-| [`SafetyPolicy`](07_cpp_api_reference/types_config.md#enum-safetypolicy) | enum | actuator 오류와 tactile 프레임 끊김을 다루는 엄격도 |
+| [`ConnectionMode`](07_cpp_api_reference/types_config.md#enum-connectionmode) | enum | SDK가 사용하는 CAN 프레임 |
+| [`SafetyPolicy`](07_cpp_api_reference/types_config.md#enum-safetypolicy) | enum | actuator 오류와 tactile 프레임 끊김에 적용하는 안전 정책 |
 | [`HandConfig`](07_cpp_api_reference/types_config.md#handconfig) | struct | [`HandManager::create()`](07_cpp_api_reference/hand_manager.md#handmanagercreate)에 넘기는 설정 |
 | [`JointPositionConfig`](07_cpp_api_reference/types_config.md#jointpositionconfig) | struct | joint position controller의 filter 설정 |
 | [`JointImpedanceConfig`](07_cpp_api_reference/types_config.md#jointimpedanceconfig) | struct | joint impedance controller의 gain 설정 |
@@ -220,7 +207,7 @@ enum·struct·class·alias 전부입니다. 선언된 파일별로 묶었습니�
 | [`HomingState`](07_cpp_api_reference/types_state.md#enum-homingstate) | enum | 원점 상태 |
 | [`SetpointMode`](07_cpp_api_reference/types_state.md#enum-setpointmode) | enum | actuator에 보낸 값의 종류 |
 | [`CommandSource`](07_cpp_api_reference/types_state.md#enum-commandsource) | enum | 이번 cycle의 제어 주체 |
-| [`HandState`](07_cpp_api_reference/types_state.md#handstate) | struct | [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state)가 반환하는 값 |
+| [`HandState`](07_cpp_api_reference/types_state.md#handstate) | struct | [`Hand::get_state()`](07_cpp_api_reference/hand.md#handget_state)가 채우는 값 |
 | [`ActuatorState`](07_cpp_api_reference/types_state.md#actuatorstate) | struct | actuator마다 위치·속도·전류 |
 | [`JointState`](07_cpp_api_reference/types_state.md#jointstate) | struct | joint마다 각도·속도·추정 토크 |
 | [`TactileState`](07_cpp_api_reference/types_state.md#tactilestate) | class | tactile 센서의 raw 값 |
@@ -236,13 +223,13 @@ enum·struct·class·alias 전부입니다. 선언된 파일별로 묶었습니�
 | [`ActuatorIssue`](07_cpp_api_reference/types_diagnostics.md#enum-actuatorissue) | enum | SDK가 actuator에 대해 기록한 문제 |
 | [`ActuatorHealth`](07_cpp_api_reference/types_diagnostics.md#actuatorhealth) | struct | actuator 하나의 enable·issue·오류 코드 |
 | [`LoopHealth`](07_cpp_api_reference/types_diagnostics.md#loophealth) | struct | 제어·통신 루프의 주기와 계산 시간 |
-| [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) | struct | [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)가 반환하는 값 |
+| [`Diagnostics`](07_cpp_api_reference/types_diagnostics.md#diagnostics) | struct | [`Hand::get_diagnostics()`](07_cpp_api_reference/hand.md#handget_diagnostics)가 채우는 값 |
 
 **[`types/error.hpp`](07_cpp_api_reference/types_error.md)**
 
 | 타입 | 종류 | 역할 |
 |---|---|---|
-| [`Exception`](07_cpp_api_reference/types_error.md#exception--stdruntime_error) | class | public 호출이 던지는 예외 |
+| [`Exception`](07_cpp_api_reference/types_error.md#exception--stdruntime_error) | class | 실패한 public 호출이 던지는 예외 |
 | [`error_code`](07_cpp_api_reference/types_error.md#namespace-error_code) | namespace | 오류 번호 상수 |
 
 **[`logging/logging.hpp`](07_cpp_api_reference/logging.md)**

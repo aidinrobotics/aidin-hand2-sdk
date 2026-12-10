@@ -53,9 +53,9 @@ Optionally, run the code-logic tests.
 ctest --test-dir cpp/build --output-on-failure
 ```
 
-If they fail, don't proceed to install. Paste the output log and the environment info below into
-an [issue](https://github.com/aidinrobotics/aidin-hand2-sdk/issues) as-is. No extra explanation is
-needed.
+If the tests fail, don't proceed to install. Paste the output log and the environment info that the
+command below prints into an [issue](https://github.com/aidinrobotics/aidin-hand2-sdk/issues) as-is.
+No extra explanation is needed.
 
 ```bash
 lsb_release -d; uname -srm; gcc --version | head -1; cmake --version | head -1
@@ -71,7 +71,7 @@ Follow **one** of the two below. `/usr/local` is the default; go to b) only when
 **a) Install into `/usr/local` (recommended)**
 
 `/usr/local` is both a default CMake search path and a path the loader keeps in its cache, so
-your application never has to name a location.
+your application's CMakeLists.txt does not have to name the SDK path.
 
 ```bash
 sudo cmake --install cpp/build
@@ -91,8 +91,8 @@ target_link_libraries(your_app PRIVATE aidin_hand2::aidin_hand2)
 
 **b) Install into a user prefix**
 
-Use this only when `sudo` is unavailable. `ldconfig` is not needed, but your application has to
-name two paths instead.
+Use method b) only when `sudo` is unavailable. `ldconfig` is not needed, but your application's
+CMakeLists.txt has to name two paths instead.
 
 ```bash
 cmake --install cpp/build --prefix "$HOME/.local"
@@ -123,7 +123,7 @@ set_target_properties(your_app PROPERTIES INSTALL_RPATH "$ENV{HOME}/.local/lib")
 >        "$HOME/.local/include/aidin_hand2"
 > ```
 >
-> Check what a prefix holds with the following.
+> Check which SDK version a prefix holds with the following command.
 >
 > ```bash
 > grep -m1 'set(PACKAGE_VERSION "' <prefix>/lib/cmake/aidin_hand2/aidin_hand2ConfigVersion.cmake
@@ -135,16 +135,16 @@ Building in section 2 produces the example executable `cpp/build/basic_control`.
 operation in this order: connect → homing → move each joint one by one from index 0 to 50° and
 back (abduction excluded) → stop.
 
-First, use `candump` to check which hand is connected to which interface. With the hand powered
-on, state frames come up, and **the left hand uses `0x2xx` IDs (for example `0x221`), the right hand
-uses `0x1xx` (for example `0x121`)**.
+First, use `candump` to check which hand is connected to which interface. With the robot hand
+powered on, state frames come in. Their IDs are **`0x2xx` for the left hand (for example `0x221`) and
+`0x1xx` for the right hand (for example `0x121`)**.
 
 ```bash
 candump -n 20 can0        # the interface to check. the first digit of the incoming IDs tells the hand
 #   0x2xx observed → left,  0x1xx observed → right
 ```
 
-Pass the hand and interface you confirmed as arguments.
+Pass the side and interface you confirmed as arguments to `basic_control`.
 
 ```bash
 ./cpp/build/basic_control left can0      # [right|left] [interface]: the values confirmed above
@@ -168,7 +168,7 @@ sudo ldconfig
 ```
 
 The manifest lists files only and leaves the directories behind, so those two go separately.
-`ldconfig` then updates the loader cache.
+`ldconfig` then removes the deleted libraries from the loader cache.
 
 Without the build tree, remove the paths directly. `<prefix>` is the prefix you installed into,
 or `/usr/local` if you named none.
@@ -188,7 +188,7 @@ sudo rm -f <prefix>/lib/libaidin_hand2_kinematics.so*
 sudo ldconfig
 ```
 
-Either way, confirm that nothing is left.
+Either way, confirm with the following commands that no SDK file is left.
 
 ```bash
 ldconfig -p | grep aidin_hand2        # should print nothing

@@ -8,8 +8,8 @@ workspace of each finger before IK. The SDK applies the range limits and the pro
 nearest reachable pose on its own, so sending a command needs nothing more. This document covers
 those ranges and how the clamp works.
 
-To compute the same limits yourself before sending a command, for example to settle a target in a
-higher-level controller, implement them from the formulas and tables in this document. The ranges
+To compute the same limits yourself before sending a command, for example to project a command into the
+joint range in a higher-level controller, implement them from the formulas and tables in this document. The ranges
 and formulas are the same for hand models `Gen2` and `Gen2B`.
 
 ## Contents

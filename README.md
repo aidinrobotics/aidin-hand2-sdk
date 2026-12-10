@@ -68,8 +68,8 @@ Build and unit tests (hardware-independent). GitHub Actions runs them on every p
 | arm64 · Ubuntu 22.04 | ✅ |
 | arm64 · Ubuntu 24.04 | ✅ |
 
-The table covers the build and the unit tests only. CAN FD, PREEMPT_RT and the 500 Hz loop are
-kernel-side and are verified on the device.
+The table covers the build and the unit tests only. CAN FD, PREEMPT_RT and the 500 Hz loop
+depend on the kernel and are verified on the robot hand.
 
 ## Build from source
 

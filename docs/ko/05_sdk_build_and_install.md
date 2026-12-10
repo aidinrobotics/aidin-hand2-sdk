@@ -46,14 +46,14 @@ cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build cpp/build -j"$(nproc)"
 ```
 
-선택적으로 코드 로직 테스트를 돌릴 수 있습니다.
+선택적으로 코드 로직 테스트를 실행할 수 있습니다.
 
 ```bash
 ctest --test-dir cpp/build --output-on-failure
 ```
 
-실패하면 install로 넘어가지 마십시오. 출력 로그와 아래 환경 정보를
-[issue](https://github.com/aidinrobotics/aidin-hand2-sdk/issues)에 그대로 붙이면 되고, 별도
+테스트가 실패하면 install로 넘어가지 마십시오. 출력 로그와 아래 명령어가 출력하는 환경 정보를
+[issue](https://github.com/aidinrobotics/aidin-hand2-sdk/issues)에 그대로 붙이십시오. 별도
 설명은 없어도 됩니다.
 
 ```bash
@@ -69,8 +69,8 @@ lsb_release -d; uname -srm; gcc --version | head -1; cmake --version | head -1
 
 **a) `/usr/local`에 설치 (권장)**
 
-`/usr/local`은 CMake의 기본 탐색 경로이면서 loader가 캐시에 담는 경로이므로, 애플리케이션 쪽에
-경로를 지정할 일이 없습니다.
+`/usr/local`은 CMake의 기본 탐색 경로이면서 loader가 캐시에 담는 경로이므로, 애플리케이션의
+CMakeLists.txt에 SDK 경로를 지정하지 않아도 됩니다.
 
 ```bash
 sudo cmake --install cpp/build
@@ -90,8 +90,8 @@ target_link_libraries(your_app PRIVATE aidin_hand2::aidin_hand2)
 
 **b) 사용자 prefix에 설치**
 
-`sudo`를 쓸 수 없을 때만 씁니다. `ldconfig`는 필요하지 않지만, 대신 애플리케이션 쪽에서 경로 두
-가지를 챙겨야 합니다.
+b) 방법은 `sudo`를 쓸 수 없을 때만 사용합니다. `ldconfig`는 필요하지 않지만, 대신 애플리케이션의
+CMakeLists.txt에 경로 두 가지를 지정해야 합니다.
 
 ```bash
 cmake --install cpp/build --prefix "$HOME/.local"
@@ -122,7 +122,7 @@ set_target_properties(your_app PROPERTIES INSTALL_RPATH "$ENV{HOME}/.local/lib")
 >        "$HOME/.local/include/aidin_hand2"
 > ```
 >
-> 어느 prefix에 무엇이 있는지는 이렇게 확인합니다.
+> prefix에 설치된 SDK 버전은 다음 명령어로 확인합니다.
 >
 > ```bash
 > grep -m1 'set(PACKAGE_VERSION "' <prefix>/lib/cmake/aidin_hand2/aidin_hand2ConfigVersion.cmake
@@ -134,16 +134,15 @@ set_target_properties(your_app PROPERTIES INSTALL_RPATH "$ENV{HOME}/.local/lib")
 joint를 0번부터 순서대로 하나씩 50° 움직였다 복귀(abduction 제외) → 정지 순으로 동작을
 확인합니다.
 
-먼저 어느 interface에 어느 손이 연결되어 있는지 `candump`로 확인합니다. 손 전원이 켜져 있으면
-state 프레임이 올라오며, **왼손은 `0x2xx`(예: `0x221`), 오른손은 `0x1xx`(예: `0x121`)** ID를
-씁니다.
+먼저 어느 interface에 어느 손이 연결되어 있는지 `candump`로 확인합니다. 로봇 핸드 전원이 켜져 있으면
+state 프레임이 들어오며, 프레임 ID는 **왼손이 `0x2xx`(예: `0x221`), 오른손이 `0x1xx`(예: `0x121`)**입니다.
 
 ```bash
 candump -n 20 can0        # 확인할 interface. 올라오는 ID의 첫 자리로 손 판별
 #   0x2xx 관측 → 왼손,  0x1xx 관측 → 오른손
 ```
 
-확인한 손과 interface를 인자로 넘깁니다.
+확인한 side와 interface를 `basic_control`의 인자로 넘깁니다.
 
 ```bash
 ./cpp/build/basic_control left can0      # [right|left] [interface]: 위에서 확인한 값
@@ -166,10 +165,10 @@ sudo rm -rf /usr/local/include/aidin_hand2 /usr/local/lib/cmake/aidin_hand2
 sudo ldconfig
 ```
 
-manifest는 파일만 담고 빈 디렉터리는 남기므로 두 디렉터리를 따로 지웁니다. `ldconfig`로 loader
-캐시에서 제거된 것을 반영합니다.
+manifest는 파일만 담고 빈 디렉터리는 남기므로 두 디렉터리를 따로 지웁니다. `ldconfig`는 지운
+라이브러리를 loader 캐시에서 제거합니다.
 
-build tree가 없다면 경로로 지웁니다. `<prefix>`는 install할 때 쓴 값이고, 지정하지 않았다면
+build tree가 없다면 경로로 지웁니다. `<prefix>`는 install할 때 지정한 prefix이고, 지정하지 않았다면
 `/usr/local`입니다.
 
 ```bash
@@ -179,20 +178,20 @@ sudo rm -rf <prefix>/include/aidin_hand2 \
 sudo ldconfig
 ```
 
-0.5.2 이하를 쓰다가 올라온 경우에는 그때 설치된 kinematics 라이브러리가 남아 있습니다. 0.6.0
-부터는 설치되지 않으므로 함께 지웁니다.
+SDK 0.5.2 이하에서 업그레이드했다면 0.5.2 이하가 설치한 kinematics 라이브러리가 남아 있습니다.
+0.6.0부터는 SDK가 kinematics 라이브러리를 설치하지 않으므로 함께 지웁니다.
 
 ```bash
 sudo rm -f <prefix>/lib/libaidin_hand2_kinematics.so*
 sudo ldconfig
 ```
 
-두 명령어 모두 남은 것이 없는지 확인합니다.
+어느 방법으로 지웠든 다음 명령어로 SDK 파일이 남아 있지 않은지 확인합니다.
 
 ```bash
 ldconfig -p | grep aidin_hand2        # 아무것도 출력되지 않아야 합니다
 ls <prefix>/lib/cmake/aidin_hand2     # No such file or directory 여야 합니다
 ```
 
-prefix를 여러 곳에 쓴 적이 있다면 각각에 대해 반복하십시오. 한 곳만 지우면 남은 prefix의 SDK가
+SDK를 여러 prefix에 설치한 적이 있다면 prefix마다 반복하십시오. 한 곳만 지우면 남은 prefix의 SDK가
 계속 탐색 대상이 되어, 서로 다른 릴리스의 라이브러리가 한 프로세스에 적재될 수 있습니다.

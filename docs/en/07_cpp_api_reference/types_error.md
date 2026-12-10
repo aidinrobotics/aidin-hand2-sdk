@@ -4,13 +4,16 @@
 
 | Symbol | Kind | Description |
 |---|---|---|
-| [`Exception`](#exception--stdruntime_error) | class | The exception that a public call throws |
+| [`Exception`](#exception--stdruntime_error) | class | The exception that a failed public call throws. Not the `set_*()` functions or `reset_tactile_bias()` |
 | [`can_reconnect()`](#can_reconnect) | function | Whether reconnecting might fix the failure |
 | [`error_code`](#namespace-error_code) | namespace | Error code constants (`types/error_codes.hpp`) |
 
 ---
 
 ## `Exception` : `std::runtime_error`
+
+The exception that a failed public call throws. On a rejection the `set_*()` functions and `reset_tactile_bias()` of
+[`Hand`](hand.md#hand) return `false`, and the SDK log records the reason.
 
 ### `Exception::Exception()`
 
@@ -25,8 +28,7 @@ The constructors that the SDK uses to build an exception.
 - Constructor without `side`: a failure with no robot hand, or one that spans both hands. `what()` is
   `[E<code>] <message>`
 
-**Parameters**     ｜ `side`: the robot hand that failed · `code`: the error code · `message`: the reason for the failure<br>
-**Notes**          ｜ Report a failure of your application with your application's own exception type, not this type
+**Parameters**     ｜ `side`: the robot hand that failed · `code`: the error code · `message`: the reason for the failure
 
 ---
 
@@ -46,18 +48,19 @@ The constructors that the SDK uses to build an exception.
 ## `can_reconnect()`
 
 ```cpp
+bool can_reconnect(std::uint16_t code) noexcept;
 bool can_reconnect(const Exception& error) noexcept;
 ```
 
-Decides whether the failure might go away if you reconnect after fixing the cause. It looks only at the error
-code, checks neither the PC nor the robot hand, and changes nothing. The application decides whether and when
-to reconnect.
+Decides whether the failure might go away if you reconnect after fixing the cause. It decides from the error code
+alone and changes nothing. Given an exception, it decides from the [`code()`](#exceptioncode) of that exception.
 
 - `true`: E3xx, E401, E403, E404
-- How to reconnect: [`clear_fault()`](hand.md#handclear_fault) in `Faulted`, [`connect()`](hand.md#handconnect) in
-  `Disconnected`
+- After `set_command()` returns `false`: in `Faulted`, the `error_code` field of
+  [`Diagnostics`](types_diagnostics.md#diagnostics) holds the cause code, so decide with
+  `can_reconnect(diagnostics.error_code)`
 
-**Parameters**     ｜ `error`: the exception that the SDK threw<br>
+**Parameters**     ｜ `code`: the error code · `error`: the exception that the SDK threw<br>
 **Returns**        ｜ `true` if reconnecting might fix the failure
 
 ---
@@ -82,6 +85,8 @@ constexpr std::uint16_t kImpedanceStiffnessInvalid   = 107;
 constexpr std::uint16_t kImpedanceCutoffInvalid      = 108;
 constexpr std::uint16_t kArrayLengthInvalid          = 109;
 constexpr std::uint16_t kTaxelIndexInvalid           = 110;
+constexpr std::uint16_t kHandModelMismatch           = 111;
+constexpr std::uint16_t kCommandValueInvalid         = 112;
 
 // E2xx Call order
 constexpr std::uint16_t kAlreadyConnected            = 201;
@@ -103,7 +108,7 @@ constexpr std::uint16_t kOtherMaster                 = 307;
 
 // E4xx Communication
 constexpr std::uint16_t kNoFirstFrame                = 401;
-constexpr std::uint16_t kQuickStopUnconfirmed        = 402;
+constexpr std::uint16_t kStopUnconfirmed             = 402;
 constexpr std::uint16_t kReceiveLost                 = 403;
 constexpr std::uint16_t kTransmitFailed              = 404;
 
@@ -112,7 +117,7 @@ constexpr std::uint16_t kNoResponse                  = 501;
 constexpr std::uint16_t kErrorReported               = 502;
 constexpr std::uint16_t kEnableTimeout               = 503;
 constexpr std::uint16_t kHomingFailed                = 504;
-constexpr std::uint16_t kQuickStopTimeout            = 505;
+constexpr std::uint16_t kStopTimeout                 = 505;
 constexpr std::uint16_t kErrorClearFailed            = 506;
 constexpr std::uint16_t kErrorLimitReached           = 507;
 
@@ -123,17 +128,5 @@ constexpr std::uint16_t kControlLoopTerminated       = 602;
 // E9xx Unexpected errors
 constexpr std::uint16_t kUnexpectedException         = 901;
 constexpr std::uint16_t kInternalError               = 902;
-}
-```
-
-The following example calls [`home()`](hand.md#handhome) only when the SDK rejected a command that was sent before
-homing.
-
-```cpp
-try {
-  hand.set_command(command);
-} catch (const ah2::Exception& error) {
-  if (error.code() != ah2::error_code::kNotHomed) throw;
-  hand.home();
 }
 ```
