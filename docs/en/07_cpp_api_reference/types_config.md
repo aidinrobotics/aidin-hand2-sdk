@@ -50,8 +50,8 @@ enum class SafetyPolicy {
 constexpr const char* to_string(SafetyPolicy policy) noexcept;
 ```
 
-The `actuator_safety_policy` and `tactile_safety_policy` fields of the [`HandConfig`](#handconfig-struct) struct use this enum, and
-both default to `Safe`. The `to_string()` function returns the lowercase name (`"loose_safe"`, `"safe"`, `"strict_safe"`).
+The `actuator_safety_policy` and `tactile_safety_policy` fields of the [`HandConfig`](#handconfig-struct) struct use this enum. The `actuator_safety_policy` field defaults to `Safe` and the
+`tactile_safety_policy` field to `LooseSafe`. The `to_string()` function returns the lowercase name (`"loose_safe"`, `"safe"`, `"strict_safe"`).
 
 - The `actuator_safety_policy` field: when an actuator error exists, the SDK behaves as follows.
 
@@ -129,7 +129,7 @@ HandConfig(std::string interface_name, HandSide hand_side, HandModel hand_model)
 | `disabled_actuators` | `std::vector<int>` | `{}` | The [actuator indexes](../01_specification.md#23-actuators) that you do not use |
 | `connection_mode` | [`ConnectionMode`](#connectionmode-enum) | `TactileIncluded` | The connection mode of the robot hand |
 | `actuator_safety_policy` | [`SafetyPolicy`](#safetypolicy-enum) | `Safe` | The safety policy that applies to actuator errors |
-| `tactile_safety_policy` | [`SafetyPolicy`](#safetypolicy-enum) | `Safe` | The safety policy that applies to lost tactile data |
+| `tactile_safety_policy` | [`SafetyPolicy`](#safetypolicy-enum) | `LooseSafe` | The safety policy that applies to lost tactile data |
 
 An actuator that you specify in the `disabled_actuators` field gets no power, and the SDK also leaves it out of homing and error
 monitoring. The `create()` function ignores an index outside the range, and the SDK writes a warning log.

@@ -116,7 +116,7 @@ config.rt_cpu_affinity        = -1;
 config.disabled_actuators     = {};                                   // 예: {3, 7}
 config.connection_mode        = ah2::ConnectionMode::TactileIncluded;
 config.actuator_safety_policy = ah2::SafetyPolicy::Safe;
-config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
+config.tactile_safety_policy  = ah2::SafetyPolicy::LooseSafe;
 ```
 
 | 필드 | 타입 | 기본값 | 설명 |
@@ -129,7 +129,7 @@ config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
 | `disabled_actuators` | `std::vector<int>` | `{}` | 사용하지 않을 [액추에이터 인덱스](01_specification.md#23-액추에이터) |
 | `connection_mode` | [`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-열거형) | `TactileIncluded` | 로봇 핸드 연결 모드 |
 | `actuator_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `Safe` | 액추에이터 오류에 적용하는 안전 정책 |
-| `tactile_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `Safe` | 촉각 데이터 수신 끊김에 적용하는 안전 정책 |
+| `tactile_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-열거형) | `LooseSafe` | 촉각 데이터 수신 끊김에 적용하는 안전 정책 |
 
 `disabled_actuators` 필드는 전원을 인가하지 않을 액추에이터를 지정합니다. SDK는 지정한 액추에이터를 제외한 나머지
 액추에이터로 로봇 핸드를 구동합니다.
@@ -143,13 +143,15 @@ config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
   [`home()`](07_cpp_api_reference/hand.md#handhome) 함수는 E104 예외를 던집니다
 
 `actuator_safety_policy` 필드는 액추에이터 오류에, `tactile_safety_policy` 필드는 촉각 데이터 수신 끊김에 적용할
-안전 정책을 설정합니다. 값은 다음 기준으로 지정합니다.
+안전 정책을 설정합니다. 기본값은 `actuator_safety_policy` 필드가 `Safe`, `tactile_safety_policy` 필드가 `LooseSafe`입니다.
+값은 다음 기준으로 지정합니다.
 
-- `Safe`(기본값): 액추에이터의 `UnderVoltageError`는 1 s 안에 해제되면 허용하고, `Running` 상태의 촉각 데이터 수신
+- `Safe`: 액추에이터의 `UnderVoltageError`는 1 s 안에 해제되면 허용하고, `Running` 상태의 촉각 데이터 수신
   끊김을 허용하는 경우
 - `StrictSafe`: `UnderVoltageError`도 다른 액추에이터 오류처럼 100 ms 안에 해제되지 않으면 `Faulted` 상태로 전환하고,
   `Running` 상태의 촉각 데이터 수신 끊김에도 `Faulted` 상태로 전환해야 하는 경우
-- `LooseSafe`: 개발·하드웨어 점검에서 액추에이터 오류와 촉각 데이터 수신 끊김이 있어도 동작해야 하는 경우
+- `LooseSafe`: 촉각 데이터 수신 끊김이 있어도 동작해야 하는 경우. `actuator_safety_policy` 필드에서는 개발·하드웨어 점검에서
+  액추에이터 오류가 있어도 동작해야 하는 경우
 
 > [!WARNING]
 > `actuator_safety_policy` 필드가 `LooseSafe`이면 액추에이터 오류가 반복되어도 로봇 핸드가 멈추지 않습니다. 개발과 하드웨어
