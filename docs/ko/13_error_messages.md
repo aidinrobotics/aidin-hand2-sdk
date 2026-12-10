@@ -362,7 +362,7 @@ E4xx는 PC와 로봇 핸드 사이의 통신이 끊긴 경우입니다. 먼저 �
 - 원인: [`connect()`](07_cpp_api_reference/hand.md#handconnect) 함수가 10 s 안에 필요한 데이터를 수신하지 못한 경우. 첫째 줄은 로봇 핸드의 데이터를 하나도 수신하지 못한 경우, 둘째 줄은 일부만 수신한 경우이며, `<frames>`는 수신하지 못한 데이터의 종류 이름과 CAN ID입니다. 필요한 데이터는 `connection_mode` 필드([`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-열거형) 열거형)와 `tactile_safety_policy` 필드 값에 따라 다릅니다
 - `connect()` 함수가 실패한 경우: lifecycle은 `Disconnected`입니다. 원인을 해결한 뒤 `connect()` 함수를 다시 호출합니다
 - [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) 함수가 실패한 경우: 메시지는 `cannot clear fault`로 시작하고, E401을 원인으로 `Faulted` 상태가 유지됩니다. `clear_fault()` 함수를 다시 호출합니다
-- 촉각 센서가 없거나 촉각 센서를 사용하지 않는 경우: `connection_mode` 필드를 `TactileExcluded`로 설정하거나 `tactile_safety_policy` 필드를 `LooseSafe`로 설정합니다
+- 촉각 센서가 없거나 촉각 센서를 사용하지 않는 경우: `connection_mode` 필드를 `TactileExcluded`로 설정하거나 `tactile_safety_policy` 필드를 기본값 `LooseSafe`로 설정합니다
 
 ```text
 [E402] cannot stop hand: stop not confirmed (CAN communication failed)

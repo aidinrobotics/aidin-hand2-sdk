@@ -115,7 +115,7 @@ config.rt_cpu_affinity        = -1;
 config.disabled_actuators     = {};                                   // for example {3, 7}
 config.connection_mode        = ah2::ConnectionMode::TactileIncluded;
 config.actuator_safety_policy = ah2::SafetyPolicy::Safe;
-config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
+config.tactile_safety_policy  = ah2::SafetyPolicy::LooseSafe;
 ```
 
 | Field | Type | Default | Description |
@@ -128,7 +128,7 @@ config.tactile_safety_policy  = ah2::SafetyPolicy::Safe;
 | `disabled_actuators` | `std::vector<int>` | `{}` | The [actuator indexes](01_specification.md#23-actuators) that you do not use |
 | `connection_mode` | [`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-enum) | `TactileIncluded` | The connection mode of the robot hand |
 | `actuator_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-enum) | `Safe` | The safety policy that applies to actuator errors |
-| `tactile_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-enum) | `Safe` | The safety policy that applies to lost tactile data |
+| `tactile_safety_policy` | [`SafetyPolicy`](07_cpp_api_reference/types_config.md#safetypolicy-enum) | `LooseSafe` | The safety policy that applies to lost tactile data |
 
 The `disabled_actuators` field specifies the actuators that get no power. The SDK drives the robot hand with the actuators other than the ones you specify.
 Specify them **per finger** whenever you can.
@@ -140,13 +140,14 @@ You choose the value of the `connection_mode` field by the following criteria.
 - `TactileOnly`: when you use only the tactile sensors, without the actuators. The [`run()`](07_cpp_api_reference/hand.md#handrun) and
   [`home()`](07_cpp_api_reference/hand.md#handhome) functions throw an E104 exception
 
-The `actuator_safety_policy` field sets the safety policy for actuator errors, and the `tactile_safety_policy` field sets the safety policy for lost tactile data. You choose the
-value by the following criteria.
+The `actuator_safety_policy` field sets the safety policy for actuator errors, and the `tactile_safety_policy` field sets the safety policy for lost tactile data. The `actuator_safety_policy` field defaults to `Safe` and the
+`tactile_safety_policy` field to `LooseSafe`. You choose the value by the following criteria.
 
-- `Safe` (default): when you allow an actuator's `UnderVoltageError` that clears within 1 s, and you allow lost tactile data in the `Running` state
+- `Safe`: when you allow an actuator's `UnderVoltageError` that clears within 1 s, and you allow lost tactile data in the `Running` state
 - `StrictSafe`: when the lifecycle must change to `Faulted` if an `UnderVoltageError` does not clear within 100 ms like any other actuator error,
   and also when tactile data is lost in the `Running` state
-- `LooseSafe`: when the robot hand must keep working in development or hardware checks even with actuator errors and lost tactile data
+- `LooseSafe`: when the robot hand must keep working even with lost tactile data. For the `actuator_safety_policy` field, when it must keep working
+  in development or hardware checks even with actuator errors
 
 > [!WARNING]
 > When the `actuator_safety_policy` field is `LooseSafe`, the robot hand does not stop even when actuator errors repeat. Use it

@@ -50,8 +50,8 @@ enum class SafetyPolicy {
 constexpr const char* to_string(SafetyPolicy policy) noexcept;
 ```
 
-[`HandConfig`](#handconfig-구조체) 구조체의 `actuator_safety_policy`·`tactile_safety_policy` 필드에 쓰이고, 기본값은 모두
-`Safe`입니다. `to_string()` 함수는 소문자 이름(`"loose_safe"`, `"safe"`, `"strict_safe"`)을 반환합니다.
+[`HandConfig`](#handconfig-구조체) 구조체의 `actuator_safety_policy`·`tactile_safety_policy` 필드에 쓰이고, 기본값은 `actuator_safety_policy` 필드가
+`Safe`, `tactile_safety_policy` 필드가 `LooseSafe`입니다. `to_string()` 함수는 소문자 이름(`"loose_safe"`, `"safe"`, `"strict_safe"`)을 반환합니다.
 
 - `actuator_safety_policy` 필드: 액추에이터 오류가 있을 때 SDK는 다음과 같이 동작합니다.
 
@@ -129,7 +129,7 @@ HandConfig(std::string interface_name, HandSide hand_side, HandModel hand_model)
 | `disabled_actuators` | `std::vector<int>` | `{}` | 사용하지 않을 [액추에이터 인덱스](../01_specification.md#23-액추에이터) |
 | `connection_mode` | [`ConnectionMode`](#connectionmode-열거형) | `TactileIncluded` | 로봇 핸드 연결 모드 |
 | `actuator_safety_policy` | [`SafetyPolicy`](#safetypolicy-열거형) | `Safe` | 액추에이터 오류에 적용하는 안전 정책 |
-| `tactile_safety_policy` | [`SafetyPolicy`](#safetypolicy-열거형) | `Safe` | 촉각 데이터 수신 끊김에 적용하는 안전 정책 |
+| `tactile_safety_policy` | [`SafetyPolicy`](#safetypolicy-열거형) | `LooseSafe` | 촉각 데이터 수신 끊김에 적용하는 안전 정책 |
 
 `disabled_actuators` 필드에 지정한 액추에이터에는 전원이 인가되지 않고, 호밍과 오류 감시에서도 제외됩니다.
 `create()` 함수는 범위 밖 인덱스를 무시하고, SDK가 warning log를 남깁니다.

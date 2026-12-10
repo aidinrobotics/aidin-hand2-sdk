@@ -362,7 +362,7 @@ After you recover the communication, call the function that the fix of the error
 - Cause: the [`connect()`](07_cpp_api_reference/hand.md#handconnect) function did not receive the required data within 10 s. The first line is for the case where no data of the robot hand arrived, and the second line is for the case where only part of it arrived. `<frames>` are the names and CAN IDs of the data kinds that did not arrive. The required data depends on the `connection_mode` field ([`ConnectionMode`](07_cpp_api_reference/types_config.md#connectionmode-enum) enum) and the `tactile_safety_policy` field value
 - When the `connect()` function fails: the lifecycle is `Disconnected`. Fix the cause and call the `connect()` function again
 - When the [`clear_fault()`](07_cpp_api_reference/hand.md#handclear_fault) function fails: the message starts with `cannot clear fault`, and the `Faulted` state stays with E401 as the cause. Call the `clear_fault()` function again
-- A robot hand without tactile sensors, or one that does not use them: set the `connection_mode` field to `TactileExcluded` or the `tactile_safety_policy` field to `LooseSafe`
+- A robot hand without tactile sensors, or one that does not use them: set the `connection_mode` field to `TactileExcluded` or the `tactile_safety_policy` field to its default `LooseSafe`
 
 ```text
 [E402] cannot stop hand: stop not confirmed (CAN communication failed)

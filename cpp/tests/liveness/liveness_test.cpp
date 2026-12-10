@@ -378,13 +378,15 @@ void test_realtime_setup_in_connection_info_only()
   }
 }
 
-// H. Hand frames and the thumb only, with the default Safe tactile policy
+// H. Hand frames and the thumb only, with the Safe tactile policy
 void test_missing_tactile_frames_refuse_connect()
 {
   mock::set_mode(mock::Mode::FramesNoQuickStop);
   mock::set_frames(kHandFrames | kThumbFrame);
+  HandConfig config = make_config();
+  config.tactile_safety_policy = SafetyPolicy::Safe;
   HandManager manager;
-  Hand hand = manager.create(make_config());
+  Hand hand = manager.create(config);
 
   int code = 0;
   std::string message;
@@ -622,6 +624,7 @@ void test_start_checks()
   const auto over_current = [] { mock::set_error_code(1u << 2, kOverCurrent); };
   HandLifecycle after{};
   HandConfig safe = make_config();
+  safe.tactile_safety_policy = SafetyPolicy::Safe;
   HandConfig strict = make_config();
   strict.actuator_safety_policy = SafetyPolicy::StrictSafe;
   HandConfig loose = make_config();

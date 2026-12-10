@@ -93,7 +93,7 @@ void test_block()
       "interface   can0\n" +
       "rate        500 Hz\n" +
       "mode        tactile_included\n" +
-      "safety      actuator safe, tactile safe\n" +
+      "safety      actuator safe, tactile loose_safe\n" +
       "auto_home   on\n" +
       "scheduler   SCHED_FIFO 90\n" +
       "cpu         3\n" +
@@ -119,13 +119,13 @@ void test_variants()
   config.disabled_actuators = {3, 7};
   config.connection_mode        = ConnectionMode::TactileExcluded;
   config.actuator_safety_policy = SafetyPolicy::StrictSafe;
-  config.tactile_safety_policy = SafetyPolicy::LooseSafe;
+  config.tactile_safety_policy = SafetyPolicy::Safe;
   std::string warnings;
   const std::string text = connect_log(config, 0, 3, "2", false, 5, &warnings);
   check(has_line(text, "side        right"), "right side");
   check(has_line(text, "model       gen2b"), "Gen2B as gen2b");
   check(has_line(text, "mode        tactile_excluded"), "TactileExcluded as tactile_excluded");
-  check(has_line(text, "safety      actuator strict_safe, tactile loose_safe"), "each safety policy");
+  check(has_line(text, "safety      actuator strict_safe, tactile safe"), "each safety policy");
   check(has_line(text, "auto_home   off"), "auto_home off");
   check(has_line(text, "scheduler   SCHED_OTHER"), "no SCHED_FIFO");
   check(has_line(text, "affinity    2"), "an affinity");

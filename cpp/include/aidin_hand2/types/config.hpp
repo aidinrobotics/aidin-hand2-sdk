@@ -119,7 +119,9 @@ struct HandConfig {
 
   ConnectionMode connection_mode{ConnectionMode::TactileIncluded};
   SafetyPolicy   actuator_safety_policy{SafetyPolicy::Safe};
-  SafetyPolicy   tactile_safety_policy{SafetyPolicy::Safe};
+
+  // LooseSafe by default, so connect() and run() do not wait for tactile frames
+  SafetyPolicy   tactile_safety_policy{SafetyPolicy::LooseSafe};
 };
 
 // ---------------------------- Controller config -----------------------------
