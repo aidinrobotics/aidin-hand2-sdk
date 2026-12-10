@@ -47,9 +47,10 @@ See [Real-time setup](docs/en/03_real_time_kernel_setup.md) and [CAN FD setup](d
 
 For the lifecycle and the command/state API, see the [C++ usage guide](docs/en/06_cpp_usage_guide.md).
 
+## Hand Viewer
 
 The joint names this documentation uses and each joint's rotation direction can be
-checked by moving them in the viewer below.
+checked by moving them in the viewer below. You can test the Kapandji motion.
 
 <div align="center">
 
